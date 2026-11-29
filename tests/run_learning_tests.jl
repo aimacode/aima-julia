@@ -56,11 +56,11 @@ using LinearAlgebra;
 
 @test (mean_error([0, 0.5], [0, -0.5]) == 0.5);
 
-@test (gaussian(1,0.5,0.7) == 0.6664492057835993);
+@test (gaussian(1,0.5,0.7) ≈ 0.6664492057835993);
 
-@test (gaussian(5,2,4.5) == 0.19333405840142462);
+@test (gaussian(5,2,4.5) ≈ 0.19333405840142462);
 
-@test (gaussian(3,1,3) == 0.3989422804014327);
+@test (gaussian(3,1,3) ≈ 0.3989422804014327);
 
 iris_dataset = DataSet(name="iris", examples="./aima-data/iris.csv", exclude=[4]);
 
@@ -75,11 +75,11 @@ means_dict, deviations_dict = find_means_and_deviations(iris_dataset);
 
 @test (means_dict["virginica"][1] ≈ 6.588);
 
-@test (deviations_dict["setosa"][1] == 0.3524896872134513);
+@test (deviations_dict["setosa"][1] ≈ 0.3524896872134513);
 
-@test (deviations_dict["versicolor"][1] == 0.5161711470638634);
+@test (deviations_dict["versicolor"][1] ≈ 0.5161711470638634);
 
-@test (deviations_dict["virginica"][1] == 0.6358795932744321);
+@test (deviations_dict["virginica"][1] ≈ 0.6358795932744321);
 
 cpd = CountingProbabilityDistribution();
 
