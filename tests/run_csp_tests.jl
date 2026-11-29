@@ -6,7 +6,8 @@ using Main.aimajulia;
 
 #The following CSP tests are from the aima-python doctest
 
-@test (solution(depth_first_graph_search(aimajulia.australia_csp))...,) == (("NSW","B"),("Q","G"),("NT","B"),("T","B"),("V","G"),("SA","R"),("WA","G"));
+# Which coloring is found depends on the order of the variables, so check that it is a complete, consistent one
+@test aimajulia.goal_test(aimajulia.australia_csp, (solution(depth_first_graph_search(aimajulia.australia_csp))...,));
 
 d = CSPDict(ConstantFunctionDict(42));
 

@@ -95,21 +95,27 @@ mt_rng = MersenneTwister(21);
 
 p = rejection_sampling("Earthquake", Dict(), aimajulia.burglary_network, 1000, mt_rng);
 
-@test ((p[true], p[false]) == (0.002, 0.998));
+# Sampled estimates: the exact values depend on the random number generator of the Julia version,
+# so they are checked against the exact answer (P(Earthquake) = 0.002) within a sampling margin
+@test (abs(p[true] - 0.002) < 0.005 && p[true] + p[false] ≈ 1);
 
 mt_rng = Random.seed!(mt_rng, 71);
 
 p = likelihood_weighting("Earthquake", Dict(), aimajulia.burglary_network, 1000, mt_rng);
 
-@test ((p[true], p[false]) == (0.0, 1.0));
+@test (abs(p[true] - 0.002) < 0.005 && p[true] + p[false] ≈ 1);
 
 mt_rng = Random.seed!(mt_rng, 1017);
 
-@test (show_approximation(likelihood_weighting("Burglary",
+# P(Burglary | JohnCalls, MaryCalls) = 0.284 exactly (section 13.3); the evidence is rare, so the weights
+# are tiny and few samples count: many samples and a wide margin
+let p_burglary = likelihood_weighting("Burglary",
                             Dict([Pair("JohnCalls", true), Pair("MaryCalls", true)]),
                             aimajulia.burglary_network,
-                            10000,
-                            mt_rng)) == "false: 0.718, true: 0.282");
+                            200000,
+                            mt_rng)
+    @test (abs(p_burglary[true] - 0.284) < 0.06);
+end
 
 umbrella_prior = [0.5, 0.5];
 umbrella_transition = [[0.7, 0.3], [0.3, 0.7]];
@@ -117,13 +123,13 @@ umbrella_sensor =  [[0.9, 0.2], [0.1, 0.8]];
 umbrella_hmm = HiddenMarkovModel(umbrella_transition, umbrella_sensor);
 umbrella_evidence = [true, true, false, true, true];    # Umbrella observation sequence (Fig. 15.5b)
 
-@test (repr(forward_backward(umbrella_hmm, umbrella_evidence, umbrella_prior)) ==
-        "Array{Float64,1}[[0.646936, 0.353064], [0.867339, 0.132661], [0.820419, 0.179581], [0.307484, 0.692516], [0.820419, 0.179581], [0.867339, 0.132661]]");
+@test all(isapprox.(forward_backward(umbrella_hmm, umbrella_evidence, umbrella_prior),
+        [[0.646936, 0.353064], [0.867339, 0.132661], [0.820419, 0.179581], [0.307484, 0.692516], [0.820419, 0.179581], [0.867339, 0.132661]], atol=1e-6));
 
 umbrella_evidence = [true, false, true, false, true];
 
-@test (repr(forward_backward(umbrella_hmm, umbrella_evidence, umbrella_prior)) ==
-        "Array{Float64,1}[[0.587074, 0.412926], [0.717684, 0.282316], [0.2324, 0.7676], [0.607195, 0.392805], [0.2324, 0.7676], [0.717684, 0.282316]]");
+@test all(isapprox.(forward_backward(umbrella_hmm, umbrella_evidence, umbrella_prior),
+        [[0.587074, 0.412926], [0.717684, 0.282316], [0.2324, 0.7676], [0.607195, 0.392805], [0.2324, 0.7676], [0.717684, 0.282316]], atol=1e-6));
 
 umbrella_prior = [0.5, 0.5];
 umbrella_transition = [[0.7, 0.3], [0.3, 0.7]];
@@ -134,7 +140,7 @@ e_t = false;
 t = 4;
 d = 2;
 
-@test (repr(fixed_lag_smoothing(e_t, umbrella_hmm, d, umbrella_evidence; t=t)) == "[0.111111, 0.888889]");
+@test all(isapprox.(fixed_lag_smoothing(e_t, umbrella_hmm, d, umbrella_evidence; t=t), [0.111111, 0.888889], atol=1e-6));
 
 d = 5;
 
@@ -144,7 +150,7 @@ umbrella_evidence = [true, true, false, true, true];
 e_t = true;
 d = 1;
 
-@test (repr(fixed_lag_smoothing(e_t, umbrella_hmm, d, umbrella_evidence; t=t)) == "[0.993865, 0.00613497]");
+@test all(isapprox.(fixed_lag_smoothing(e_t, umbrella_hmm, d, umbrella_evidence; t=t), [0.993865, 0.00613497], atol=1e-6));
 
 N = 10;
 umbrella_evidence = true;

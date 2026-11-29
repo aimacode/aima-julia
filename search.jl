@@ -757,7 +757,8 @@ struct GraphProblem <: AbstractProblem
 end
 
 function actions(gp::GraphProblem, loc::String)
-    return collect(keys(get_linked_nodes(gp.graph,loc)));
+    # sorted, so the order does not depend on how a Dict hashes its keys
+    return sort(collect(keys(get_linked_nodes(gp.graph,loc))));
 end
 
 function get_result(gp::GraphProblem, state::String, action::String)
@@ -1096,7 +1097,7 @@ struct OnlineSearchProblem <: AbstractProblem
 end
 
 function actions(osp::OnlineSearchProblem, state::String)
-    return collect(keys(osp.graph.dict[state]));
+    return sort(collect(keys(osp.graph.dict[state])));
 end
 
 function get_result(osp::OnlineSearchProblem, state::String, action::String)
@@ -1582,7 +1583,7 @@ function compare_searchers(problems::Array{T, 1},
                                                         depth_limited_search,
                                                         recursive_best_first_search]) where {T <: AbstractProblem}
     local table = vcat(permutedims(hcat(header), [2, 1]), 
-                        hcat(map(string, searchers), 
+                        hcat(map(f -> string(nameof(f)), searchers), 
                             permutedims(reduce(hcat,
                                 collect(
                                     collect(format_instrumented_results(execute_searcher(s, p)) for p in problems)

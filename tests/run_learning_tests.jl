@@ -71,9 +71,9 @@ means_dict, deviations_dict = find_means_and_deviations(iris_dataset);
 
 @test (means_dict["setosa"][1] == 5.006);
 
-@test (means_dict["versicolor"][1] == 5.935999999999999);
+@test (means_dict["versicolor"][1] ≈ 5.936);
 
-@test (means_dict["virginica"][1] == 6.587999999999999);
+@test (means_dict["virginica"][1] ≈ 6.588);
 
 @test (deviations_dict["setosa"][1] == 0.3524896872134513);
 

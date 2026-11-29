@@ -25,7 +25,10 @@ ab = GraphProblem("A", "B", aimajulia.romania);
 
 @test solution(iterative_deepening_search(ab)) == ["S", "F", "B"];
 
-@test length(solution(depth_limited_search(ab))) == 50;
+# depth-limited search (limit 50) returns some path to B within the limit, which one depends on the order of the actions
+let dls_solution = solution(depth_limited_search(ab))
+    @test length(dls_solution) <= 50 && last(dls_solution) == "B";
+end
 
 @test solution(astar_search(ab)) == ["S", "R", "P", "B"];
 
@@ -36,12 +39,12 @@ ab = GraphProblem("A", "B", aimajulia.romania);
                         GraphProblem("Q", "WA", aimajulia.australia)],
                         ["Searcher", "Romania(A, B)", "Romania(O, N)", "Australia"]) == 
     ["Searcher"                     "Romania(A, B)"         "Romania(O, N)"         "Australia";
-    "Main.aimajulia.breadth_first_tree_search"     "<  23/  24/  63/B>"    "<1191/1192/3378/N>"    "<   9/  10/  32/WA>";
-    "Main.aimajulia.breadth_first_search"          "<   7/  11/  18/B>"    "<  18/  20/  44/N>"    "<   3/   6/   9/WA>";
-    "Main.aimajulia.depth_first_graph_search"      "<   8/   9/  20/B>"    "<  16/  17/  37/N>"    "<   2/   3/   8/WA>";
-    "Main.aimajulia.iterative_deepening_search"    "<  13/  36/  36/B>"    "< 683/1874/1875/N>"    "<   4/  13/  12/WA>";
-    "Main.aimajulia.depth_limited_search"          "<  64/  94/ 167/B>"    "< 948/2629/2701/N>"    "<  51/  57/ 153/WA>";
-    "Main.aimajulia.recursive_best_first_search"   "<  11/  12/  35/B>"    "<8481/8482/23788/N>"   "<  10/  11/  38/WA>"];
+    "breadth_first_tree_search"     "<  15/  16/  39/B>"    "< 755/ 756/2101/N>"    "<   9/  10/  32/WA>";
+    "breadth_first_search"          "<   5/   9/  13/B>"    "<  19/  20/  45/N>"    "<   3/   6/   9/WA>";
+    "depth_first_graph_search"      "<  10/  11/  24/B>"    "<  14/  15/  35/N>"    "<   2/   3/   8/WA>";
+    "iterative_deepening_search"    "<   9/  24/  26/B>"    "< 430/1185/1184/N>"    "<   4/  13/  12/WA>";
+    "depth_limited_search"          "<  53/  62/ 181/B>"    "< 392/1041/1151/N>"    "<  51/  57/ 153/WA>";
+    "recursive_best_first_search"   "<  12/  13/  37/B>"    "<8497/8498/23825/N>"   "<  10/  11/  38/WA>"];
 
 # Initialize LRTAStarAgentProgram with an OnlineSearchProblem.
 

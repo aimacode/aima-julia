@@ -34,7 +34,7 @@ z = Expression("z");
 
 @test proposition_symbols(expr("x & y & z | A")) == [Expression("A")];
 
-@test proposition_symbols(expr("(x & B(z)) ==> Farmer(y) | A")) == [Expression("A"), expr("Farmer(y)"), expr("B(z)")];
+@test Set(proposition_symbols(expr("(x & B(z)) ==> Farmer(y) | A"))) == Set([Expression("A"), expr("Farmer(y)"), expr("B(z)")]);
 
 @test tt_true("(P ==> Q) <=> (~P | Q)") == true;
 
