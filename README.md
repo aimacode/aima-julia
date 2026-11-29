@@ -1,8 +1,6 @@
-# aima-julia
+# `aima-julia` [![test](https://github.com/aimacode/aima-julia/actions/workflows/test.yml/badge.svg)](https://github.com/aimacode/aima-julia/actions/workflows/test.yml)
 
-[![test](https://github.com/aimacode/aima-julia/actions/workflows/test.yml/badge.svg)](https://github.com/aimacode/aima-julia/actions/workflows/test.yml)
-
-Julia (v1.1) implementation of the algorithms found in "Artificial Intelligence: A Modern Approach".
+Julia code for the book *[Artificial Intelligence: A Modern Approach](https://aima.cs.berkeley.edu)*; it runs on Julia 1.10 (LTS) and later.
 
 This project is not intended to be a standard Julia package (i.e. the Julia package manager). 
 
@@ -133,3 +131,7 @@ All `Test` tests for the aima-julia project can be found in the [tests](https://
 ## Acknowledgements
 
 The algorithms implemented in this project are found from both Russell And Norvig's "Artificial Intelligence - A Modern Approach" and [aima-pseudocode](https://github.com/aimacode/aima-pseudocode).
+
+## Other aimacode projects
+
+[`aima-python`](https://github.com/aimacode/aima-python) · [`aima-java`](https://github.com/aimacode/aima-java) · [`aima-csharp`](https://github.com/aimacode/aima-csharp) · [`aima-scala`](https://github.com/aimacode/aima-scala) · [`aima-lisp`](https://github.com/aimacode/aima-lisp) · [`aima-javascript`](https://github.com/aimacode/aima-javascript) · [`aima-pseudocode`](https://github.com/aimacode/aima-pseudocode) · [`aima-exercises`](https://github.com/aimacode/aima-exercises) · [`aima-data`](https://github.com/aimacode/aima-data) · [`aima-glossary`](https://github.com/aimacode/aima-glossary)
