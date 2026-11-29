@@ -23,7 +23,7 @@ jobs:
         working-directory: tests
         run: |
           ln -s ../aima-data aima-data
-          for t in agent search util game csp logic planning probability mdp learning kl rl nlp text; do
+          for t in agent search util game csp logic planning probability probabilistic_programming mdp learning kl rl nlp text; do
             echo "::group::$t"
             julia --color=yes run_${t}_tests.jl || failed="$failed $t"
             echo "::endgroup::"

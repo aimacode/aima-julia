@@ -289,3 +289,33 @@ println();
 
 @test (grid_2[7, 8] > 700);
 
+
+# [Figure 16.9] an information-gathering agent on the burglary network: calling the police costs
+# 10 for nothing if there is no burglary, ignoring a burglary costs 1000
+function burglary_utility(action::String, event::Dict)
+    if (action == "CallPolice")
+        return event["Burglary"] ? 0.0 : -10.0;
+    else
+        return event["Burglary"] ? -1000.0 : 0.0;
+    end
+end
+
+let make_agent = (cost -> InformationGatheringAgentProgram(aimajulia.burglary_network, ["CallPolice", "Ignore"], burglary_utility,
+                                                            ["Burglary"], ["JohnCalls", "MaryCalls"], (v -> cost)))
+    local agent = make_agent(0.01);
+    # with no evidence, ignoring is best: EU(Ignore) = -1000 * 0.001 = -1
+    @test first(best_action(agent, Dict())) == "Ignore";
+    @test isapprox(last(best_action(agent, Dict())), -1.0, atol=1e-9);
+    # information is never worth less than nothing, and perfect information about the burglary
+    # is worth at least as much as either call: VPI(Burglary) = 1
+    @test all(vpi(agent, v) >= -1e-12 for v in ["JohnCalls", "MaryCalls"]);
+    @test isapprox(vpi(agent, "Burglary"), 1.0, atol=1e-9);
+    @test vpi(agent, "Burglary") >= max(vpi(agent, "JohnCalls"), vpi(agent, "MaryCalls"));
+    # the cheap observation with the highest VPI is requested
+    local best_call = argmax(v -> vpi(agent, v), ["JohnCalls", "MaryCalls"]);
+    @test execute(agent, Dict()) == ("Request", best_call);
+    # once both calls are heard, there is nothing left to ask and calling the police is best
+    @test execute(agent, Dict("JohnCalls"=>true, "MaryCalls"=>true)) == "CallPolice";
+    # an observation that costs more than it is worth is not requested
+    @test execute(make_agent(1000.0), Dict()) == "Ignore";
+end

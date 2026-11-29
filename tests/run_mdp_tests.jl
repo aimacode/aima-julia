@@ -43,3 +43,46 @@ pi = optimal_policy(aimajulia.sequential_decision_environment, value_iteration(a
             Pair((1,2),(0,1)),
             Pair((3,4),nothing)]));
 
+
+# [Figure 17.16] POMDP value iteration on the two-state problem of the aima-python tests: action 2
+# keeps the state and senses it, actions 0 and 1 pay off in state 0 and state 1
+let pomdp = POMDP(["0", "1", "2"],
+                    [[[0.65, 0.35], [0.65, 0.35]], [[0.65, 0.35], [0.65, 0.35]], [[1.0, 0.0], [0.0, 1.0]]],
+                    [[[0.5, 0.5], [0.5, 0.5]], [[0.5, 0.5], [0.5, 0.5]], [[0.8, 0.2], [0.3, 0.7]]],
+                    [[5, -10], [-20, 5], [-1, -1]], ["0", "1"], gamma=0.95),
+    epsilon = 0.1
+    local U = pomdp_value_iteration(pomdp, epsilon=epsilon);
+    @test issubset(keys(U), Set(["0", "1", "2"])) && all(length(alpha) == 2 for plans in values(U) for alpha in plans);
+    # the utility is (almost) a fixed point of the Bellman update on belief states
+    local bellman = (function(b)
+                        return maximum((function(i)
+                                            local T, E, R = pomdp.transitions[i], pomdp.evidences[i], pomdp.rewards[i];
+                                            local predicted = transpose(T) * b;
+                                            local value = sum(R .* b);
+                                            for o in 1:size(E, 2)
+                                                local p_o = sum(predicted .* E[:, o]);
+                                                if (p_o > 0)
+                                                    value = value + pomdp.gamma * p_o * pomdp_utility(U, (predicted .* E[:, o]) ./ p_o);
+                                                end
+                                            end
+                                            return value;
+                                        end)(i) for i in 1:length(pomdp.actions));
+                    end);
+    @test all(abs(pomdp_utility(U, b) - bellman(b)) <= epsilon for b in [[1.0, 0.0], [0.5, 0.5], [0.0, 1.0], [0.3, 0.7], [0.77, 0.23]]);
+    # knowing the state is worth more than not knowing it
+    @test pomdp_utility(U, [1.0, 0.0]) > pomdp_utility(U, [0.5, 0.5]) && pomdp_utility(U, [0.0, 1.0]) > pomdp_utility(U, [0.5, 0.5]);
+end
+
+# with a perfect sensor, the utilities of the corners of the belief simplex are those of the MDP:
+# staying in state 2 earns 1 per step, U(2) = 1 / (1 - 0.9) = 10, and U(1) = 0.9 * U(2) = 9
+let pomdp = POMDP(["stay", "switch"], [[[1.0, 0.0], [0.0, 1.0]], [[0.0, 1.0], [1.0, 0.0]]],
+                    [[[1.0, 0.0], [0.0, 1.0]], [[1.0, 0.0], [0.0, 1.0]]], [[0.0, 1.0], [0.0, 1.0]], ["1", "2"], gamma=0.9),
+    epsilon = 0.01
+    local U = pomdp_value_iteration(pomdp, epsilon=epsilon);
+    @test isapprox(pomdp_utility(U, [0.0, 1.0]), 10.0, atol=epsilon);
+    @test isapprox(pomdp_utility(U, [1.0, 0.0]), 9.0, atol=epsilon);
+    # from the uniform belief: stay once (reward 0.5), then the state is known
+    @test isapprox(pomdp_utility(U, [0.5, 0.5]), 0.5 + 0.9 * (0.5 * 10.0 + 0.5 * 9.0), atol=epsilon);
+end
+
+@test length(belief_grid(3, 10)) == 66 && all(isapprox(sum(b), 1.0) for b in belief_grid(3, 10));

@@ -319,3 +319,17 @@ end
 
 @test (predicate_symbols(expr("(x & B(x, y, z)) & F(G(x, y), x) ==> P(Q(R(x, y)), x, y, z)")) == Set([("G", 2), ("P", 4), ("R", 2), ("B", 3), ("Q", 1), ("F", 2)]));
 
+
+# [Figure 9.8] the compiled Append: every way of splitting [1, 2, 3], found by backtracking over the trail
+let x = LogicVariable(), y = LogicVariable()
+    @test append_solutions(x, y, [1, 2, 3]) == [([], [1, 2, 3], [1, 2, 3]), ([1], [2, 3], [1, 2, 3]),
+                                                ([1, 2], [3], [1, 2, 3]), ([1, 2, 3], [], [1, 2, 3])];
+end
+
+let z = LogicVariable()
+    @test append_solutions([1, 2], [3], z) == [([1, 2], [3], [1, 2, 3])];
+end
+
+@test append_solutions([1], [2], [1, 3]) == [];
+
+@test isempty(LOGIC_TRAIL);     # every binding was undone

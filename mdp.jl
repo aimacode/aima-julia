@@ -3,7 +3,9 @@ export AbstractMarkovDecisionProcess, MarkovDecisionProcess,
         reward, transition_model, actions,
         GridMarkovDecisionProcess, go_to, show_grid, to_arrows,
         value_iteration, expected_utility, optimal_policy,
-        policy_evaluation, policy_iteration;
+        policy_evaluation, policy_iteration,
+        POMDP, belief_grid, pomdp_utility, remove_dominated_plans, max_difference,
+        pomdp_value_iteration;
 
 abstract type AbstractMarkovDecisionProcess end;
 
@@ -308,3 +310,128 @@ function policy_iteration(mdp::T) where {T <: AbstractMarkovDecisionProcess}
     end
 end
 
+#=
+
+    POMDP is a partially observable Markov decision process, defined by its states, its
+
+    actions, and for each action a transition matrix T[s, s'] = P(s' | s, a), a sensor matrix
+
+    E[s', o] = P(o | s') of the percepts after the action, and a reward vector R[s]; the
+
+    matrices are given in the order of 'actions', as in aima-python. The discount factor
+
+    'gamma' must be in (0, 1].
+
+=#
+struct POMDP <: AbstractMarkovDecisionProcess
+    actions::AbstractVector
+    states::AbstractVector
+    transitions::Array{Array{Float64, 2}, 1}
+    evidences::Array{Array{Float64, 2}, 1}
+    rewards::Array{Array{Float64, 1}, 1}
+    gamma::Float64
+
+    function POMDP(actions::AbstractVector, transitions::AbstractVector, evidences::AbstractVector, rewards::AbstractVector, states::AbstractVector; gamma::Float64=0.95)
+        if (!(0 < gamma <= 1))
+            error("POMDP(): The gamma variable of a POMDP must be between 0 and 1, the constructor was given ", gamma, "!");
+        end
+        local to_matrix::Function = (m -> (typeof(m) <: AbstractMatrix) ? Array{Float64, 2}(m) : Array{Float64, 2}(permutedims(hcat(m...))));
+        return new(collect(actions), collect(states), map(to_matrix, transitions), map(to_matrix, evidences),
+                    collect(Array{Float64, 1}(r) for r in rewards), gamma);
+    end
+end
+
+"""
+    belief_grid(n::Int64, resolution::Int64)
+
+Return the belief states over 'n' states whose probabilities are multiples of 1/resolution.
+"""
+function belief_grid(n::Int64, resolution::Int64)
+    # the ways of splitting 'total' units among 'm' states
+    local compositions::Function = (function(m::Int64, total::Int64)
+                                        if (m == 1)
+                                            return [[total]];
+                                        end
+                                        return [vcat([k], rest) for k in 0:total for rest in compositions(m - 1, total - k)];
+                                    end);
+    return [counts ./ resolution for counts in compositions(n, resolution)];
+end
+
+"""
+    pomdp_utility(U::Dict, belief::AbstractVector)
+
+Return the utility of 'belief' for the plans in 'U', i.e., the maximum of alpha_p . belief.
+"""
+function pomdp_utility(U::Dict, belief::AbstractVector)
+    return maximum(sum(alpha .* belief) for plans in values(U) for alpha in plans);
+end
+
+"""
+    remove_dominated_plans(pomdp::POMDP, U::Dict; resolution::Int64=100)
+
+Return the plans of 'U' that are the best plan of at least one belief state of the grid of
+belief_grid(), which approximates the linear programs of the exact method.
+"""
+function remove_dominated_plans(pomdp::POMDP, U::Dict; resolution::Int64=100)
+    local plans::AbstractVector = [(action, alpha) for action in pomdp.actions if haskey(U, action) for alpha in U[action]];
+    local keep::Set{Int64} = Set{Int64}();
+    for belief in belief_grid(length(pomdp.states), resolution)
+        push!(keep, argmax(collect(sum(alpha .* belief) for (action, alpha) in plans)));
+    end
+    local result::Dict = Dict();
+    for i in sort(collect(keep))
+        push!(get!(result, plans[i][1], Array{Array{Float64, 1}, 1}()), plans[i][2]);
+    end
+    return result;
+end
+
+"""
+    max_difference(pomdp::POMDP, U::Dict, U_prime::Dict; resolution::Int64=100)
+
+Return the maximum difference between the utilities that 'U' and 'U_prime' give to the
+belief states of the grid of belief_grid().
+"""
+function max_difference(pomdp::POMDP, U::Dict, U_prime::Dict; resolution::Int64=100)
+    return maximum(abs(pomdp_utility(U, b) - pomdp_utility(U_prime, b)) for b in belief_grid(length(pomdp.states), resolution));
+end
+
+"""
+    pomdp_value_iteration(pomdp::POMDP; epsilon::Float64=0.1, resolution::Int64=100)
+
+Solve the given POMDP by value iteration (Fig. 17.16) and return the utility function as a
+dictionary from each action to the utility vectors alpha_p of the undominated conditional
+plans that start with it; the utility of a belief state b is the maximum of alpha_p . b
+(see pomdp_utility()). A plan made of the action a and of the plan p_o for each percept o
+has the utility vector
+
+    alpha_p(s) = R_a(s) + gamma * sum_s' P(s' | s, a) * sum_o P(o | s') * alpha_{p_o}(s'),
+
+and the iteration stops when the utilities of two successive sets of plans differ by at
+most epsilon * (1 - gamma) / gamma. REMOVE-DOMINATED-PLANS and MAX-DIFFERENCE, which the
+book implements as linear programs, are computed on the belief states whose probabilities
+are multiples of 1/resolution. The rewards depend on the action, so the iteration starts
+from the empty plan with utility 0, and it returns the last set of plans it computed.
+"""
+function pomdp_value_iteration(pomdp::POMDP; epsilon::Float64=0.1, resolution::Int64=100)
+    local U_prime::Dict = Dict(nothing=>[zeros(length(pomdp.states))]);
+    while (true)
+        local U::Dict = U_prime;
+        local alphas::AbstractVector = collect(alpha for plans in values(U) for alpha in plans);
+        local new_plans::Dict = Dict();
+        for (i, action) in enumerate(pomdp.actions)
+            local T::Array{Float64, 2} = pomdp.transitions[i];
+            local E::Array{Float64, 2} = pomdp.evidences[i];
+            local R::Array{Float64, 1} = pomdp.rewards[i];
+            new_plans[action] = Array{Array{Float64, 1}, 1}();
+            # one plan of U for each percept
+            for choice in Iterators.product((alphas for o in 1:size(E, 2))...)
+                local future::Array{Float64, 1} = sum(E[:, o] .* choice[o] for o in 1:size(E, 2));
+                push!(new_plans[action], R .+ (pomdp.gamma .* (T * future)));
+            end
+        end
+        U_prime = remove_dominated_plans(pomdp, new_plans, resolution=resolution);
+        if (max_difference(pomdp, U, U_prime, resolution=resolution) <= (epsilon * (1 - pomdp.gamma) / pomdp.gamma))
+            return U_prime;
+        end
+    end
+end

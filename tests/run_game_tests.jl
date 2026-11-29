@@ -14,6 +14,20 @@ using Main.aimajulia;
 
 @test play_game(Figure52Game(), alphabeta_player, alphabeta_player) == 3;
 
+# [Figure 5.11] Monte Carlo tree search finds the winning move (X: (1, 1), (3, 3); O: (1, 2), (3, 2))
+let ttt = TicTacToeGame(), state = ttt.initial
+    for move in [(1, 1), (1, 2), (3, 3), (3, 2)]
+        state = aimajulia.result(ttt, state, move);
+    end
+    @test monte_carlo_tree_search(state, ttt) == (2, 2);
+    # O to move after X plays (3, 1): O wins by completing the middle row (1, 2), (2, 2), (3, 2)
+    state = aimajulia.result(ttt, state, (3, 1));
+    @test monte_carlo_tree_search(state, ttt) == (2, 2);
+end
+
+# a Monte Carlo tree search player never loses to a random player
+@test play_game(TicTacToeGame(), monte_carlo_tree_search_player, random_player) >= 0;
+
 #=
 
     The following tests may fail sometimes because the tests run on random behavior.

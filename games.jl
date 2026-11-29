@@ -1,9 +1,12 @@
 
 import Base.display;
 
+using Random;
+
 export AbstractGame, Figure52Game, TicTacToeGame, ConnectFourGame,
         TicTacToeState, ConnectFourState,
         minimax_decision, alphabeta_full_search, alphabeta_search,
+        MonteCarloTreeSearchNode, ucb, monte_carlo_tree_search, monte_carlo_tree_search_player,
         display,
         random_player, alphabeta_player, play_game;
 
@@ -490,6 +493,107 @@ function alphabeta_search(state::TicTacToeState, game::T; d::Int64=4, cutoff_tes
                     (function(action::Tuple{Signed, Signed},; relevant_game::AbstractGame=game, relevant_state::TicTacToeState=state, relevant_player::String=player, cutoff_test::Function=cutoff_test_fn, eval_fn::Function=evaluation_fn)
                         return alphabeta_search_min_value(relevant_game, relevant_player, cutoff_test, eval_fn, result(relevant_game, relevant_state, action), -Inf64, Inf64, 0);
                     end));
+end
+
+#=
+
+    MonteCarloTreeSearchNode is a node of the Monte Carlo search tree: it keeps the state, the
+
+    parent node, the number of wins 'U' (from the point of view of the player who moved into it)
+
+    out of 'N' playouts, and the children nodes with the moves that lead to them.
+
+=#
+mutable struct MonteCarloTreeSearchNode
+    state::Any
+    parent::Union{Nothing, MonteCarloTreeSearchNode}
+    U::Float64
+    N::Int64
+    children::Vector{Pair{MonteCarloTreeSearchNode, Any}}
+
+    function MonteCarloTreeSearchNode(state; parent::Union{Nothing, MonteCarloTreeSearchNode}=nothing)
+        return new(state, parent, 0.0, 0, Vector{Pair{MonteCarloTreeSearchNode, Any}}());
+    end
+end
+
+"""
+    ucb(n::MonteCarloTreeSearchNode; C::Float64=1.4)
+
+Return the UCB1 score of the node 'n' (exploitation plus C-weighted exploration term); an
+unvisited node scores infinity, so that it is selected first.
+"""
+function ucb(n::MonteCarloTreeSearchNode; C::Float64=1.4)
+    if (n.N == 0)
+        return Inf;
+    end
+    return (n.U / n.N) + (C * sqrt(log(n.parent.N) / n.N));
+end
+
+"""
+    monte_carlo_tree_search(state, game::T; N::Int64=1000, rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractGame}
+
+Choose a move by running 'N' iterations of the Monte Carlo tree search (Fig. 5.11) from the
+given state: select a leaf by UCB, expand it, simulate a random playout from one of its
+children, and back the result up to the root. Return the move whose node has the highest
+number of playouts.
+"""
+function monte_carlo_tree_search(state, game::T; N::Int64=1000, rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractGame}
+    local select = (function(n::MonteCarloTreeSearchNode)   # select a leaf node in the tree
+                        while (!isempty(n.children))
+                            local best::MonteCarloTreeSearchNode = first(n.children[1]);
+                            for (child, move) in n.children
+                                if (ucb(child) > ucb(best))
+                                    best = child;
+                                end
+                            end
+                            n = best;
+                        end
+                        return n;
+                    end);
+    local expand = (function(n::MonteCarloTreeSearchNode)   # add all the children of the leaf node
+                        if (isempty(n.children) && !terminal_test(game, n.state))
+                            for move in actions(game, n.state)
+                                push!(n.children, Pair{MonteCarloTreeSearchNode, Any}(MonteCarloTreeSearchNode(result(game, n.state, move), parent=n), move));
+                            end
+                        end
+                        return select(n);
+                    end);
+    local simulate = (function(s)     # the utility of a random playout for the player who moved into s
+                        local player::String = to_move(game, s);
+                        while (!terminal_test(game, s))
+                            s = result(game, s, rand(rng, collect(actions(game, s))));
+                        end
+                        return -utility(game, s, player);
+                    end);
+    local back_propagate = (function(n::Union{Nothing, MonteCarloTreeSearchNode}, u::Number)
+                                while (!(n === nothing))
+                                    if (u > 0)
+                                        n.U = n.U + u;
+                                    end
+                                    n.N = n.N + 1;
+                                    n = n.parent;
+                                    u = -u;
+                                end
+                                nothing;
+                            end);
+    local root::MonteCarloTreeSearchNode = MonteCarloTreeSearchNode(state);
+    for i in 1:N
+        local leaf::MonteCarloTreeSearchNode = select(root);
+        local child::MonteCarloTreeSearchNode = expand(leaf);
+        local u::Number = simulate(child.state);
+        back_propagate(child, u);
+    end
+    local best::Pair = root.children[1];
+    for p in root.children
+        if (first(p).N > first(best).N)
+            best = p;
+        end
+    end
+    return last(best);
+end
+
+function monte_carlo_tree_search_player(game::T, state) where {T <: AbstractGame}
+    return monte_carlo_tree_search(state, game);
 end
 
 function random_player(game::T, state::String) where {T <: AbstractGame}

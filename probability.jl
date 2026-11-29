@@ -12,6 +12,7 @@ export getindex, setindex!, values,
         BayesianNetworkNode, probability, sample, make_factor,
         BayesianNetwork, add_node, variable_node, variable_values,
         enumeration_ask, elimination_ask,
+        InformationGatheringAgentProgram, expected_utility, best_action, vpi, execute,
         Factor, pointwise_product, sum_out,
         prior_sample, consistent_with, rejection_sampling, likelihood_weighting,
         gibbs_ask,
@@ -405,6 +406,111 @@ function enumeration_ask(X::String, e::Dict, bn::BayesianNetwork)
         Q[x_i] = enumerate_all(bn.variables, extend(e, X, x_i), bn);
     end
     return normalize(Q);
+end
+
+#=
+
+    InformationGatheringAgentProgram is a simple, myopic information-gathering agent (Fig. 16.9)
+
+    on a decision network made of the Bayesian network 'bn' (its chance nodes), a decision node
+
+    whose values are 'actions', and a utility node 'utility(action, event)' whose parents are
+
+    'utility_variables'. It can request the value of the variables in 'observable', each at the
+
+    cost 'cost(variable)', and 'infer(X, e, bn)' computes the posterior distribution of X.
+
+=#
+mutable struct InformationGatheringAgentProgram <: AgentProgram
+    bn::BayesianNetwork
+    actions::AbstractVector
+    utility::Function
+    utility_variables::Array{String, 1}
+    observable::Array{String, 1}
+    cost::Function
+    infer::Function
+    observation::Dict
+
+    function InformationGatheringAgentProgram(bn::BayesianNetwork, actions::AbstractVector, utility::Function,
+                                            utility_variables::Array{String, 1}, observable::Array{String, 1}, cost::Function;
+                                            infer::Function=enumeration_ask, initial_evidence::Dict=Dict())
+        return new(bn, actions, utility, utility_variables, observable, cost, infer, copy(initial_evidence));
+    end
+end
+
+"""
+    expected_utility(igap::InformationGatheringAgentProgram, action, evidence::Dict)
+
+Return the expected utility of 'action' given 'evidence', summing the utility over the
+posterior distribution of the parents of the utility node.
+"""
+function expected_utility(igap::InformationGatheringAgentProgram, action, evidence::Dict)
+    local hidden::Array{String, 1} = collect(v for v in igap.utility_variables if (!haskey(evidence, v)));
+    local total::Float64 = 0.0;
+    local eu::Float64 = 0.0;
+    for values in Iterators.product((variable_values(igap.bn, v) for v in hidden)...)
+        local event::Dict = merge(evidence, Dict(zip(hidden, values)));
+        local p::Float64 = enumerate_all(igap.bn.variables, event, igap.bn);
+        total = total + p;
+        eu = eu + (p * igap.utility(action, event));
+    end
+    return eu / total;
+end
+
+"""
+    best_action(igap::InformationGatheringAgentProgram, evidence::Dict)
+
+Return the action of maximum expected utility given 'evidence' and its expected utility.
+"""
+function best_action(igap::InformationGatheringAgentProgram, evidence::Dict)
+    local best = igap.actions[1];
+    local best_eu::Float64 = expected_utility(igap, best, evidence);
+    for action in igap.actions[2:end]
+        local eu::Float64 = expected_utility(igap, action, evidence);
+        if (eu > best_eu)
+            best, best_eu = action, eu;
+        end
+    end
+    return best, best_eu;
+end
+
+"""
+    vpi(igap::InformationGatheringAgentProgram, variable::String)
+
+Return the value of perfect information about 'variable' given the current observation, i.e.,
+the expected utility of the best action once 'variable' is known minus that of the best
+action now.
+"""
+function vpi(igap::InformationGatheringAgentProgram, variable::String)
+    local distribution = igap.infer(variable, igap.observation, igap.bn);
+    local value::Float64 = 0.0;
+    for x in variable_values(igap.bn, variable)
+        if (distribution[x] > 0)
+            value = value + (distribution[x] * last(best_action(igap, merge(igap.observation, Dict(variable=>x)))));
+        end
+    end
+    return value - last(best_action(igap, igap.observation));
+end
+
+"""
+    execute(igap::InformationGatheringAgentProgram, percept::Dict)
+
+Integrate the percept (a dictionary of observed values) into the decision network and, if the
+observation E_j with the highest ratio VPI(E_j) / Cost(E_j) is worth more than it costs, return
+the request ("Request", E_j); otherwise return the best action of the decision network.
+"""
+function execute(igap::InformationGatheringAgentProgram, percept::Dict)
+    merge!(igap.observation, percept);
+    local candidates::Array{String, 1} = collect(v for v in igap.observable if (!haskey(igap.observation, v)));
+    if (!isempty(candidates))
+        local values::Array{Float64, 1} = map(v -> vpi(igap, v), candidates);
+        local ratios::Array{Float64, 1} = collect(if_(isnan(r), -Inf, r) for r in (values ./ map(igap.cost, candidates)));
+        local j::Int64 = argmax(ratios);
+        if (values[j] > igap.cost(candidates[j]))
+            return ("Request", candidates[j]);
+        end
+    end
+    return first(best_action(igap, igap.observation));
 end
 
 function sum_out(key::String, factors::AbstractVector, bn::BayesianNetwork)

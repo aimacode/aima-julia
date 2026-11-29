@@ -171,3 +171,45 @@ end
 
 @test goal_test(job_shop_scheduling);
 
+
+# [Figure 11.11] angelic search: an angelic action stands for all the actions its description allows
+let h_1 = AngelicHighLevelAction(expr("h1"), (Array{Expression, 1}([expr("B")]), Array{Expression, 1}()), ["A", "\$-B"], ["A", "~B"]),
+    h_2 = AngelicHighLevelAction(expr("h2"), (Array{Expression, 1}([expr("A")]), Array{Expression, 1}()), ["\$\$A", "\$\$C"], ["A"])
+    @test Set((Set(a.effect_add_list), Set(a.effect_delete_list)) for a in angelic_action(h_1)) ==
+            Set([(Set([expr("A")]), Set([expr("B")])), (Set([expr("A")]), Set{Expression}())]);
+    @test length(angelic_action(h_1, optimistic=false)) == 1;
+    @test length(angelic_action(h_2)) == 9;
+    @test length(Set((Set(a.effect_add_list), Set(a.effect_delete_list)) for a in angelic_action(h_2))) == 9;
+    # the reachable sets: h1 surely adds A and deletes B, maybe it keeps B
+    @test angelic_reach(Set([expr("B")]), [h_1]) == Set([Set([expr("A")]), Set([expr("A"), expr("B")])]);
+    @test angelic_reach(Set([expr("B")]), [h_1], optimistic=false) == Set([Set([expr("A")])]);
+    @test angelic_reach(Set([expr("C")]), [h_1]) == Set{Set{Expression}}();
+end
+
+# Going to Honolulu (Section 11.4.3): Act is Go(Home, SFO) and then Fly(SFO, Honolulu); the taxi
+# costs the cash that the flight needs, so only the drive and the shuttle reach the goal.
+function angelic_primitive_action(action::String, precondition_positive::Array{String, 1}, add::Array{String, 1}, delete::Array{String, 1})
+    return PlanningHighLevelAction(expr(action), (map(expr, precondition_positive), Array{Expression, 1}()),
+                                    (map(expr, add), map(expr, delete)));
+end
+
+let drive = angelic_primitive_action("Drive(Home, SFOLongTermParking)", ["At(Home)", "Have(Car)"], ["At(SFOLongTermParking)"], ["At(Home)"]),
+    shuttle = angelic_primitive_action("Shuttle(SFOLongTermParking, SFO)", ["At(SFOLongTermParking)"], ["At(SFO)"], ["At(SFOLongTermParking)"]),
+    taxi = angelic_primitive_action("Taxi(Home, SFO)", ["At(Home)", "Have(Cash)"], ["At(SFO)"], ["At(Home)", "Have(Cash)"]),
+    fly = angelic_primitive_action("Fly(SFO, Honolulu)", ["At(SFO)", "Have(Cash)"], ["At(Honolulu)"], ["At(SFO)"]),
+    go = AngelicHighLevelAction(expr("Go(Home, SFO)"), (Array{Expression, 1}([expr("At(Home)")]), Array{Expression, 1}()),
+                                ["At(SFO)", "~At(Home)", "\$-Have(Cash)"], ["At(SFO)", "~At(Home)"]),
+    act = AngelicHighLevelAction(expr("Act"), (Array{Expression, 1}(), Array{Expression, 1}()),
+                                ["\$+At(Honolulu)", "\$-At(Home)", "\$-Have(Cash)"], Array{String, 1}()),
+    hierarchy = Dict(expr("Act")=>[[go, fly]], expr("Go(Home, SFO)")=>[[drive, shuttle], [taxi]])
+    local problem = AngelicPlanningProblem(map(expr, ["At(Home)", "Have(Car)", "Have(Cash)"]), [expr("At(Honolulu)")]);
+    local plan = angelic_search(problem, hierarchy, [act]);
+    @test plan == [drive, shuttle, fly];
+    @test is_primitive(plan, hierarchy) && !is_primitive([go, fly], hierarchy);
+    # the plan reaches the goal
+    @test all(problem.goal_test(s) for s in angelic_reach(problem.initial, plan));
+    # without the car the only way to SFO is the taxi, which leaves no cash for the flight
+    @test angelic_search(AngelicPlanningProblem(map(expr, ["At(Home)", "Have(Cash)"]), [expr("At(Honolulu)")]), hierarchy, [act]) === nothing;
+    # to reach SFO only, the taxi does it as well as the car
+    @test length(angelic_search(AngelicPlanningProblem(map(expr, ["At(Home)", "Have(Cash)"]), [expr("At(SFO)")]), hierarchy, [go])) == 1;
+end

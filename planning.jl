@@ -16,6 +16,8 @@ export AbstractPDDL,
         doubles_tennis_pddl, doubles_tennis_pddl_goal_test,
         PlanningHighLevelAction, check_resource, check_job_order,
         HighLevelPDDL, refinements, hierarchical_search,
+        AngelicHighLevelAction, angelic_action, AngelicPlanningProblem, angelic_reach,
+        is_primitive, angelic_refinements, making_progress, angelic_search, decompose,
         job_shop_scheduling_pddl, job_shop_scheduling_pddl_goal_test;
 
 abstract type AbstractPDDL end;
@@ -991,6 +993,232 @@ function hierarchical_search(problem::HighLevelPDDL, hierarchy)
         end
     end
     nothing;
+end
+
+#=
+
+    AngelicHighLevelAction is a high-level action with angelic semantics: besides its
+
+    preconditions, it has an optimistic and a pessimistic description of its effects, each an
+
+    array of strings, where "X" adds the literal X, "~X" deletes it, "$+X" possibly adds it,
+
+    "$-X" possibly deletes it, and "$$X" possibly adds or deletes it.
+
+=#
+struct AngelicHighLevelAction <: AbstractPlanningAction
+    name::String
+    arguments::Tuple
+    precondition_positive::Array{Expression, 1}
+    precondition_negated::Array{Expression, 1}
+    optimistic::Array{String, 1}
+    pessimistic::Array{String, 1}
+
+    function AngelicHighLevelAction(action::Expression,
+                                    precondition::Tuple{Vararg{Array{Expression, 1}, 2}},
+                                    optimistic::Array{String, 1},
+                                    pessimistic::Array{String, 1})
+        return new(action.operator, action.arguments, precondition[1], precondition[2], optimistic, pessimistic);
+    end
+end
+
+"""
+    angelic_action(hla::AngelicHighLevelAction; optimistic::Bool=true)
+
+Return the array of PlanningHighLevelActions that the optimistic (or the pessimistic)
+description of the angelic action 'hla' stands for: a possibly added (or deleted) literal
+gives two actions, one that adds (deletes) it and one that leaves it unchanged, and a literal
+possibly added or deleted gives three.
+"""
+function angelic_action(hla::AngelicHighLevelAction; optimistic::Bool=true)
+    local effects::AbstractVector = [(Array{Expression, 1}(), Array{Expression, 1}())];     # (add list, delete list)
+    for description in if_(optimistic, hla.optimistic, hla.pessimistic)
+        local new_effects::AbstractVector = [];
+        for (add_list, delete_list) in effects
+            if (startswith(description, "\$\$"))
+                local literal::Expression = expr(description[3:end]);
+                push!(new_effects, (vcat(add_list, [literal]), delete_list));
+                push!(new_effects, (add_list, vcat(delete_list, [literal])));
+                push!(new_effects, (add_list, delete_list));
+            elseif (startswith(description, "\$+"))
+                push!(new_effects, (vcat(add_list, [expr(description[3:end])]), delete_list));
+                push!(new_effects, (add_list, delete_list));
+            elseif (startswith(description, "\$-"))
+                push!(new_effects, (add_list, vcat(delete_list, [expr(description[3:end])])));
+                push!(new_effects, (add_list, delete_list));
+            elseif (startswith(description, "~"))
+                push!(new_effects, (add_list, vcat(delete_list, [expr(description[2:end])])));
+            else
+                push!(new_effects, (vcat(add_list, [expr(description)]), delete_list));
+            end
+        end
+        effects = new_effects;
+    end
+    return collect(PlanningHighLevelAction(Expression(hla.name, hla.arguments...),
+                                            (hla.precondition_positive, hla.precondition_negated),
+                                            (add_list, delete_list))
+                    for (add_list, delete_list) in effects);
+end
+
+#=
+
+    AngelicPlanningProblem is a planning problem whose states are sets of the literals that
+
+    hold, with a goal test on these sets.
+
+=#
+struct AngelicPlanningProblem
+    initial::Set{Expression}
+    goal_test::Function
+
+    function AngelicPlanningProblem(initial::Set{Expression}, goal_test::Function)
+        return new(initial, goal_test);
+    end
+
+    function AngelicPlanningProblem(initial::Array{Expression, 1}, goals::Array{Expression, 1})
+        return new(Set{Expression}(initial), (function(state::Set{Expression})return all(g in state for g in goals);end));
+    end
+end
+
+function angelic_applicable(action::T, state::Set{Expression}) where {T <: AbstractPlanningAction}
+    return (all(p in state for p in action.precondition_positive) &&
+            !any(p in state for p in action.precondition_negated));
+end
+
+function angelic_result(action::PlanningHighLevelAction, state::Set{Expression})
+    return union(setdiff(state, Set{Expression}(action.effect_delete_list)), Set{Expression}(action.effect_add_list));
+end
+
+"""
+    angelic_reach(state::Set{Expression}, plan::AbstractVector; optimistic::Bool=true)
+
+Return the set of the states that the sequence of actions 'plan' can reach from 'state'
+(REACH+ if 'optimistic', REACH- otherwise): a primitive action reaches one state if its
+preconditions hold, and an angelic action reaches the states of every action its description
+stands for.
+"""
+function angelic_reach(state::Set{Expression}, plan::AbstractVector; optimistic::Bool=true)
+    local states::Set{Set{Expression}} = Set{Set{Expression}}([state]);
+    for step in plan
+        local next_states::Set{Set{Expression}} = Set{Set{Expression}}();
+        local descriptions::AbstractVector = (typeof(step) <: AngelicHighLevelAction) ? angelic_action(step, optimistic=optimistic) : [step];
+        for s in states
+            for action in descriptions
+                if (angelic_applicable(action, s))
+                    push!(next_states, angelic_result(action, s));
+                end
+            end
+        end
+        states = next_states;
+    end
+    return states;
+end
+
+function is_high_level_action(action::T, hierarchy::Dict) where {T <: AbstractPlanningAction}
+    return !isempty(get(hierarchy, Expression(action.name, action.arguments...), []));
+end
+
+"""
+    is_primitive(plan::AbstractVector, hierarchy::Dict)
+
+Return true if no action of 'plan' has a refinement in 'hierarchy'.
+"""
+function is_primitive(plan::AbstractVector, hierarchy::Dict)
+    return !any(is_high_level_action(action, hierarchy) for action in plan);
+end
+
+"""
+    angelic_refinements(hla, outcome::Set{Expression}, hierarchy::Dict)
+
+Return the refinements of 'hla' in 'hierarchy' (a dictionary from the Expression of an
+action to an array of action sequences) whose first action is applicable in 'outcome'.
+"""
+function angelic_refinements(hla::T, outcome::Set{Expression}, hierarchy::Dict) where {T <: AbstractPlanningAction}
+    return collect(sequence for sequence in get(hierarchy, Expression(hla.name, hla.arguments...), [])
+                    if (isempty(sequence) || angelic_applicable(first(sequence), outcome)));
+end
+
+"""
+    making_progress(plan::AbstractVector, initial_plan::AbstractVector)
+
+Return false if 'plan' is the plan the search started from, i.e., if decomposing it would
+repeat the same call of angelic_search() and regress forever.
+"""
+function making_progress(plan::AbstractVector, initial_plan::AbstractVector)
+    return !((length(plan) == length(initial_plan)) && all(a === b for (a, b) in zip(plan, initial_plan)));
+end
+
+"""
+    angelic_search(problem::AngelicPlanningProblem, hierarchy::Dict, initial_plan::AbstractVector)
+
+Apply the hierarchical planning algorithm with angelic semantics (Fig. 11.11) to the given
+problem and return a primitive plan (an array of PlanningHighLevelActions), or 'nothing' on
+failure. A plan whose optimistic reachable set does not meet the goal is discarded, and a
+plan whose pessimistic reachable set meets it is committed to and decomposed. At top level,
+call it with [Act] as the initial plan.
+"""
+function angelic_search(problem::AngelicPlanningProblem, hierarchy::Dict, initial_plan::AbstractVector)
+    local frontier::FIFOQueue = FIFOQueue();
+    push!(frontier, collect(initial_plan));
+    while (true)
+        if (length(frontier) == 0)
+            return nothing;
+        end
+        local plan::AbstractVector = pop!(frontier);    # the shallowest plan in the frontier
+        if (any(problem.goal_test(s) for s in angelic_reach(problem.initial, plan, optimistic=true)))
+            if (is_primitive(plan, hierarchy))     # REACH+ is exact for primitive plans
+                return plan;
+            end
+            local guaranteed::AbstractVector = collect(s for s in angelic_reach(problem.initial, plan, optimistic=false)
+                                                        if (problem.goal_test(s)));
+            if (!isempty(guaranteed) && making_progress(plan, initial_plan))
+                return decompose(hierarchy, problem.initial, plan, first(guaranteed));
+            end
+            local index::Int64 = findfirst(a -> is_high_level_action(a, hierarchy), plan);
+            local prefix::AbstractVector = plan[1:(index - 1)];
+            local suffix::AbstractVector = plan[(index + 1):end];
+            # The prefix is primitive and REACH+ met the goal, so it has exactly one outcome.
+            local outcome::Set{Expression} = first(angelic_reach(problem.initial, prefix));
+            for sequence in angelic_refinements(plan[index], outcome, hierarchy)
+                push!(frontier, vcat(prefix, sequence, suffix));
+            end
+        end
+    end
+end
+
+"""
+    decompose(hierarchy::Dict, s_0::Set{Expression}, plan::AbstractVector, s_f::Set{Expression})
+
+Refine the plan 'plan', whose pessimistic reachable set from 's_0' holds 's_f', into a primitive
+plan, working backward from 's_f': for each action from the last, find a state 's_i' that the
+rest of the plan surely reaches and from which the action surely reaches 's_f', and solve the
+problem from 's_i' to 's_f' by angelic_search(). Return 'nothing' if some action cannot be refined.
+"""
+function decompose(hierarchy::Dict, s_0::Set{Expression}, plan::AbstractVector, s_f::Set{Expression})
+    local solution::AbstractVector = [];
+    plan = collect(plan);
+    while (!isempty(plan))
+        local action = pop!(plan);
+        local s_i::Union{Nothing, Set{Expression}} = nothing;
+        for s in angelic_reach(s_0, plan, optimistic=false)
+            if (s_f in angelic_reach(s, [action], optimistic=false))
+                s_i = s;
+                break;
+            end
+        end
+        if (s_i === nothing)
+            return nothing;
+        end
+        local final_state::Set{Expression} = s_f;
+        local problem::AngelicPlanningProblem = AngelicPlanningProblem(s_i, (function(state::Set{Expression})return state == final_state;end));
+        local sub_solution = angelic_search(problem, hierarchy, [action]);
+        if (sub_solution === nothing)
+            return nothing;
+        end
+        solution = vcat(sub_solution, solution);
+        s_f = s_i;
+    end
+    return solution;
 end
 
 function job_shop_scheduling_pddl_goal_test(kb::FirstOrderLogicKnowledgeBase)

@@ -24,6 +24,8 @@ export hash, ==, show,
         standardize_variables, fol_fc_ask,
         FirstOrderLogicKnowledgeBase, fetch_rules_for_goal,
         fol_bc_ask,
+        LogicVariable, LOGIC_TRAIL, prolog_list, deref, unify_trail, reset_trail,
+        append, resolve_term, append_solutions,
         is_number, differentiate, simplify, differentiate_simplify,
         constant_symbols, predicate_symbols;
 
@@ -1209,6 +1211,146 @@ dictionaries of substitutions.
 """
 function fol_bc_ask(kb::FirstOrderLogicKnowledgeBase, query::Expression)
     return fol_bc_or(kb, query, Dict(), standardize_variables_counter);
+end
+
+#=
+
+    LogicVariable is a variable of compiled Prolog code (Section 9.4.4): binding it is
+
+    destructive, and the global trail records it so that backtracking can undo the binding.
+
+    Prolog lists are tuples: the empty list is () and a non-empty list is the cons cell
+
+    (".", head, tail).
+
+=#
+mutable struct LogicVariable
+    binding::Any        # 'nothing' while the variable is unbound
+
+    function LogicVariable()
+        return new(nothing);
+    end
+end
+
+const LOGIC_TRAIL = Vector{LogicVariable}();    # the global trail of bound variables
+
+prolog_cons(head, tail) = (".", head, tail);
+
+"""
+    prolog_list(items::AbstractVector; tail=())
+
+Return the Prolog list of the given items, ending with 'tail'.
+"""
+function prolog_list(items::AbstractVector; tail=())
+    for item in reverse(items)
+        tail = prolog_cons(item, tail);
+    end
+    return tail;
+end
+
+"""
+    deref(term)
+
+Follow the bindings of a variable to the term it stands for.
+"""
+function deref(term)
+    while ((typeof(term) <: LogicVariable) && !(term.binding === nothing))
+        term = term.binding;
+    end
+    return term;
+end
+
+"""
+    unify_trail(x, y)
+
+Unify the two terms by binding variables in place, recording each binding on the global trail.
+On failure some bindings may remain: the caller resets the trail.
+"""
+function unify_trail(x, y)
+    x, y = deref(x), deref(y);
+    if ((x === y) || (!(typeof(x) <: LogicVariable) && !(typeof(y) <: LogicVariable) && (x == y)))
+        return true;
+    elseif (typeof(x) <: LogicVariable)
+        x.binding = y;
+        push!(LOGIC_TRAIL, x);
+        return true;
+    elseif (typeof(y) <: LogicVariable)
+        y.binding = x;
+        push!(LOGIC_TRAIL, y);
+        return true;
+    elseif ((typeof(x) <: Tuple) && (typeof(y) <: Tuple) && (length(x) == length(y)))
+        return all(unify_trail(a, b) for (a, b) in zip(x, y));
+    end
+    return false;
+end
+
+"""
+    reset_trail(mark::Int64)
+
+Undo the bindings made since the global trail had length 'mark'.
+"""
+function reset_trail(mark::Int64)
+    while (length(LOGIC_TRAIL) > mark)
+        pop!(LOGIC_TRAIL).binding = nothing;
+    end
+    nothing;
+end
+
+"""
+    append(ax, y, az, continuation::Function)
+
+Call 'continuation' once for every way of satisfying Append(ax, y, az), by the compiled form
+(Fig. 9.8) of the Prolog predicate Append([], Y, Y) and Append([A|X], Y, [A|Z]) :- Append(X, Y, Z).
+"""
+function append(ax, y, az, continuation::Function)
+    local trail::Int64 = length(LOGIC_TRAIL);
+    if (unify_trail(ax, ()) && unify_trail(y, az))
+        continuation();
+    end
+    reset_trail(trail);
+    local a::LogicVariable, x::LogicVariable, z::LogicVariable = LogicVariable(), LogicVariable(), LogicVariable();
+    if (unify_trail(ax, prolog_cons(a, x)) && unify_trail(az, prolog_cons(a, z)))
+        append(x, y, z, continuation);
+    end
+    nothing;
+end
+
+"""
+    resolve_term(term)
+
+Return the term with every bound variable replaced by its value, and the Prolog lists that
+end with () turned back into arrays.
+"""
+function resolve_term(term)
+    term = deref(term);
+    if (term == ())
+        return [];
+    elseif ((typeof(term) <: Tuple) && (length(term) == 3) && (term[1] == "."))
+        local items::AbstractVector = [];
+        while ((typeof(term) <: Tuple) && (length(term) == 3) && (term[1] == "."))
+            push!(items, resolve_term(term[2]));
+            term = deref(term[3]);
+        end
+        return (term == ()) ? items : vcat(items, [resolve_term(term)]);
+    end
+    return term;
+end
+
+"""
+    append_solutions(ax, y, az)
+
+Return all the solutions of Append(ax, y, az) as (ax, y, az) tuples of arrays; arrays are
+taken as Prolog lists, and LogicVariables as unknowns.
+"""
+function append_solutions(ax, y, az)
+    ax, y, az = ((typeof(t) <: AbstractVector) ? prolog_list(t) : t for t in (ax, y, az));
+    local solutions::AbstractVector = [];
+    local mark::Int64 = length(LOGIC_TRAIL);
+    append(ax, y, az, (function()
+                            push!(solutions, (resolve_term(ax), resolve_term(y), resolve_term(az)));
+                        end));
+    reset_trail(mark);
+    return solutions;
 end
 
 function is_number(n::String)   # Not to be confused with isnumeric() from Julia's Base library.

@@ -34,6 +34,42 @@ end
 
 @test solution(recursive_best_first_search(ab)) == ["S", "R", "P", "B"];
 
+# [Figure 3.14] bidirectional best-first search: the optimal path, joined where the two halves meet
+let bs = bidirectional_search(ab)
+    @test solution(bs) == ["S", "R", "P", "B"];
+    @test bs.path_cost == 418.0;
+    @test [n.state for n in path(bs)] == ["A", "S", "R", "P", "B"];
+end
+
+@test bidirectional_search(GraphProblem("A", "A", aimajulia.romania)).path_cost == 0.0;
+
+@test bidirectional_search(GraphProblem("O", "N", aimajulia.romania)).path_cost ==
+        astar_search(GraphProblem("O", "N", aimajulia.romania)).path_cost;
+
+# with f = g + h, the default TERMINATED is correct for an admissible h
+let p_F = GraphProblem("A", "B", aimajulia.romania), p_B = GraphProblem("B", "A", aimajulia.romania)
+    local bs = bidirectional_best_first_search(p_F, (n -> n.path_cost + p_F.h.f(p_F, n)),
+                                                p_B, (n -> n.path_cost + p_B.h.f(p_B, n)));
+    @test bs.path_cost == 418.0 && last(path(bs)).state == "B";
+end
+
+# a graph with two components has no solution
+let g = UndirectedGraph(Dict("X"=>Dict("Y"=>1), "Z"=>Dict("W"=>2)), Dict{String, Tuple{Any, Any}}())
+    @test bidirectional_search(GraphProblem("X", "W", g)) === nothing;
+end
+
+# [Section 3.5.5] SMA*: with enough memory it finds what A* finds
+@test solution(sma_star_search(ab, 100)) == ["S", "R", "P", "B"];
+
+# 8 nodes still hold the optimal path, 5 nodes long
+@test sma_star_search(ab, 8).path_cost == 418.0;
+
+# 4 nodes hold only the path through Fagaras, the best one that fits
+@test solution(sma_star_search(ab, 4)) == ["S", "F", "B"];
+
+# 3 nodes hold no path to Bucharest
+@test sma_star_search(ab, 3) === nothing;
+
 @test compare_searchers([GraphProblem("A", "B", aimajulia.romania),
                         GraphProblem("O", "N", aimajulia.romania),
                         GraphProblem("Q", "WA", aimajulia.australia)],

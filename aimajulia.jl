@@ -20,6 +20,8 @@ include("planning.jl");
 
 include("probability.jl");
 
+include("probabilistic_programming.jl");
+
 include("mdp.jl");
 
 include("learning.jl");

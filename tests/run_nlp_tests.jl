@@ -230,3 +230,15 @@ hubs = [page_A.hub, page_B.hub, page_C.hub, page_D.hub, page_E.hub, page_F.hub];
 
 @test (reduce(max, hubs) == page_E.hub);
 
+
+# [Figure 23.8] the annotated Penn Treebank tree and its traces
+@test join(tree_words(sentence_tree), " ") == "Her eyes were glazed as if she did n't hear or even see him .";
+
+@test tree_traces(sentence_tree) == Dict("1"=>["him"], "2"=>["Her", "eyes"]);
+
+@test sentence_tree.root == "S";
+
+let t = parse_treebank("(S (NP I) (VP saw (NP it)))")
+    @test tree_words(t) == ["I", "saw", "it"];
+    @test isempty(tree_traces(t));
+end

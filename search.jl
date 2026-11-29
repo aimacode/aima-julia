@@ -10,11 +10,12 @@ export Problem, InstrumentedProblem,
         breadth_first_tree_search, depth_first_tree_search, depth_first_graph_search,
         breadth_first_search, best_first_graph_search, uniform_cost_search,
         recursive_dls, depth_limited_search, iterative_deepening_search,
+        join_nodes, bidirectional_best_first_search, bidirectional_search,
         greedy_best_first_graph_search,
         Graph, make_undirected, connect_nodes, get_linked_nodes, get_nodes,
         UndirectedGraph, RandomGraph,
         GraphProblem,
-        astar_search, recursive_best_first_search,
+        astar_search, recursive_best_first_search, sma_star_search,
         hill_climbing, exp_schedule, simulated_annealing,
         or_search, and_search, and_or_graph_search,
         OnlineDFSAgentProgram, update_state, execute,
@@ -602,6 +603,92 @@ function iterative_deepening_search(problem::T) where {T <: AbstractProblem}
     return nothing;
 end
 
+"""
+    join_nodes(dir::String, child::Node, other::Node)
+
+Join the path of 'child', found in the direction 'dir' ("F" or "B"), with the path of 'other',
+found in the other direction, at their common state, and return the goal node of the joined
+path from the start state to a goal state. The actions of the backward half are taken to be
+the states they lead to (as in GraphProblem) and its step costs to be the same in both
+directions.
+"""
+function join_nodes(dir::String, child::Node, other::Node)
+    local forward::Node = if_((dir == "F"), child, other);
+    local backward::Node = if_((dir == "F"), other, child);
+    local node::Node = forward;
+    while (!(backward.parent === nothing))
+        local next_state = backward.parent.state;
+        node = Node{typeof(next_state)}(next_state, parent=node, action=next_state,
+                                        path_cost=node.path_cost + (backward.path_cost - backward.parent.path_cost));
+        backward = backward.parent;
+    end
+    return node;
+end
+
+function bibf_proceed(dir::String, problem::T, frontier::PQueue, f::Function, reached::Dict, reached_2::Dict, solution::Union{Nothing, Node}) where {T <: AbstractProblem}
+    local node::Node = pop!(frontier);
+    for child in expand(node, problem)
+        local s = child.state;
+        if (!haskey(reached, s) || (child.path_cost < reached[s].path_cost))
+            reached[s] = child;
+            push!(frontier, child, f);
+            if (haskey(reached_2, s))
+                local solution_2::Node = join_nodes(dir, child, reached_2[s]);
+                if ((solution === nothing) || (solution_2.path_cost < solution.path_cost))
+                    solution = solution_2;
+                end
+            end
+        end
+    end
+    return solution;
+end
+
+"""
+    bidirectional_best_first_search(problem_F, f_F, problem_B, f_B; terminated::Union{Nothing, Function}=nothing)
+
+Search forward from the initial state of 'problem_F' and backward from the initial state of
+'problem_B' (a goal state of 'problem_F', with the actions reversed) by the bidirectional
+best-first search algorithm (Fig. 3.14), with the two frontiers ordered by the evaluation
+functions 'f_F' and 'f_B', and return the goal node of the best solution found, or 'nothing'.
+
+The book leaves TERMINATED unspecified: the call terminated(solution, frontier_F, frontier_B)
+decides when to stop. By default the search stops when a frontier is empty, or when the cost
+of the solution is not greater than the evaluation of the top of either frontier, which is
+correct when f_F and f_B never overestimate the cost of a solution through a node.
+"""
+function bidirectional_best_first_search(problem_F::T1, f_F::Function, problem_B::T2, f_B::Function; terminated::Union{Nothing, Function}=nothing) where {T1 <: AbstractProblem, T2 <: AbstractProblem}
+    local is_terminated::Function;
+    if (terminated === nothing)
+        is_terminated = (function(solution, frontier_F::PQueue, frontier_B::PQueue)
+                            return (isempty(frontier_F) || isempty(frontier_B) ||
+                                    (!(solution === nothing) &&
+                                    (solution.path_cost <= max(frontier_F.array[1][1], frontier_B.array[1][1]))));
+                        end);
+    else
+        is_terminated = terminated;
+    end
+    local node_F = Node{typeof(problem_F.initial)}(problem_F.initial);
+    local node_B = Node{typeof(problem_B.initial)}(problem_B.initial);
+    local frontier_F::PQueue = PQueue();
+    push!(frontier_F, node_F, f_F);
+    local frontier_B::PQueue = PQueue();
+    push!(frontier_B, node_B, f_B);
+    local reached_F::Dict = Dict{Any, Node}(node_F.state=>node_F);
+    local reached_B::Dict = Dict{Any, Node}(node_B.state=>node_B);
+    local solution::Union{Nothing, Node} = nothing;
+    if (node_F.state == node_B.state)
+        solution = node_F;
+    end
+    while (!is_terminated(solution, frontier_F, frontier_B))
+        if (frontier_F.array[1][1] < frontier_B.array[1][1])
+            solution = bibf_proceed("F", problem_F, frontier_F, f_F, reached_F, reached_B, solution);
+        else
+            solution = bibf_proceed("B", problem_B, frontier_B, f_B, reached_B, reached_F, solution);
+        end
+    end
+    return solution;
+end
+
 const greedy_best_first_graph_search = best_first_graph_search;
 
 #=
@@ -799,6 +886,32 @@ function initial_to_goal_distance(gp::InstrumentedProblem, n::Node)
 end
 
 """
+    bidirectional_search(problem::GraphProblem)
+
+Apply the bidirectional best-first search (Fig. 3.14) with f(n) = g(n) in both directions,
+i.e., bidirectional uniform-cost search, to the given graph problem, searching backward on
+the graph with its links reversed. The search stops when the two frontiers are exhausted
+or when the sum of the path costs at their tops is not less than the cost of the solution.
+Return the goal node of an optimal solution, or 'nothing' if there is none.
+"""
+function bidirectional_search(problem::GraphProblem)
+    local reversed_graph = Graph{eltype(problem.graph)}(directed=true);
+    for (location_A, links) in problem.graph.dict
+        for (location_B, d) in links
+            connect_nodes(reversed_graph, location_B, location_A, distance=d);
+        end
+    end
+    local problem_B::GraphProblem = GraphProblem(problem.goal, problem.initial, reversed_graph);
+    local g::Function = (function(n::Node)return n.path_cost;end);
+    return bidirectional_best_first_search(problem, g, problem_B, g,
+                                            terminated=(function(solution, frontier_F::PQueue, frontier_B::PQueue)
+                                                            return (isempty(frontier_F) || isempty(frontier_B) ||
+                                                                    (!(solution === nothing) &&
+                                                                    (solution.path_cost <= frontier_F.array[1][1] + frontier_B.array[1][1])));
+                                                        end));
+end
+
+"""
     astar_search(problem::GraphProblem; h::Union{Nothing, Function}=nothing)
 
 Apply the A* search (best-first graph search with f(n)=g(n)+h(n)) to the given problem 'problem'.
@@ -889,6 +1002,124 @@ function recursive_best_first_search(problem::InstrumentedProblem; h::Union{Noth
     node.f = eval_memoized_function(mh, problem, node);
     result, bestf = RBFS(problem, node, Inf, mh);
     return result;
+end
+
+"""
+    sma_star_search(problem::T, memory::Int64; h::Union{Nothing, Function}=nothing) where {T <: AbstractProblem}
+
+Search the given problem by the simplified memory-bounded A* algorithm (Section 3.5.5) and
+return the goal node of the best solution reachable within 'memory' nodes, or 'nothing' if
+no solution fits in it. The search proceeds like A* until the search tree holds 'memory'
+nodes, then it drops the worst leaf (the highest f, the oldest among ties) and backs its
+f-value up to the parent, which regenerates the forgotten subtree only when every other
+path looks worse. A node is ranked by the f of the next successor it would generate, and
+it is backed up as soon as all its successors were generated, counting the forgotten ones.
+It expands the newest best leaf, so a leaf is never chosen for expansion and deletion at once.
+
+The heuristic h(problem, node) defaults to problem.h, as in astar_search().
+"""
+function sma_star_search(problem::T, memory::Int64; h::Union{Nothing, Function}=nothing) where {T <: AbstractProblem}
+    local mh::Function = if_((h === nothing), (function(p, n)return p.h.f(p, n);end), h);
+    local clock::Int64 = 0;
+    # Bookkeeping of the nodes in the tree, keyed by the node itself (not by its state).
+    local children = IdDict{Node, Vector{Node}}();      # successors currently in memory
+    local pending = IdDict{Node, Vector{Any}}();        # actions not tried yet
+    local forgotten = IdDict{Node, Vector{Pair{Any, Float64}}}();     # action => backed-up f of a dropped successor
+    local times = IdDict{Node, Int64}();
+
+    local make = (function(node::Node, parent_f::Float64, remembered::Union{Nothing, Float64})
+                    children[node] = Vector{Node}();
+                    pending[node] = reverse(collect(actions(problem, node.state)));
+                    forgotten[node] = Vector{Pair{Any, Float64}}();
+                    clock = clock + 1;
+                    times[node] = clock;
+                    if (goal_test(problem, node.state))
+                        node.f = max(parent_f, node.path_cost + mh(problem, node));
+                    elseif ((node.depth >= memory - 1) || isempty(pending[node]))
+                        node.f = Inf;   # it cannot lead to a solution that fits in memory
+                    else
+                        node.f = max(parent_f, node.path_cost + mh(problem, node), something(remembered, 0.0));
+                    end
+                    return node;
+                end);
+    local complete = (function(node::Node)    # all the successors of node are in memory
+                        return isempty(pending[node]) && isempty(forgotten[node]);
+                    end);
+    local backup = (function(node::Union{Nothing, Node})   # once all its successors are generated, a node is worth the best
+                        while (!(node === nothing) && isempty(pending[node]))
+                            local f::Float64 = minimum(vcat(Float64[c.f for c in children[node]],
+                                                            Float64[last(p) for p in forgotten[node]]), init=Inf);
+                            if (f == node.f)
+                                break;
+                            end
+                            node.f = f;
+                            node = node.parent;
+                        end
+                        nothing;
+                    end);
+    local priority = (function(node::Node)    # the f of the next successor node would generate
+                        if (!isempty(pending[node]) || goal_test(problem, node.state))
+                            return node.f;
+                        end
+                        return minimum(last(p) for p in forgotten[node]);
+                    end);
+
+    local root::Node = make(Node{typeof(problem.initial)}(problem.initial), 0.0, nothing);
+    local tree::Vector{Node} = Node[root];
+    while (true)
+        local n::Union{Nothing, Node} = nothing;
+        for x in tree
+            if (!complete(x) || goal_test(problem, x.state))
+                # the lowest priority, the newest among ties
+                if ((n === nothing) || (priority(x), -times[x]) < (priority(n), -times[n]))
+                    n = x;
+                end
+            end
+        end
+        if ((n === nothing) || (priority(n) == Inf))
+            return nothing;
+        end
+        if (goal_test(problem, n.state))
+            return n;
+        end
+        if (length(tree) >= memory)
+            local worst::Union{Nothing, Node} = nothing;
+            for x in tree
+                if (isempty(children[x]) && !(x === root) && !(x === n))
+                    # the highest f, the oldest among ties
+                    if ((worst === nothing) || (x.f, -times[x]) > (worst.f, -times[worst]))
+                        worst = x;
+                    end
+                end
+            end
+            if (worst === nothing)  # the tree is one path that fills the memory
+                n.f = Inf;
+                empty!(pending[n]);
+                empty!(forgotten[n]);
+                backup(n.parent);
+                continue;
+            end
+            # Nodes compare by state, so remove this very node, not an equal one.
+            filter!(x -> !(x === worst), tree);
+            local parent::Node = worst.parent;
+            filter!(c -> !(c === worst), children[parent]);
+            push!(forgotten[parent], Pair{Any, Float64}(worst.action, worst.f));
+            backup(parent);
+        end
+        local action;
+        local remembered::Union{Nothing, Float64} = nothing;
+        if (!isempty(pending[n]))
+            action = pop!(pending[n]);
+        else
+            local i::Int64 = argmin([last(p) for p in forgotten[n]]);
+            action, remembered = first(forgotten[n][i]), last(forgotten[n][i]);
+            deleteat!(forgotten[n], i);
+        end
+        local s::Node = make(child_node(n, problem, action), n.f, remembered);
+        push!(children[n], s);
+        push!(tree, s);
+        backup(n);
+    end
 end
 
 """

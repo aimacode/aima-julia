@@ -3,6 +3,7 @@ export Rules, Lexicon, Grammar,
         rewrites_for, is_category, cnf_rules, rewrite, generate_random_sentence,
         ProbabilityRules, ProbabilityLexicon, ProbabilityGrammar,
         Chart, parse_sentence, cyk_parse,
+        ParseTree, parse_treebank, tree_words, tree_traces, sentence_tree,
         Page, load_page_html, determine_inlinks, find_outlinks, init_pages, only_wikipedia_urls,
         expand_pages, relevant_pages, normalize_pages,
         ConvergenceDetector, detect_convergence, get_inlinks, get_outlinks, HITS;
@@ -525,6 +526,117 @@ function cyk_parse(words::Array{String, 1}, grammar::ProbabilityGrammar)
     end
     return P;
 end
+
+#=
+
+    ParseTree is a parse-tree node with a root label and an array of leaves, which are either
+
+    words (strings) or subtrees.
+
+=#
+struct ParseTree
+    root::String
+    leaves::AbstractVector
+
+    function ParseTree(root::String, leaves::Vararg{Any})
+        return new(root, collect(Any, leaves));
+    end
+end
+
+"""
+    parse_treebank(text::String)
+
+Read a tree in the bracketed notation of the Penn Treebank, e.g., "(S (NP-2 Her eyes) (VP were ...))",
+into a ParseTree whose leaves are the words and the subtrees.
+"""
+function parse_treebank(text::String)
+    local tokens::Array{String, 1} = map(String, split(replace(replace(text, "(" => " ( "), ")" => " ) ")));
+    local read_tree::Function = (function(i::Int64)
+                                    if (tokens[i] != "(")
+                                        error("parse_treebank(): A tree starts with (!");
+                                    end
+                                    local root::String = tokens[i + 1];
+                                    local children::AbstractVector = [];
+                                    i = i + 2;
+                                    while (tokens[i] != ")")
+                                        if (tokens[i] == "(")
+                                            local child::ParseTree;
+                                            child, i = read_tree(i);
+                                            push!(children, child);
+                                        else
+                                            push!(children, tokens[i]);
+                                            i = i + 1;
+                                        end
+                                    end
+                                    return ParseTree(root, children...), i + 1;
+                                end);
+    local tree::ParseTree, last_index::Int64 = read_tree(1);
+    if (last_index != length(tokens) + 1)
+        error("parse_treebank(): Found text after the end of the tree!");
+    end
+    return tree;
+end
+
+"""
+    tree_words(tree::ParseTree)
+
+Return the words of the given tree, left to right, without the traces such as "*-1".
+"""
+function tree_words(tree::ParseTree)
+    local words::Array{String, 1} = Array{String, 1}();
+    for leaf in tree.leaves
+        if (typeof(leaf) <: ParseTree)
+            append!(words, tree_words(leaf));
+        elseif (!startswith(leaf, "*"))
+            push!(words, leaf);
+        end
+    end
+    return words;
+end
+
+"""
+    tree_traces(tree::ParseTree)
+
+Return a dictionary that maps the index of every trace (the n in "*-n") to the words of the
+constituent labelled with "-n", the phrase that moved there.
+"""
+function tree_traces(tree::ParseTree)
+    local labelled::Dict{String, Array{String, 1}} = Dict{String, Array{String, 1}}();
+    local traces::Set{String} = Set{String}();
+    local visit::Function = (function(t::ParseTree)
+                                local i::Union{Nothing, Int64} = findlast(isequal('-'), t.root);
+                                if (!(i === nothing) && (i > 1) && (i < length(t.root)) && all(isdigit, t.root[(i + 1):end]))
+                                    labelled[t.root[(i + 1):end]] = tree_words(t);
+                                end
+                                for leaf in t.leaves
+                                    if (typeof(leaf) <: ParseTree)
+                                        visit(leaf);
+                                    elseif (startswith(leaf, "*-"))
+                                        push!(traces, leaf[3:end]);
+                                    end
+                                end
+                                nothing;
+                            end);
+    visit(tree);
+    return Dict{String, Array{String, 1}}(n=>labelled[n] for n in traces if haskey(labelled, n));
+end
+
+# The annotated Penn Treebank tree (Fig. 23.8) of "Her eyes were glazed as if she didn't hear
+# or even see him.": the traces *-2 and *-1 stand for the moved phrases [NP-2 Her eyes] and [NP-1 him].
+sentence_tree = parse_treebank("""
+(S (NP-2 Her eyes)
+   (VP were
+       (VP glazed
+           (NP *-2)
+           (SBAR-ADV as if
+               (S (NP she)
+                  (VP did n't
+                      (VP (VP hear (NP *-1))
+                          or
+                          (VP (ADVP even) see (NP *-1))
+                          (NP-1 him)))))))
+   .)
+""");
 
 #=
 
