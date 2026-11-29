@@ -257,6 +257,9 @@ transition = Dict([Pair("A", Dict([Pair("Left", "A"), Pair("Right", "B")])),
 
 @test sat_plan("C", transition, "A", 3) == ["Left", "Left"];
 
+# Satisfiable only with both symbols false, so the P = true branch fails whichever symbol comes first
+@test dpll_satisfiable(expr("(~A | ~B) & (~A | B) & (A | ~B)")) == Dict([Pair(Expression("A"), false), Pair(Expression("B"), false)]);
+
 transition = Dict([Pair((0, 0), Dict([Pair("Right", (0, 1)), Pair("Down", (1, 0))])),
                     Pair((0, 1), Dict([Pair("Left", (1, 0)), Pair("Down", (1, 1))])),
                     Pair((1, 0), Dict([Pair("Right", (1, 0)), Pair("Up", (1, 0)), Pair("Left", (1, 0)), Pair("Down", (1, 0))])),

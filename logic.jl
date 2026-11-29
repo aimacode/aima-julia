@@ -381,16 +381,12 @@ function dpll(clauses::Array{Expression, 1}, symbols::Array{Expression, 1}, mode
     end
     P, symbols = symbols[1], symbols[2:end];
 
-    first_recursive_call = dpll(clauses, symbols, extend(model, P, true));
-    second_recursive_call = dpll(clauses, symbols, extend(model, P, false));
-
-    if (typeof(first_recursive_call) <: Dict)
-        return first_recursive_call;
-    elseif (typeof(first_recursive_call) <: Dict)
-        return second_recursive_call;
-    else
-        return false;
+    # DPLL(clauses, rest, model ∪ {P=true}) or DPLL(clauses, rest, model ∪ {P=false})
+    local result = dpll(clauses, symbols, extend(model, P, true));
+    if (typeof(result) <: Dict)
+        return result;
     end
+    return dpll(clauses, symbols, extend(model, P, false));
 end
 
 """
