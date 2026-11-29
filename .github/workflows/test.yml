@@ -1,0 +1,31 @@
+name: test
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        julia: ["lts", "1"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: ${{ matrix.julia }}
+      - name: run the tests
+        working-directory: tests
+        run: |
+          ln -s ../aima-data aima-data
+          for t in agent search util game csp logic planning probability mdp learning kl rl nlp text; do
+            echo "::group::$t"
+            julia --color=yes run_${t}_tests.jl || failed="$failed $t"
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi

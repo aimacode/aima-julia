@@ -1,6 +1,6 @@
 # aima-julia
 
-[![Build Status](https://travis-ci.org/aimacode/aima-julia.svg?branch=master)](https://travis-ci.org/aimacode/aima-julia)
+[![test](https://github.com/aimacode/aima-julia/actions/workflows/test.yml/badge.svg)](https://github.com/aimacode/aima-julia/actions/workflows/test.yml)
 
 Julia (v1.1) implementation of the algorithms found in "Artificial Intelligence: A Modern Approach".
 
