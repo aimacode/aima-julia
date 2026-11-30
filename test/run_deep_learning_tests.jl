@@ -2,6 +2,8 @@ using Test;
 
 using Random;
 
+using LinearAlgebra;
+
 using aima;
 
 # The following deep learning tests are ported from the aima-python tests of deep_learning.py
@@ -54,3 +56,32 @@ let bn = BatchNormalizationLayer(3)
 end
 @test forward!(OutputLayer(2), [1.0, 1.0]) == [0.5, 0.5];
 @test length(get_batch(reshape(collect(1:10), 5, 2), 2)) == 3;
+
+# [Section 21.4] stochastic gradient descent on a perceptron for the iris dataset
+let iris = iris_dataset(), rng = MersenneTwister(1)
+    local net = AbstractLayer[InputLayer(4), DenseLayer(4, 3, rng=rng)];
+    local before = sum(back_propagation(init_examples(iris.examples, iris.inputs, iris.target, 3)..., net, mean_squared_error_loss)[2]);
+    @test stochastic_gradient_descent(iris, net, mean_squared_error_loss, epochs=50, l_rate=0.01, batch_size=5, rng=rng) === net;
+    local after = sum(back_propagation(init_examples(iris.examples, iris.inputs, iris.target, 3)..., net, mean_squared_error_loss)[2]);
+    @test after < before / 2;
+end
+
+# [Section 21.6] a simple recurrent network learns to recognize the binary sequences that start with 1,
+# which needs the memory of the first element until the end of the sequence
+let sequences = [[[Float64(b)] for b in digits(n, base=2, pad=5)] for n in 0:31]
+    local labels = [Float64(s[1][1]) for s in sequences];
+    local rnn = SimpleRNNLearner((sequences, labels), hidden_size=8, epochs=300, l_rate=0.1, rng=MersenneTwister(1));
+    @test count((predict(rnn, s) > 0.5) == (l == 1) for (s, l) in zip(sequences, labels)) == 32;
+    @test 0 < predict(rnn, sequences[1]) < 1;
+end
+
+# [Section 21.7.1] a linear autoencoder with 2 units reconstructs the points of a plane in 4 dimensions
+let rng = MersenneTwister(1), u = [1.0, 0.0, 1.0, 0.0] ./ sqrt(2), v = [0.0, 1.0, 0.0, -1.0] ./ sqrt(2)
+    local inputs = [a .* u .+ b .* v for (a, b) in zip(randn(rng, 50), randn(rng, 50))];
+    local untrained = AutoencoderLearner(inputs, 2, epochs=0, rng=MersenneTwister(2));
+    local al = AutoencoderLearner(inputs, 2, epochs=300, l_rate=0.01, batch_size=5, rng=MersenneTwister(2));
+    @test length(encode(al, inputs[1])) == 2 && length(predict(al, inputs[1])) == 4;
+    @test reconstruction_error(al, inputs) < 1e-3 < reconstruction_error(untrained, inputs);
+    # a point off the plane is not reconstructed
+    @test norm(predict(al, [1.0, 0.0, -1.0, 0.0]) - [1.0, 0.0, -1.0, 0.0]) > 0.5;
+end
