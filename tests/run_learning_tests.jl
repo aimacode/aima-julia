@@ -309,3 +309,76 @@ println();
 
 @test (weighted_replicate(["A", "B", "C"], [1, 2, 1], 4) == ["A", "B", "B", "C"]);
 
+
+# The following tests are ported from the aima-python tests of learning.py
+
+using Random;
+
+@test parse_csv(read("./aima-data/iris.csv", String))[1] == [5.1, 3.5, 1.4, 0.2, "setosa"];
+@test parse_csv("1, 2, 3 \n 0, 2, na") == [[1, 2, 3], [0, 2, "na"]];
+
+@test accuracy_score([1, 2, 3, 4], [1, 2, 0, 4]) == 0.75;
+@test r2_score([1.0, 2.0, 3.0], [1.0, 2.0, 3.0]) == 1.0;
+
+@test linear_kernel([1.0 2.0; 3.0 4.0]) == [5.0 11.0; 11.0 25.0];
+@test polynomial_kernel([1.0 2.0], [3.0 4.0]) == fill(144.0, 1, 1);
+@test rbf_kernel([0.0 0.0], [1.0 1.0], gamma=0.5) ≈ fill(exp(-1.0), 1, 1);
+
+let iris = DataSet(name="iris", examples="./aima-data/iris.csv")
+    local train, test = train_test_split(iris, 0.2);
+    @test size(train, 1) == 120 && size(test, 1) == 30;
+end
+
+# [Section 19.7.5] the support vector classifier, one-vs-rest and one-vs-one, on iris
+let iris = DataSet(name="iris", examples="./aima-data/iris.csv")
+    classes_to_numbers(iris, map(SubString{String}, ["setosa", "versicolor", "virginica"]));
+    local X = Float64.(iris.examples[:, iris.inputs]);
+    local y = Int64.(iris.examples[:, iris.target]);
+    local tests = [([5.0 3.1 0.9 0.1], 1), ([5.1 3.5 1.0 0.0], 1), ([4.9 3.3 1.1 0.1], 1),
+                    ([6.0 3.0 4.0 1.1], 2), ([6.1 2.2 3.5 1.0], 2), ([5.9 2.5 3.3 1.1], 2),
+                    ([7.5 4.1 6.2 2.3], 3), ([7.3 4.0 6.1 2.4], 3), ([7.0 3.3 6.1 2.5], 3)];
+    local ovr = fit!(MultiClassLearner(SVC()), X, y);
+    @test all(predict(ovr, x) == [c] for (x, c) in tests);
+    local ovo = fit!(MultiClassLearner(SVC(kernel=rbf_kernel), decision_function="ovo"), X, y);
+    @test all(predict(ovo, x) == [c] for (x, c) in tests);
+    @test accuracy_score(predict(ovo, X), y) > 0.9;
+    # setosa is linearly separable from the other two classes
+    local svc = fit!(SVC(), X, [(c == 1) ? 1.0 : -1.0 for c in y]);
+    @test all(predict(svc, X) .== [(c == 1) ? 1.0 : -1.0 for c in y]);
+end
+
+# the support vector regressor fits the line y = 2 x + 1 within its epsilon-insensitive tube
+let X = reshape(collect(0.0:0.5:5.0), :, 1), y = 2 .* vec(X) .+ 1
+    local svr = fit!(SVR(C=10.0, epsilon=0.1), X, y);
+    @test all(abs.(predict(svr, X) .- y) .<= 0.1 + 1e-3);
+    @test r2_score(predict(svr, X), y) > 0.99;
+    svr = fit!(SVR(kernel=rbf_kernel, C=10.0, epsilon=0.1), X, y);
+    @test r2_score(predict(svr, X), y) > 0.95;
+end
+
+let iris = DataSet(name="iris", examples="./aima-data/iris.csv")
+    classes_to_numbers(iris, nothing);
+    @test predict(LinearRegressionLearner(iris, rng=MersenneTwister(1)), iris.examples[1, 1:4]) isa Float64;
+    local lll = LogisticLinearLearner(iris, rng=MersenneTwister(1));
+    @test 0.0 < predict(lll, iris.examples[1, 1:4]) < 1.0;
+end
+
+# [Section 20.3.1] EM recovers two well-separated Gaussian blobs around (0, 0) and (10, 10)
+let rng = MersenneTwister(42)
+    local data = vcat(randn(rng, 100, 2), randn(rng, 100, 2) .+ 10);
+    local model = gaussian_mixture_em(data, 2, rng=rng);
+    local means = sort([model["means"][i, :] for i in 1:2]);
+    @test isapprox(means[1], [0, 0], atol=0.5) && isapprox(means[2], [10, 10], atol=0.5);
+    @test isapprox(sum(model["weights"]), 1.0) && all(isapprox.(model["weights"], 0.5, atol=0.1));
+    local labels = [argmax(model["responsibilities"][j, :]) for j in 1:200];
+    @test labels[1] != labels[end] && length(Set(labels[1:100])) == 1 && length(Set(labels[101:200])) == 1;
+end
+
+# [Section 20.3.2] EM recovers the two bags of candy, whose 3 features are true with probability 0.8 and 0.3
+let rng = MersenneTwister(42)
+    local candies = vcat(Int64.(rand(rng, 1000, 3) .< 0.8), Int64.(rand(rng, 1000, 3) .< 0.3));
+    local model = naive_bayes_em(candies, 2, rng=rng);
+    local components = sort([model["probabilities"][i, :] for i in 1:2], by=sum);
+    @test all(isapprox.(components[1], 0.3, atol=0.1)) && all(isapprox.(components[2], 0.8, atol=0.1));
+    @test isapprox(sum(model["weights"]), 1.0) && all(isapprox.(model["weights"], 0.5, atol=0.1));
+end
