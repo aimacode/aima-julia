@@ -5,7 +5,7 @@ using Random;
 
 export AbstractGame, Figure52Game, TicTacToeGame, ConnectFourGame,
         TicTacToeState, ConnectFourState,
-        minimax_decision, alphabeta_full_search, alphabeta_search,
+        minimax_decision, alphabeta_full_search, alphabeta_search, iterative_deepening_alphabeta_search,
         MonteCarloTreeSearchNode, ucb, monte_carlo_tree_search, monte_carlo_tree_search_player,
         display,
         random_player, alphabeta_player, play_game;
@@ -493,6 +493,26 @@ function alphabeta_search(state::TicTacToeState, game::T; d::Int64=4, cutoff_tes
                     (function(action::Tuple{Signed, Signed},; relevant_game::AbstractGame=game, relevant_state::TicTacToeState=state, relevant_player::String=player, cutoff_test::Function=cutoff_test_fn, eval_fn::Function=evaluation_fn)
                         return alphabeta_search_min_value(relevant_game, relevant_player, cutoff_test, eval_fn, result(relevant_game, relevant_state, action), -Inf64, Inf64, 0);
                     end));
+end
+
+"""
+    iterative_deepening_alphabeta_search(state, game; time_limit=1.0, max_depth=50, evaluation_fn=nothing)
+
+Run alphabeta_search with the depth limits 1, 2, 3, ... and return the move of the deepest
+search completed when time_limit seconds have passed (or when max_depth is reached), so that
+the program always has a move ready, however much time it is given (Section 5.3.2).
+"""
+function iterative_deepening_alphabeta_search(state, game::T; time_limit::Real=1.0, max_depth::Int64=50,
+                                            evaluation_fn::Union{Nothing, Function}=nothing) where {T <: AbstractGame}
+    local start::Float64 = time();
+    local best_action = nothing;
+    for d in 1:max_depth
+        best_action = alphabeta_search(state, game, d=d, evaluation_fn=evaluation_fn);
+        if (time() - start > time_limit)
+            break;
+        end
+    end
+    return best_action;
 end
 
 #=

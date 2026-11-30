@@ -22,7 +22,7 @@ export if_, Queue, FIFOQueue, Stack, PQueue, push!, pop!, extend!, delete!,
         normalize_probability_distribution,
         mode, sigmoid, sigmoid_derivative,
         combinations, iterable_cartesian_product,
-        weighted_choice;
+        weighted_choice, powers_of_2;
 
 function if_(boolean_expression::Bool, ans1::Any, ans2::Any)
     if (boolean_expression)
@@ -852,6 +852,16 @@ function weighted_choice(choices::AbstractVector)
         end
         upto = upto + weight;
     end
+end
+
+"""
+    powers_of_2()
+
+Return the generator 1, 2, 4, 8, ... of the appendix on pseudocode (Fig. 29.1 of the 3rd
+edition), which yields powers of 2 (as BigInt) for as long as it is asked.
+"""
+function powers_of_2()
+    return (big(2)^i for i in Iterators.countfrom(0));
 end
 
 end
