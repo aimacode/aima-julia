@@ -263,11 +263,11 @@ function generate_random_sentence(pg::ProbabilityGrammar)
 end
 
 # Create a submodule to contain the following example grammars.
-# These grammars are defined in the module path "aimajulia.nlp".
+# These grammars are defined in the module path "aima.nlp".
 
 module nlp
 
-using ..aimajulia;
+using ..aima;
 
 epsilon_0 = Grammar("ε_0",
                     Rules(      # Grammar for ε_0 (Fig. 22.4 2nd edition)

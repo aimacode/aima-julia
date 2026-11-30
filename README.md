@@ -22,8 +22,8 @@ Using aima-julia for portable purposes
 Include the following lines in all files within the same directory.
 
 ~~~
-include("aimajulia.jl");
-using Main.aimajulia;
+include("aima.jl");
+using Main.aima;
 ~~~
 
 Index of Algorithms
@@ -130,7 +130,7 @@ All `Test` tests for the aima-julia project can be found in the [tests](https://
 
 ## Acknowledgements
 
-The algorithms implemented in this project are found from both Russell And Norvig's "Artificial Intelligence - A Modern Approach" and [aima-pseudocode](https://github.com/aimacode/aima-pseudocode).
+The algorithms implemented in this project are found from both Russell and Norvig's "Artificial Intelligence: A Modern Approach" and [aima-pseudocode](https://github.com/aimacode/aima-pseudocode).
 
 ## Other aimacode projects
 

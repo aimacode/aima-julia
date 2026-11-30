@@ -1,8 +1,8 @@
-include("../aimajulia.jl");
+include("../aima.jl");
 
 using Test;
 
-using Main.aimajulia;
+using Main.aima;
 
 #The following search tests are from the aima-python doctest
 
@@ -13,7 +13,7 @@ filename = "./aima-data/EN-text/wordlist.txt";
 
 @test length(BoggleFinder(board=collect("SARTELNID"), fn=filename)) == 206;
 
-ab = GraphProblem("A", "B", aimajulia.romania);
+ab = GraphProblem("A", "B", aima.romania);
 
 @test solution(breadth_first_tree_search(ab)) == ["S", "F", "B"];
 
@@ -41,13 +41,13 @@ let bs = bidirectional_search(ab)
     @test [n.state for n in path(bs)] == ["A", "S", "R", "P", "B"];
 end
 
-@test bidirectional_search(GraphProblem("A", "A", aimajulia.romania)).path_cost == 0.0;
+@test bidirectional_search(GraphProblem("A", "A", aima.romania)).path_cost == 0.0;
 
-@test bidirectional_search(GraphProblem("O", "N", aimajulia.romania)).path_cost ==
-        astar_search(GraphProblem("O", "N", aimajulia.romania)).path_cost;
+@test bidirectional_search(GraphProblem("O", "N", aima.romania)).path_cost ==
+        astar_search(GraphProblem("O", "N", aima.romania)).path_cost;
 
 # with f = g + h, the default TERMINATED is correct for an admissible h
-let p_F = GraphProblem("A", "B", aimajulia.romania), p_B = GraphProblem("B", "A", aimajulia.romania)
+let p_F = GraphProblem("A", "B", aima.romania), p_B = GraphProblem("B", "A", aima.romania)
     local bs = bidirectional_best_first_search(p_F, (n -> n.path_cost + p_F.h.f(p_F, n)),
                                                 p_B, (n -> n.path_cost + p_B.h.f(p_B, n)));
     @test bs.path_cost == 418.0 && last(path(bs)).state == "B";
@@ -70,9 +70,9 @@ end
 # 3 nodes hold no path to Bucharest
 @test sma_star_search(ab, 3) === nothing;
 
-@test compare_searchers([GraphProblem("A", "B", aimajulia.romania),
-                        GraphProblem("O", "N", aimajulia.romania),
-                        GraphProblem("Q", "WA", aimajulia.australia)],
+@test compare_searchers([GraphProblem("A", "B", aima.romania),
+                        GraphProblem("O", "N", aima.romania),
+                        GraphProblem("Q", "WA", aima.australia)],
                         ["Searcher", "Romania(A, B)", "Romania(O, N)", "Australia"]) == 
     ["Searcher"                     "Romania(A, B)"         "Romania(O, N)"         "Australia";
     "breadth_first_tree_search"     "<  15/  16/  39/B>"    "< 755/ 756/2101/N>"    "<   9/  10/  32/WA>";
@@ -84,7 +84,7 @@ end
 
 # Initialize LRTAStarAgentProgram with an OnlineSearchProblem.
 
-lrtastar_program = OnlineSearchProblem("State_3", "State_5", aimajulia.one_dim_state_space, aimajulia.one_dim_state_space_least_costs);
+lrtastar_program = OnlineSearchProblem("State_3", "State_5", aima.one_dim_state_space, aima.one_dim_state_space_least_costs);
 lrtastar_agentprogram = LRTAStarAgentProgram(lrtastar_program);
 
 @test execute(lrtastar_agentprogram, "State_3") == "Right";

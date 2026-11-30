@@ -1,13 +1,13 @@
-include("../aimajulia.jl");
+include("../aima.jl");
 
 using Test;
 using Random;
 
-using Main.aimajulia;
+using Main.aima;
 
 #The following probability tests are from the aima-python doctests
 
-cpt = variable_node(aimajulia.burglary_network, "Alarm");
+cpt = variable_node(aima.burglary_network, "Alarm");
 event = Dict([Pair("Burglary", true), Pair("Earthquake", true)]);
 
 @test probability(cpt, true, event) == 0.95;
@@ -83,17 +83,17 @@ Z = BayesianNetworkNode("Z", "P Q", Dict([Pair((true, true), 0.2),
 
 @test show_approximation(enumeration_ask("Burglary",
                                         Dict([Pair("JohnCalls", true), Pair("MaryCalls", true)]),
-                                        aimajulia.burglary_network)) == "false: 0.7158, true: 0.2842";
+                                        aima.burglary_network)) == "false: 0.7158, true: 0.2842";
 
 @test show_approximation(elimination_ask("Burglary",
                                         Dict([Pair("JohnCalls", true), Pair("MaryCalls", true)]),
-                                        aimajulia.burglary_network)) == "false: 0.7158, true: 0.2842";
+                                        aima.burglary_network)) == "false: 0.7158, true: 0.2842";
 
 # RandomDevice() does not allow seeding.
 
 mt_rng = MersenneTwister(21);
 
-p = rejection_sampling("Earthquake", Dict(), aimajulia.burglary_network, 1000, mt_rng);
+p = rejection_sampling("Earthquake", Dict(), aima.burglary_network, 1000, mt_rng);
 
 # Sampled estimates: the exact values depend on the random number generator of the Julia version,
 # so they are checked against the exact answer (P(Earthquake) = 0.002) within a sampling margin
@@ -101,7 +101,7 @@ p = rejection_sampling("Earthquake", Dict(), aimajulia.burglary_network, 1000, m
 
 mt_rng = Random.seed!(mt_rng, 71);
 
-p = likelihood_weighting("Earthquake", Dict(), aimajulia.burglary_network, 1000, mt_rng);
+p = likelihood_weighting("Earthquake", Dict(), aima.burglary_network, 1000, mt_rng);
 
 @test (abs(p[true] - 0.002) < 0.005 && p[true] + p[false] ≈ 1);
 
@@ -111,7 +111,7 @@ mt_rng = Random.seed!(mt_rng, 1017);
 # are tiny and few samples count: many samples and a wide margin
 let p_burglary = likelihood_weighting("Burglary",
                             Dict([Pair("JohnCalls", true), Pair("MaryCalls", true)]),
-                            aimajulia.burglary_network,
+                            aima.burglary_network,
                             200000,
                             mt_rng)
     @test (abs(p_burglary[true] - 0.284) < 0.06);
@@ -300,7 +300,7 @@ function burglary_utility(action::String, event::Dict)
     end
 end
 
-let make_agent = (cost -> InformationGatheringAgentProgram(aimajulia.burglary_network, ["CallPolice", "Ignore"], burglary_utility,
+let make_agent = (cost -> InformationGatheringAgentProgram(aima.burglary_network, ["CallPolice", "Ignore"], burglary_utility,
                                                             ["Burglary"], ["JohnCalls", "MaryCalls"], (v -> cost)))
     local agent = make_agent(0.01);
     # with no evidence, ignoring is best: EU(Ignore) = -1000 * 0.001 = -1

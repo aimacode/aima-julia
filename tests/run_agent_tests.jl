@@ -1,20 +1,20 @@
-include("../aimajulia.jl");
+include("../aima.jl");
 
 using Test;
 
-using Main.aimajulia;
+using Main.aima;
 
 #The following Agent tests are from the aima-python doctest
 
 RVA = ReflexVacuumAgent();
 
-@test execute(RVA.program, (aimajulia.loc_A, "Clean")) == "Right";
+@test execute(RVA.program, (aima.loc_A, "Clean")) == "Right";
 
-@test execute(RVA.program, (aimajulia.loc_B, "Clean")) == "Left";
+@test execute(RVA.program, (aima.loc_B, "Clean")) == "Left";
 
-@test execute(RVA.program, (aimajulia.loc_A, "Dirty")) == "Suck";
+@test execute(RVA.program, (aima.loc_A, "Dirty")) == "Suck";
 
-@test execute(RVA.program, (aimajulia.loc_B, "Dirty")) == "Suck";
+@test execute(RVA.program, (aima.loc_B, "Dirty")) == "Suck";
 
 TVE = TrivialVacuumEnvironment();
 

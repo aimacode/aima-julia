@@ -1,10 +1,10 @@
-include("../aimajulia.jl");
+include("../aima.jl");
 
 using Test;
 
-using Main.aimajulia;
+using Main.aima;
 
-using Main.aimajulia.utils;
+using Main.aima.utils;
 
 #The following nlp tests are from the aima-python doctests
 
@@ -27,7 +27,7 @@ grammar = Grammar("Simplegram", rules, lexicon);
 
 @test (is_category(grammar, "the", "Article") == true);
 
-grammar = aimajulia.nlp.epsilon_chomsky;
+grammar = aima.nlp.epsilon_chomsky;
 
 @test (all((function(rule::Tuple)
                 return (length(rule) == 3);
@@ -63,7 +63,7 @@ grammar = ProbabilityGrammar("Simplegram", rules, lexicon);
 
 @test (is_category(grammar, "the", "Article") == true);
 
-grammar = aimajulia.nlp.epsilon_probability_chomsky;
+grammar = aima.nlp.epsilon_probability_chomsky;
 
 @test (all((function(rule::Tuple)
                 return (length(rule) == 4);
@@ -79,12 +79,12 @@ sentence = generate_random_sentence(grammar, "S");
 @test (length(sentence) == 2);
 
 # Test the Chart DataType
-chart = Chart(aimajulia.nlp.epsilon_0);
+chart = Chart(aima.nlp.epsilon_0);
 
 @test (length(parse_sentence(chart, "the stench is in 2 2")) == 1);
 
 # Test the CYK parsing
-grammar = aimajulia.nlp.epsilon_probability_chomsky;
+grammar = aima.nlp.epsilon_probability_chomsky;
 words = ["the", "robot", "is", "good"];
 
 @test (length(cyk_parse(words, grammar)) == 52);

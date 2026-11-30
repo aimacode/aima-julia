@@ -1,10 +1,10 @@
-include("../aimajulia.jl");
+include("../aima.jl");
 
 using Test;
 
-using Main.aimajulia;
+using Main.aima;
 
-using Main.aimajulia.utils;
+using Main.aima.utils;
 
 #The following learning with knowledge tests are from the aima-python doctests
 

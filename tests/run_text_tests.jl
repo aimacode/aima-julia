@@ -1,11 +1,11 @@
-include("../aimajulia.jl");
+include("../aima.jl");
 
 using Test;
 using Printf;
 
-using Main.aimajulia;
+using Main.aima;
 
-using Main.aimajulia.utils;
+using Main.aima.utils;
 
 #The following text tests are from the aima-python doctests
 

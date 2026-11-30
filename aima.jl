@@ -1,4 +1,4 @@
-module aimajulia;
+module aima;
 
 include("utils.jl");
 

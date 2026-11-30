@@ -1,8 +1,8 @@
-include("../aimajulia.jl");
+include("../aima.jl");
 
 using Test;
 
-using Main.aimajulia;
+using Main.aima;
 
 #The following game tests are from the aima-python doctest
 
@@ -17,11 +17,11 @@ using Main.aimajulia;
 # [Figure 5.11] Monte Carlo tree search finds the winning move (X: (1, 1), (3, 3); O: (1, 2), (3, 2))
 let ttt = TicTacToeGame(), state = ttt.initial
     for move in [(1, 1), (1, 2), (3, 3), (3, 2)]
-        state = aimajulia.result(ttt, state, move);
+        state = aima.result(ttt, state, move);
     end
     @test monte_carlo_tree_search(state, ttt) == (2, 2);
     # O to move after X plays (3, 1): O wins by completing the middle row (1, 2), (2, 2), (3, 2)
-    state = aimajulia.result(ttt, state, (3, 1));
+    state = aima.result(ttt, state, (3, 1));
     @test monte_carlo_tree_search(state, ttt) == (2, 2);
 end
 

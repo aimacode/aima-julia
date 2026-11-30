@@ -27,7 +27,7 @@ For aima-julia, Julia tests should avoid the `@testset` macro for greater modula
 
 ## RandomDevice()
 
-Avoid using `RandomDevice()`. Try using `aimajulia.RandomDeviceInstance` (can be referenced as `RandomDeviceInstance` within the `aimajulia` module) instead. Multiple `RandomDevice()` calls cause errors on some operating systems when opening multiple concurrent file descriptors to  `/dev/urandom` or `/dev/random`.
+Avoid using `RandomDevice()`. Try using `aima.RandomDeviceInstance` (can be referenced as `RandomDeviceInstance` within the `aima` module) instead. Multiple `RandomDevice()` calls cause errors on some operating systems when opening multiple concurrent file descriptors to  `/dev/urandom` or `/dev/random`.
 
 ## Haskell-like type assertion, Haskell/Lisp Functional Programming
 

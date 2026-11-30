@@ -1,10 +1,10 @@
-include("../aimajulia.jl");
+include("../aima.jl");
 
 using Test;
 
-using Main.aimajulia;
+using Main.aima;
 
-using Main.aimajulia.utils;
+using Main.aima.utils;
 
 using LinearAlgebra;
 
@@ -256,7 +256,7 @@ classes_to_numbers(iris_dataset, classes);
 
 nnl = NeuralNetworkLearner(iris_dataset, hidden_layers_sizes=[5], learning_rate=0.15, epochs=75);
 
-neural_network_learner_score = aimajulia.grade_learner(nnl,
+neural_network_learner_score = aima.grade_learner(nnl,
                                                         [([5, 3, 1, 0.1], 1),
                                                         ([5, 3.5, 1, 0], 1),
                                                         ([6, 3, 4, 1.1], 2),
@@ -269,7 +269,7 @@ println("neural network learner score (out of 1.0): ", neural_network_learner_sc
 # Allow up to 2 failed tests.
 @test (neural_network_learner_score >= (2/3));
 
-neural_network_learner_error_ratio = aimajulia.error_ratio(nnl, iris_dataset);
+neural_network_learner_error_ratio = aima.error_ratio(nnl, iris_dataset);
 
 println("neural network learner error ratio: ", (neural_network_learner_error_ratio * 100), "%");
 println();
@@ -283,7 +283,7 @@ classes_to_numbers(iris_dataset, nothing);
 
 pl = PerceptronLearner(iris_dataset);
 
-perceptron_learner_score = aimajulia.grade_learner(pl,
+perceptron_learner_score = aima.grade_learner(pl,
                                                     [([5, 3, 1, 0.1], 1),
                                                     ([5, 3.5, 1, 0], 1),
                                                     ([6, 3, 4, 1.1], 2),
@@ -296,7 +296,7 @@ println("perceptron learner score (out of 1.0): ", perceptron_learner_score);
 # Allow up to 3 failed tests.
 @test (perceptron_learner_score >= (1/2));
 
-perceptron_learner_error_ratio = aimajulia.error_ratio(pl, iris_dataset);
+perceptron_learner_error_ratio = aima.error_ratio(pl, iris_dataset);
 
 println("perceptron learner error ratio: ", (perceptron_learner_error_ratio * 100), "%");
 println();

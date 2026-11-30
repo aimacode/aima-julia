@@ -1,8 +1,8 @@
-include("../aimajulia.jl");
+include("../aima.jl");
 
 using Test;
 
-using Main.aimajulia;
+using Main.aima;
 
 #The following logic tests are from the aima-python doctests
 
@@ -92,7 +92,7 @@ z = Expression("z");
 @test disjuncts(expr("A & B")) == [expr("A & B")];
 
 @test repr(to_conjunctive_normal_form(Expression("&",
-                                                aimajulia.wumpus_world_inference,
+                                                aima.wumpus_world_inference,
                                                 Expression("~", expr("~P12"))))) ==
                                                 "((~(P12) | B11) & (~(P21) | B11) & (P12 | P21 | ~(B11)) & ~(B11) & P12)";
 
@@ -180,9 +180,9 @@ tell(kb_wumpus, expr("B21"));
 # Found a pit in either (3, 1) or (2,2).
 @test ask(kb_wumpus, expr("P22 | P31")) == Dict([]);
 
-@test pl_fc_entails(aimajulia.horn_clauses_kb, Expression("Q")) == true;
+@test pl_fc_entails(aima.horn_clauses_kb, Expression("Q")) == true;
 
-@test pl_fc_entails(aimajulia.horn_clauses_kb, Expression("SomethingSilly")) == false;
+@test pl_fc_entails(aima.horn_clauses_kb, Expression("SomethingSilly")) == false;
 
 @test inspect_literal(Expression("P")) == (Expression("P"), true);
 
@@ -284,7 +284,7 @@ transition = Dict([Pair((0, 0), Dict([Pair("Right", (0, 1)), Pair("Down", (1, 0)
 function fol_bc_ask_query(q::Expression; kb::Union{Nothing, AbstractKnowledgeBase}=nothing)
     local answers::Tuple;
     if (typeof(kb) <: Nothing)
-        answers = fol_bc_ask(aimajulia.test_fol_kb, q);
+        answers = fol_bc_ask(aima.test_fol_kb, q);
     else
         answers = fol_bc_ask(kb, q);
     end
@@ -303,7 +303,7 @@ end
 @test fol_bc_ask_query(expr("Rabbit(x)")) == [Dict([Pair(Expression("x"), Expression("MrsRabbit"))]),
                                             Dict([Pair(Expression("x"), Expression("Pete"))])];
 
-@test fol_bc_ask_query(expr("Criminal(x)"), kb=aimajulia.crime_kb) == [Dict([Pair(Expression("x"), Expression("West"))])];
+@test fol_bc_ask_query(expr("Criminal(x)"), kb=aima.crime_kb) == [Dict([Pair(Expression("x"), Expression("West"))])];
 
 @test differentiate(expr("x * x"), expr("x")) == expr("(x * 1) + (x * 1)");
 

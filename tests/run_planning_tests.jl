@@ -1,8 +1,8 @@
-include("../aimajulia.jl");
+include("../aima.jl");
 
 using Test;
 
-using Main.aimajulia;
+using Main.aima;
 
 #The following planning tests are from the aima-python doctests
 

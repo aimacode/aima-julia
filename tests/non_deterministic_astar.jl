@@ -1,6 +1,6 @@
-include("../aimajulia.jl");
-using aimajulia;
-using aimajulia.utils;
+include("../aima.jl");
+using aima;
+using aima.utils;
 
 function beautify_node_args(n)
     if (typeof(n) <: Node)
@@ -65,7 +65,7 @@ function astar_memoized_search(problem::GraphProblem; h::Union{Void, Function}=n
 end
 
 astar_str="";for i in 1:5
-	if (Node{String}("P")==get(astar_memoized_search(GraphProblem("A", "B", aimajulia.romania)).parent))
+	if (Node{String}("P")==get(astar_memoized_search(GraphProblem("A", "B", aima.romania)).parent))
 		astar_str = astar_str * "1";
         println("Test: Passed!");
 	else
