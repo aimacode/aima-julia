@@ -481,20 +481,27 @@ Attempt to solve the given problem using the Tree CSP Solver algorithm (Fig. 6.1
 the solution if any are found.
 """
 function tree_csp_solver(problem::T) where {T <: AbstractCSP}
-    local num_of_vars = length(problem.vars);
     local assignment = Dict();
     local root = problem.vars[1];
     X::AbstractVector, parent_dict::Dict = topological_sort(problem, root);
-    for X_j in reverse(X)
-        if (!make_arc_consistent(problem, parent_dict, X_j))
+    support_pruning(problem);
+    for X_j in reverse(X[2:end])
+        if (!make_arc_consistent(problem, parent_dict[X_j], X_j))
             return nothing;
         end
     end
-    for X_i in X
-        if (length(problem.current_domains[X_i]) == 0)
+    if (length(problem.current_domains[root]) == 0)
+        return nothing;
+    end
+    assignment[root] = problem.current_domains[root][1];
+    for X_i in X[2:end]
+        # a value of X_i consistent with the value of its parent, which arc consistency guarantees
+        local i = findfirst(val -> problem.constraints(parent_dict[X_i], assignment[parent_dict[X_i]], X_i, val),
+                            problem.current_domains[X_i]);
+        if (i === nothing)
             return nothing;
         end
-        assignment[X_i] = problem.current_domains[X_i][1];
+        assignment[X_i] = problem.current_domains[X_i][i];
     end
     return assignment;
 end
@@ -539,9 +546,20 @@ function topological_sort_postorder_dfs(vertex::String,
     nothing;
 end
 
-function make_arc_consistent(problem::T, parent::Dict, X_j) where {T <: AbstractCSP}
-    println("make_arc_consistent() is not implemented yet for ", typeof(problem), "!");
-    nothing;
+"""
+    make_arc_consistent(problem, X_i, X_j)
+
+Make the arc from the parent X_i to its child X_j consistent, by removing from the current domain
+of X_i the values with no consistent value of X_j, and return whether the domain of X_i is
+still not empty.
+"""
+function make_arc_consistent(problem::T, X_i, X_j) where {T <: AbstractCSP}
+    for val_i in copy(problem.current_domains[X_i])
+        if (!any(problem.constraints(X_i, val_i, X_j, val_j) for val_j in problem.current_domains[X_j]))
+            prune(problem, X_i, val_i, nothing);
+        end
+    end
+    return length(problem.current_domains[X_i]) != 0;
 end
 
 function MapColoringCSP(colors::AbstractVector, neighbors::String)

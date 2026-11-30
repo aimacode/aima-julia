@@ -202,3 +202,40 @@ let model = dpll_satisfiable(aima.australia_sat)
     @test !(cdcl_satisfiable(MapColoringSAT(["R", "G", "B", "Y"], aima.parse_neighbors("A: B C D; B: C D; C: D"))) === false);
     @test cdcl_satisfiable(MapColoringSAT(["R", "G", "B"], aima.parse_neighbors("A: B C D; B: C D; C: D"))) === false;
 end
+
+# [Figure 6.8] min-conflicts finds a complete, consistent assignment of the map colorings and of the 8 queens
+let australia = MapColoringCSP(["R", "G", "B"], "SA: WA NT Q NSW V; NT: WA Q; NSW: Q V; T: ")
+    local solution = min_conflicts(australia);
+    @test length(solution) == 7 && all(solution[a] != solution[b] for a in australia.vars for b in australia.neighbors[a]);
+end
+
+let queens = NQueensCSP(8)
+    local solution = min_conflicts(queens);
+    @test length(solution) == 8;
+    @test all(solution[i] != solution[j] && abs(solution[i] - solution[j]) != abs(i - j) for i in 1:8 for j in 1:8 if (i != j));
+end
+
+# with too few colors there is no solution, and min-conflicts gives up after max_steps
+@test min_conflicts(MapColoringCSP(["R", "G"], "A: B C; B: C"), max_steps=100) === nothing;
+
+# [Figure 6.11] the tree CSP solver colors a tree-structured map with two colors (from the aima-python tests)
+let tcs = tree_csp_solver(MapColoringCSP(["R", "B"], "NT: WA Q; NSW: Q V"))
+    @test tcs in (Dict{Any, Any}("NT"=>"R", "WA"=>"B", "Q"=>"B", "NSW"=>"R", "V"=>"B"),
+                Dict{Any, Any}("NT"=>"B", "WA"=>"R", "Q"=>"R", "NSW"=>"B", "V"=>"R"));
+end
+
+# a chain whose ends must differ from their single neighbor, with one color, has no solution
+@test tree_csp_solver(MapColoringCSP(["R"], "A: B; B: C")) === nothing;
+
+# [Figure 6.2] cryptarithmetic puzzles as n-ary CSPs: T W O + T W O = F O U R and S E N D + M O R E = M O N E Y
+let solution = ac_search_solver(aima.two_two_four)
+    local digit(c) = (d = solution[string(c)]; d isa AbstractSet ? first(d) : d);
+    local value(word) = foldl((n, c) -> 10 * n + digit(c), word; init=0);
+    @test value("TWO") + value("TWO") == value("FOUR") && length(Set(digit(c) for c in "TWOFUR")) == 6;
+end
+
+let solution = ac_solver(aima.send_more_money)
+    local digit(c) = (d = solution[string(c)]; d isa AbstractSet ? first(d) : d);
+    local value(word) = foldl((n, c) -> 10 * n + digit(c), word; init=0);
+    @test (value("SEND"), value("MORE"), value("MONEY")) == (9567, 1085, 10652);
+end
