@@ -939,6 +939,17 @@ function astar_search(problem::GraphProblem; h::Union{Nothing, Function}=nothing
 end
 
 """
+    astar_search(problem::T; h::Function) where {T <: AbstractProblem}
+
+Apply the A* search (Fig. 3.14 with f = g + h) to any problem, with the heuristic h(problem, node).
+"""
+function astar_search(problem::T; h::Function) where {T <: AbstractProblem}
+    return best_first_graph_search(problem, (function(node::Node)
+                                                return node.path_cost + h(problem, node);
+                                            end));
+end
+
+"""
     RBFS(problem::T1, node::T2, flmt::Float64, h::MemoizedFunction) where {T1 <: AbstractProblem, T2 <: Node}
 
 Recursively calls RBFS() with a new 'flmt' value and returns its solution to recursive_best_first_search().

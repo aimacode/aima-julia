@@ -1148,7 +1148,7 @@ function execute(ap::HybridWumpusAgentProgram, percept::AbstractVector)
     nothing;
 end
 
-function translate_to_sat(initial::T, transition::Dict, goal::T, time::Int64, state_dict::Dict, action_dict::Dict) where T
+function translate_to_sat(initial, transition::Dict, goal, time::Int64, state_dict::Dict, action_dict::Dict)
     local clauses::Array{Expression, 1} = Array{Expression, 1}();
     local states::AbstractVector = collect(keys(transition));
     local state_count_iterator = Base.Iterators.countfrom();
@@ -1160,7 +1160,12 @@ function translate_to_sat(initial::T, transition::Dict, goal::T, time::Int64, st
         end
     end
     push!(clauses, state_dict[(initial, 0)]);
-    push!(clauses, state_dict[(goal, time)]);
+    if (goal isa Function)
+        # any state where the goal test holds is a goal state
+        push!(clauses, associate("|", Tuple(state_dict[(state, time)] for state in states if (goal(state)))));
+    else
+        push!(clauses, state_dict[(goal, time)]);
+    end
     local transition_count_iterator = Base.Iterators.countfrom();
     local transition_number = -1;
     for state in states
@@ -1214,9 +1219,10 @@ Apply the SATPlan algorithm (Fig. 7.22) to the given planning problem, returning
 when the algorithm fails. The planning problem is converted to conjunctive normal form logic sentence in
 order to be solved as a satisfication problem.
 
-The 'initial' and 'goal' states should have the same type.
+The 'initial' and 'goal' states should have the same type, or 'goal' is a goal test function
+of a state.
 """
-function sat_plan(initial::T, transition::Dict, goal::T, t_max::Int64; sat_solver::Function=dpll_satisfiable) where T
+function sat_plan(initial, transition::Dict, goal, t_max::Int64; sat_solver::Function=dpll_satisfiable)
     local states::Dict = Dict();
     local actions::Dict = Dict();
     for t in 0:(t_max - 1)

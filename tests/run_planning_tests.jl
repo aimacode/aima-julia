@@ -213,3 +213,54 @@ let drive = angelic_primitive_action("Drive(Home, SFOLongTermParking)", ["At(Hom
     # to reach SFO only, the taxi does it as well as the car
     @test length(angelic_search(AngelicPlanningProblem(map(expr, ["At(Home)", "Have(Cash)"]), [expr("At(SFO)")]), hierarchy, [go])) == 1;
 end
+
+# State-space, CSP and SAT planners (from the aima-python tests of ForwardPlan, BackwardPlan, CSPlan and SATPlan)
+
+# a plan is valid if its actions can be executed in order from the initial state and reach the goals
+function valid_plan(problem::PDDL, plan)
+    if (plan === nothing)
+        return false;
+    end
+    local actions = Dict(Expression(a.name, a.arguments) => a for a in expand_actions(problem));
+    local state = Set{Expression}(problem.kb.clauses);
+    for step in plan
+        local action = actions[step];
+        if (!(all(p in state for p in action.precondition_positive) && !any(p in state for p in action.precondition_negated)))
+            return false;
+        end
+        state = union(setdiff(state, action.effect_delete_list), action.effect_add_list);
+    end
+    return all((g.operator == "~") ? !(g.arguments[1] in state) : (g in state) for g in problem.goals);
+end
+
+@test length(expand_actions(have_cake_and_eat_cake_too_pddl())) == 2;
+
+@test Set(expand_fluents(have_cake_and_eat_cake_too_pddl())) == Set(map(expr, ["Have(Cake)", "Eaten(Cake)"]));
+
+for (planning_problem, length_of_plan, steps) in ((spare_tire_pddl, 3, ["Remove(Flat, Axle)", "Remove(Spare, Trunk)", "PutOn(Spare, Axle)"]),
+                                                (have_cake_and_eat_cake_too_pddl, 2, ["Eat(Cake)", "Bake(Cake)"]),
+                                                (three_block_tower_pddl, 3, ["MoveToTable(C, A)", "Move(B, Table, C)", "Move(A, Table, B)"]),
+                                                (air_cargo_pddl, 6, nothing))
+    local problem = planning_problem();
+    local forward_plan = solution(astar_search(ForwardPlan(problem), h=ignore_delete_lists_heuristic));
+    # the solution of the backward search lists the actions from the last one to execute
+    local backward_plan = reverse(solution(astar_search(BackwardPlan(problem), h=ignore_delete_lists_heuristic)));
+    local plans = [forward_plan, backward_plan];
+    if (planning_problem != air_cargo_pddl)
+        # CSPlan takes minutes on the air cargo problem
+        push!(plans, CSPlan(problem, length_of_plan), SATPlan(problem, length_of_plan));
+    end
+    for plan in plans
+        @test valid_plan(problem, plan) && length(plan) == length_of_plan;
+        if (steps !== nothing)
+            @test Set(plan) == Set(map(expr, steps));
+        end
+    end
+end
+
+# no plan of the cake problem has a single step
+@test CSPlan(have_cake_and_eat_cake_too_pddl(), 1) === nothing;
+
+@test SATPlan(have_cake_and_eat_cake_too_pddl(), 1) === nothing;
+
+@test SATPlan(have_cake_and_eat_cake_too_pddl(), 2, sat_solver=dpll_satisfiable) == map(expr, ["Eat(Cake)", "Bake(Cake)"]);
