@@ -35,7 +35,11 @@ export hash, ==, show,
         LogicVariable, LOGIC_TRAIL, prolog_list, deref, unify_trail, reset_trail,
         append, resolve_term, append_solutions,
         is_number, differentiate, simplify, differentiate_simplify,
-        constant_symbols, predicate_symbols;
+        constant_symbols, predicate_symbols,
+        WumpusKnowledgeBase, make_percept_sentence, add_temporal_sentences, ask_if_true,
+        wumpus, pit, breeze, stench, location, ok_to_move, facing_east, facing_west, facing_north, facing_south,
+        wumpus_alive, have_arrow, percept_stench, percept_breeze, percept_glitter, percept_bump, percept_scream,
+        move_forward, shoot, turn_left, turn_right;
 
 abstract type AgentProgram end;      #declare AgentProgram as a supertype for AgentProgram implementations
 
@@ -3092,3 +3096,164 @@ function predicate_symbols(e::Expression)
     return predicate_set;
 end
 
+
+#=
+
+    The propositions of the wumpus world (section 7.7): the squares and the time steps are
+
+    arguments of the proposition symbols, e.g., P(2, 1) for a pit in [2, 1] and L(1, 1, 0) for
+
+    the agent in [1, 1] at time 0.
+
+=#
+wumpus_proposition(name::String, args...) = Expression(name, map(a -> Expression(string(a)), args));
+
+wumpus(x, y) = wumpus_proposition("W", x, y);
+pit(x, y) = wumpus_proposition("P", x, y);
+breeze(x, y) = wumpus_proposition("B", x, y);
+stench(x, y) = wumpus_proposition("S", x, y);
+location(x, y) = wumpus_proposition("L", x, y);
+location(x, y, t) = wumpus_proposition("L", x, y, t);
+ok_to_move(x, y, t) = wumpus_proposition("OK", x, y, t);
+for (f, name) in ((:facing_east, "FacingEast"), (:facing_west, "FacingWest"), (:facing_north, "FacingNorth"),
+                (:facing_south, "FacingSouth"), (:wumpus_alive, "WumpusAlive"), (:have_arrow, "HaveArrow"),
+                (:percept_stench, "Stench"), (:percept_breeze, "Breeze"), (:percept_glitter, "Glitter"),
+                (:percept_bump, "Bump"), (:percept_scream, "Scream"), (:move_forward, "Forward"),
+                (:shoot, "Shoot"), (:turn_left, "TurnLeft"), (:turn_right, "TurnRight"))
+    @eval $f(t) = wumpus_proposition($name, t);
+end
+
+logic_not(e::Expression) = Expression("~", e);
+logic_and(es::Vararg{Expression}) = associate("&", es);
+logic_or(es::AbstractVector) = associate("|", Tuple(es));
+logic_implies(a::Expression, b::Expression) = Expression("==>", a, b);
+logic_equiv(a::Expression, b::Expression) = Expression("<=>", a, b);
+
+#=
+
+    WumpusKnowledgeBase is the propositional knowledge base of the wumpus world of 'dimrow' x 'dimrow'
+
+    squares (section 7.7): the atemporal physics of the pits, the breezes, the wumpus and the stenches,
+
+    and the state at time 0, extended over time by add_temporal_sentences() with the successor-state
+
+    axioms of the location, the orientation, the arrow and the wumpus.
+
+=#
+struct WumpusKnowledgeBase <: AbstractKnowledgeBase
+    clauses::Array{Expression, 1}
+    dimrow::Int64
+
+    function WumpusKnowledgeBase(dimrow::Int64)
+        local kb = new(Expression[], dimrow);
+        tell(kb, logic_not(wumpus(1, 1)));
+        tell(kb, logic_not(pit(1, 1)));
+        local neighbors(x, y) = [(a, b) for (a, b) in ((x - 1, y), (x, y + 1), (x + 1, y), (x, y - 1))
+                                if (1 <= a <= dimrow && 1 <= b <= dimrow)];
+        for y in 1:dimrow, x in 1:dimrow
+            tell(kb, logic_equiv(breeze(x, y), logic_or([pit(a, b) for (a, b) in neighbors(x, y)])));
+            tell(kb, logic_equiv(stench(x, y), logic_or([wumpus(a, b) for (a, b) in neighbors(x, y)])));
+        end
+        # there is at least one wumpus, and at most one
+        tell(kb, logic_or([wumpus(x, y) for x in 1:dimrow for y in 1:dimrow]));
+        for i in 1:dimrow, j in 1:dimrow, u in 1:dimrow, v in 1:dimrow
+            if (i != u || j != v)
+                tell(kb, Expression("|", logic_not(wumpus(i, j)), logic_not(wumpus(u, v))));
+            end
+        end
+        # the state at time 0
+        tell(kb, location(1, 1, 0));
+        for i in 1:dimrow, j in 1:dimrow
+            tell(kb, logic_implies(location(i, j, 0), logic_equiv(percept_breeze(0), breeze(i, j))));
+            tell(kb, logic_implies(location(i, j, 0), logic_equiv(percept_stench(0), stench(i, j))));
+            tell(kb, logic_equiv(ok_to_move(i, j, 0), logic_and(logic_not(pit(i, j)), logic_not(wumpus(i, j)), wumpus_alive(0))));
+            if (i != 1 || j != 1)
+                tell(kb, logic_not(location(i, j, 0)));
+            end
+        end
+        for e in (wumpus_alive(0), have_arrow(0), facing_east(0),
+                logic_not(facing_north(0)), logic_not(facing_south(0)), logic_not(facing_west(0)))
+            tell(kb, e);
+        end
+        return kb;
+    end
+end
+
+function tell(kb::WumpusKnowledgeBase, e::Expression)
+    append!(kb.clauses, conjuncts(to_conjunctive_normal_form(e)));
+    nothing;
+end
+
+"""
+    make_action_sentence(kb::WumpusKnowledgeBase, action::Expression, time)
+
+Tell the knowledge base that the action was taken at the time, and none of the other actions.
+"""
+function make_action_sentence(kb::WumpusKnowledgeBase, action::Expression, time)
+    for a in (move_forward(time), shoot(time), turn_left(time), turn_right(time))
+        tell(kb, (a == action) ? a : logic_not(a));
+    end
+    nothing;
+end
+
+"""
+    make_percept_sentence(kb::WumpusKnowledgeBase, percepts, time)
+
+Tell the knowledge base which of the percepts "Glitter", "Bump", "Stench", "Breeze" and "Scream"
+hold at the time ('percepts' is a collection of their names, or 'nothing').
+"""
+function make_percept_sentence(kb::WumpusKnowledgeBase, percepts, time)
+    local names = (percepts === nothing) ? String[] : (percepts isa String) ? [percepts] : collect(percepts);
+    for (name, sentence) in (("Glitter", percept_glitter), ("Bump", percept_bump), ("Stench", percept_stench),
+                            ("Breeze", percept_breeze), ("Scream", percept_scream))
+        tell(kb, (name in names) ? sentence(time) : logic_not(sentence(time)));
+    end
+    nothing;
+end
+
+"""
+    add_temporal_sentences(kb::WumpusKnowledgeBase, time::Int64)
+
+Tell the knowledge base the successor-state axioms (section 7.7.1) that relate the time to the
+previous one: the location, its percepts and safety, the orientation, the arrow and the wumpus.
+"""
+function add_temporal_sentences(kb::WumpusKnowledgeBase, time::Int64)
+    time == 0 && return nothing;
+    local t = time - 1;
+    local n = kb.dimrow;
+    for i in 1:n, j in 1:n
+        tell(kb, logic_implies(location(i, j, time), logic_equiv(percept_breeze(time), breeze(i, j))));
+        tell(kb, logic_implies(location(i, j, time), logic_equiv(percept_stench(time), stench(i, j))));
+        local s = Expression[logic_equiv(location(i, j, time),
+                                        Expression("|", logic_and(location(i, j, time), logic_not(move_forward(time))), percept_bump(time)))];
+        (i != 1) && push!(s, logic_and(location(i - 1, j, t), facing_east(t), move_forward(t)));
+        (i != n) && push!(s, logic_and(location(i + 1, j, t), facing_west(t), move_forward(t)));
+        (j != 1) && push!(s, logic_and(location(i, j - 1, t), facing_north(t), move_forward(t)));
+        (j != n) && push!(s, logic_and(location(i, j + 1, t), facing_south(t), move_forward(t)));
+        tell(kb, logic_or(s));
+        tell(kb, logic_equiv(ok_to_move(i, j, time), logic_and(logic_not(pit(i, j)), logic_not(wumpus(i, j)), wumpus_alive(time))));
+    end
+    local unchanged(f) = logic_and(f(t), logic_not(turn_left(t)), logic_not(turn_right(t)));
+    tell(kb, logic_equiv(facing_east(time), logic_or([logic_and(facing_north(t), turn_right(t)),
+                                                    logic_and(facing_south(t), turn_left(t)), unchanged(facing_east)])));
+    tell(kb, logic_equiv(facing_west(time), logic_or([logic_and(facing_north(t), turn_left(t)),
+                                                    logic_and(facing_south(t), turn_right(t)), unchanged(facing_west)])));
+    tell(kb, logic_equiv(facing_north(time), logic_or([logic_and(facing_east(t), turn_left(t)),
+                                                    logic_and(facing_west(t), turn_right(t)), unchanged(facing_north)])));
+    tell(kb, logic_equiv(facing_south(time), logic_or([logic_and(facing_west(t), turn_left(t)),
+                                                    logic_and(facing_east(t), turn_right(t)), unchanged(facing_south)])));
+    tell(kb, logic_implies(move_forward(t), logic_and(logic_not(turn_right(t)), logic_not(turn_left(t)))));
+    tell(kb, logic_equiv(have_arrow(time), logic_and(have_arrow(t), logic_not(shoot(t)))));
+    tell(kb, logic_equiv(wumpus_alive(time), logic_and(wumpus_alive(t), logic_not(percept_scream(time)))));
+    nothing;
+end
+
+"""
+    ask_if_true(kb::WumpusKnowledgeBase, query::Expression)
+
+Return whether the knowledge base entails the query, i.e., whether the knowledge base with the
+negated query is unsatisfiable (by DPLL).
+"""
+function ask_if_true(kb::WumpusKnowledgeBase, query::Expression)
+    return dpll_satisfiable(associate("&", Tuple(vcat(kb.clauses, conjuncts(to_conjunctive_normal_form(logic_not(query))))))) === false;
+end
