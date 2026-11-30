@@ -392,3 +392,60 @@ end
 @test append_solutions([1], [2], [1, 3]) == [];
 
 @test isempty(LOGIC_TRAIL);     # every binding was undone
+
+# Martelli-Montanari unification (from the aima-python tests of unify_mm)
+
+@test unify_mm(expr("x"), expr("x")) == Dict();
+
+@test unify_mm(expr("x"), expr("3")) == Dict(expr("x") => expr("3"));
+
+@test unify_mm(expr("x & 4 & y"), expr("6 & y & 4")) == Dict(expr("x") => expr("6"), expr("y") => expr("4"));
+
+@test unify_mm(expr("A(x)"), expr("A(B)")) == Dict(expr("x") => expr("B"));
+
+@test unify_mm(expr("American(x) & Weapon(B)"), expr("American(A) & Weapon(y)")) == Dict(expr("x") => expr("A"), expr("y") => expr("B"));
+
+@test unify_mm(expr("P(F(x,z), G(u, z))"), expr("P(F(y,a), y)")) == Dict(expr("x") => expr("G(u, a)"), expr("z") => expr("a"),
+                                                                        expr("y") => expr("G(u, a)"));
+
+@test unify_mm(expr("P(A, x, F(G(y)))"), expr("P(z, F(z), F(u))")) == Dict(expr("z") => expr("A"), expr("x") => expr("F(A)"),
+                                                                            expr("u") => expr("G(y)"));
+
+@test unify_mm(expr("P(x, A, F(G(y)))"), expr("P(F(z), z, F(u))")) == Dict(expr("x") => expr("F(A)"), expr("z") => expr("A"),
+                                                                            expr("u") => expr("G(y)"));
+
+@test unify_mm(expr("P(x)"), expr("Q(x)")) === nothing;
+
+@test unify_mm(expr("x"), expr("F(x)")) === nothing;
+
+# first-order resolution, demodulation and paramodulation (from the aima-python tests)
+
+# [Figure 9.12] Curiosity killed the cat, in conjunctive normal form
+cat_clauses = map(expr, ["Animal(F(x)) | Loves(G(x), x)", "~Loves(x, F(x)) | Loves(G(x), x)",
+                        "~Loves(y, x) | ~Animal(z) | ~Kills(x, z)", "~Animal(x) | Loves(Jack, x)",
+                        "Kills(Jack, Tuna) | Kills(Curiosity, Tuna)", "Cat(Tuna)", "~Cat(x) | Animal(x)"]);
+
+@test fol_resolution(cat_clauses, expr("Kills(Curiosity, Tuna)"));
+
+@test !fol_resolution(cat_clauses, expr("Kills(Jack, Tuna)"), max_clauses=800);
+
+# [Figure 9.11] the crime KB: the query may have a variable, read existentially
+west_clauses = map(expr, ["~American(x) | ~Weapon(y) | ~Sells(x, y, z) | ~Hostile(z) | Criminal(x)",
+                        "~Missile(x) | ~Owns(Nono, x) | Sells(West, x, Nono)", "~Enemy(x, America) | Hostile(x)",
+                        "~Missile(x) | Weapon(x)", "Owns(Nono, M1)", "Missile(M1)", "American(West)",
+                        "Enemy(Nono, America)"]);
+
+@test fol_resolution(west_clauses, expr("Criminal(West)")) && fol_resolution(west_clauses, expr("Criminal(x)"));
+
+@test !fol_resolution(west_clauses, expr("Criminal(Nono)"));
+
+# [Section 9.5.5] the examples of the book
+@test demodulate(expr("Equal(Father(Father(x)), PaternalGrandfather(x))"),
+                expr("Birthdate(Father(Father(Bella)), 1926)")) == expr("Birthdate(PaternalGrandfather(Bella), 1926)");
+
+@test Set(map(expr, ["P(B, A)", "Q(A)", "R(B)"])) in [Set(disjuncts(p)) for p in paramodulate(expr("Equal(F(A, y), y) | R(y)"),
+                                                                                            expr("P(F(x, B), x) | Q(x)"))];
+
+@test !fol_resolution(map(expr, ["Equal(F(A), B)", "P(F(A))"]), expr("P(B)"));
+
+@test fol_resolution(map(expr, ["Equal(F(A), B)", "P(F(A))"]), expr("P(B)"), equality=true);
