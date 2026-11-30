@@ -219,6 +219,65 @@ tell(kb_wumpus, expr("B21"));
                 Pair(Expression("E"), false),
                 Pair(Expression("F"), false),]));
 
+# CDCL, the branching heuristics of DPLL and the restart strategies of CDCL (from aima-python)
+
+@test cdcl_satisfiable(expr("A & ~B")) == Dict([Pair(Expression("A"), true), Pair(Expression("B"), false)]);
+
+@test cdcl_satisfiable(expr("A & B & ~C & D")) == Dict([Pair(Expression("A"), true), Pair(Expression("B"), true),
+                                                        Pair(Expression("C"), false), Pair(Expression("D"), true)]);
+
+@test cdcl_satisfiable(expr("P & ~P")) == false;
+
+@test (cdcl_satisfiable(expr("A & ~B & C & (A | ~D) & (~E | ~D) & (C | ~D) & (~A | ~F) & (E | ~F) & (~D | ~F) & (B | ~C | D) & (A | ~E | F) & (~A | E | D)"))
+        == Dict([Pair(Expression("A"), true),
+                Pair(Expression("B"), false),
+                Pair(Expression("C"), true),
+                Pair(Expression("D"), true),
+                Pair(Expression("E"), false),
+                Pair(Expression("F"), false),]));
+
+let model = cdcl_satisfiable(expr("A <=> B"));
+    @test model != false && pl_true(expr("A <=> B"), model=model);
+end
+
+dpll_heuristics_sentence = expr("(A | B | C) & (~A | ~B) & (~B | ~C) & (A | C)");
+
+for heuristic in (no_branching_heuristic, moms, momsf, posit, dlis, dlcs, jw, jw2, zm)
+    local model = dpll_satisfiable(dpll_heuristics_sentence, branching_heuristic=heuristic);
+    @test model != false && pl_true(dpll_heuristics_sentence, model=model) == true;
+    @test dpll_satisfiable(expr("P & ~P"), branching_heuristic=heuristic) == false;
+end
+
+@test moms(map(expr, ["A", "B"]), map(expr, ["A | B", "~A | C", "B | C | D"]))[1] == Expression("A");
+
+@test dlcs(map(expr, ["A", "B"]), map(expr, ["~A | B", "~A | C", "~A | D"])) == (Expression("A"), false);
+
+cdcl_restart_sentence = expr("(A | B | C) & (~A | ~B) & (~B | ~C) & (A | C) & (D | ~A) & (~D | B)");
+
+# with unit=1, and with x=1 and k=2, the Luby and the Glucose strategies restart at the first conflict
+for restart_strategy in (no_restart, luby, glucose,
+                        (c, r, q, s) -> luby(c, r, q, s, unit=1),
+                        (c, r, q, s) -> glucose(c, r, q, s, x=1, k=2.0))
+    local model = cdcl_satisfiable(cdcl_restart_sentence, restart_strategy=restart_strategy);
+    @test model != false && pl_true(cdcl_restart_sentence, model=model) == true;
+    @test cdcl_satisfiable(expr("P & ~P"), restart_strategy=restart_strategy) == false;
+end
+
+cdcl_pigeonhole_sentence = expr("(P11 | P12) & (P21 | P22) & (P31 | P32) & (~P11 | ~P21) & (~P11 | ~P31) & (~P21 | ~P31) & (~P12 | ~P22) & (~P12 | ~P32) & (~P22 | ~P32)");
+
+cdcl_sat_sentence = expr("(A | B | C) & (~A | ~B) & (~B | ~C) & (A | C) & (D | ~A | E) & (~D | B | E) & (~E | C | F) & (~F | ~C | A)");
+
+for restart_strategy in (no_restart, (c, r, q, s) -> luby(c, r, q, s, unit=1),
+                        (c, r, q, s) -> glucose(c, r, q, s, x=1, k=2.0))
+    @test cdcl_satisfiable(cdcl_pigeonhole_sentence, restart_strategy=restart_strategy) == false;
+    local model = cdcl_satisfiable(cdcl_sat_sentence, restart_strategy=restart_strategy);
+    @test model != false && pl_true(cdcl_sat_sentence, model=model) == true;
+end
+
+@test [aima.luby_sequence(i) for i in 1:15] == [1, 1, 2, 1, 1, 2, 4, 1, 1, 2, 1, 1, 2, 4, 8];
+
+@test Set(disjuncts(pl_binary_resolution(expr("A | B"), expr("~A | C")))) == Set(map(expr, ["B", "C"]));
+
 function walksat_test(clauses::Array{Expression, 1}; solutions::Dict=Dict())
     local sln = walksat(clauses);
     if (!(typeof(sln) <: Nothing)) #found a satisfiable solution
