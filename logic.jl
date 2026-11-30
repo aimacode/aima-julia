@@ -28,6 +28,10 @@ export hash, ==, show,
         standardize_variables, fol_fc_ask,
         FirstOrderLogicKnowledgeBase, fetch_rules_for_goal,
         fol_bc_ask,
+        unify_mm, term_reduction, vars_elimination,
+        negate_literal, literal_atom, make_clause, canonical_clause, is_tautology,
+        fol_resolvents, fol_factors, subterms, replace_at, match_pattern,
+        demodulate, paramodulate, fol_resolution,
         LogicVariable, LOGIC_TRAIL, prolog_list, deref, unify_trail, reset_trail,
         append, resolve_term, append_solutions,
         is_number, differentiate, simplify, differentiate_simplify,
@@ -1662,7 +1666,6 @@ end
 
 function occurrence_check(key, x, substitutions::Dict)
     if (key == x)
-        println("occurrence_check(::Any, ::Any, ::Dict) returned true!!!");
         return true;
     else
         return false;
@@ -1671,7 +1674,6 @@ end
 
 function occurrence_check(key::Expression, x::T, substitutions::Dict) where {T <: Union{Tuple, Vector}}
     if (key == x)
-        println("occurrence_check(::Expression, ::Union{Tuple, Vector}, ::Dict) returned true!!!");
         return true;
     else
         if (length(collect(true for element in x if (occurrence_check(key, element, substitutions)))) == 0)
@@ -1684,7 +1686,6 @@ end
 
 function occurrence_check(key::Expression, x::Expression, substitutions::Dict)
     if (key == x)
-        println("occurrence_check(::Expression, ::Expression, ::Dict) returned true!!!");
         return true;
     elseif (is_logic_variable(x) && (x in keys(substitutions)))
         return occurrence_check(key, substitutions[x], substitutions);
@@ -1887,6 +1888,385 @@ dictionaries of substitutions.
 """
 function fol_bc_ask(kb::FirstOrderLogicKnowledgeBase, query::Expression)
     return fol_bc_or(kb, query, Dict(), standardize_variables_counter);
+end
+
+"""
+    unify_mm(x, y, substitutions=Dict())
+
+Return a dictionary of substitutions that make 'x' equal to 'y' using the rule-based
+unification algorithm of Martelli and Montanari ("An Efficient Unification Algorithm", ACM
+Transactions on Programming Languages and Systems 4, 1982) and return 'nothing' on failure.
+The substitutions are a set of equations, rewritten by deletion (rule b), orientation (rule
+a), term reduction (rule c) and variable elimination (rule d) until none applies.
+"""
+function unify_mm(x::Expression, y::Expression, substitutions::Dict=Dict())
+    local set_eq = extend(substitutions, x, y);
+    local s = copy(set_eq);
+    while (true)
+        local trans::Int64 = 0;
+        for (x, y) in set_eq
+            if (x == y)
+                # x = y is deleted (rule b)
+                delete!(s, x);
+            elseif (!is_logic_variable(x) && is_logic_variable(y))
+                # x is not a variable and y is: rewrite x = y as y = x (rule a)
+                if (get(s, y, nothing) === nothing)
+                    s[y] = x;
+                    delete!(s, x);
+                else
+                    # y is already mapped, so eliminate it (rule d may apply later)
+                    s[x] = vars_elimination(y, s);
+                end
+            elseif (!is_logic_variable(x) && !is_logic_variable(y))
+                # neither is a variable: fail if the root function symbols differ, else
+                # apply term reduction (rule c)
+                if (x.operator == y.operator && length(x.arguments) == length(y.arguments))
+                    term_reduction(x, y, s);
+                    delete!(s, x);
+                else
+                    return nothing;
+                end
+            else
+                # x is a variable and y a term: fail if x occurs in y, else apply variable
+                # elimination to y (rule d)
+                if (occurrence_check(x, y, s))
+                    return nothing;
+                end
+                s[x] = vars_elimination(y, s);
+                if (y == get(s, x, nothing))
+                    trans = trans + 1;
+                end
+            end
+        end
+        if (trans == length(set_eq))
+            # no transformation has been applied: stop with success
+            return s;
+        end
+        set_eq = copy(s);
+    end
+end
+
+unify_mm(x, y, substitutions::Nothing) = nothing;
+
+"""
+    term_reduction(x, y, s)
+
+Replace in 's' the equation F(x_1, ..., x_n) = F(y_1, ..., y_n) by the equations
+x_1 = y_1, ..., x_n = y_n (rule c of the Martelli and Montanari unification).
+"""
+function term_reduction(x::Expression, y::Expression, s::Dict)
+    for i in 1:length(x.arguments)
+        if (haskey(s, x.arguments[i]))
+            s[s[x.arguments[i]]] = y.arguments[i];
+        else
+            s[x.arguments[i]] = y.arguments[i];
+        end
+    end
+    nothing;
+end
+
+"""
+    vars_elimination(x, s)
+
+Return 'x' with every variable mapped in 's' replaced by its term (rule d of the Martelli
+and Montanari unification).
+"""
+function vars_elimination(x::Expression, s::Dict)
+    if (is_logic_variable(x))
+        return get(s, x, x);
+    end
+    return Expression(x.operator, Tuple(vars_elimination(argument, s) for argument in x.arguments));
+end
+
+#=
+
+    First-order resolution (Section 9.5) with factoring, the set of support and unit
+
+    preference strategies, and, for equality, demodulation and paramodulation (Section 9.5.5).
+
+=#
+
+"""
+    full_substitute(theta, x)
+
+Apply the substitution theta to x until no bound variable is left (unify may return chains
+of bindings).
+"""
+function full_substitute(theta::Dict, x::Expression)
+    while (true)
+        local y = substitute(theta, x);
+        if (y == x)
+            return y;
+        end
+        x = y;
+    end
+end
+
+function negate_literal(literal::Expression)
+    return (literal.operator == "~") ? literal.arguments[1] : Expression("~", literal);
+end
+
+function literal_atom(literal::Expression)
+    return (literal.operator == "~") ? literal.arguments[1] : literal;
+end
+
+is_negative_literal(literal::Expression) = (literal.operator == "~");
+
+"""
+    make_clause(literals)
+
+Return the clause of the given literals without duplicates, in the given order, or FALSE
+(the empty clause) when there are none.
+"""
+function make_clause(literals::AbstractVector)
+    return associate("|", Tuple(unique(Vector{Expression}(literals))));
+end
+
+is_empty_clause(clause::Expression) = (clause == Expression("FALSE"));
+
+"""
+    canonical_clause(clause)
+
+Return a string that is the same for the clauses equal up to the order of their literals
+and the names of their variables.
+"""
+function canonical_clause(clause::Expression)
+    local names = Dict{Expression, Expression}();
+    function rename(x::Expression)
+        if (is_logic_variable(x))
+            return get!(names, x, Expression("V" * string(length(names))));
+        end
+        return Expression(x.operator, Tuple(rename(argument) for argument in x.arguments));
+    end
+    return join(sort([string(rename(l)) for l in sort(disjuncts(clause), by=string)]), " | ");
+end
+
+function is_tautology(clause::Expression)
+    local literals = Set(disjuncts(clause));
+    return any(negate_literal(l) in literals for l in literals);
+end
+
+"""
+    fol_resolvents(c_i, c_j)
+
+Return all the binary resolvents of the two clauses, after renaming the variables of c_j
+apart from those of c_i.
+"""
+function fol_resolvents(c_i::Expression, c_j::Expression)
+    c_j = standardize_variables(c_j, standardize_variables_counter);
+    local literals_i = disjuncts(c_i);
+    local literals_j = disjuncts(c_j);
+    local resolvents = Expression[];
+    for (i, l_i) in enumerate(literals_i)
+        for (j, l_j) in enumerate(literals_j)
+            if (is_negative_literal(l_i) != is_negative_literal(l_j))
+                local theta = unify(literal_atom(l_i), literal_atom(l_j), Dict());
+                if (theta !== nothing)
+                    local rest = vcat([l for (k, l) in enumerate(literals_i) if (k != i)],
+                                    [l for (k, l) in enumerate(literals_j) if (k != j)]);
+                    push!(resolvents, make_clause([full_substitute(theta, l) for l in rest]));
+                end
+            end
+        end
+    end
+    return resolvents;
+end
+
+"""
+    fol_factors(clause)
+
+Return the factors of the clause: two literals of the same sign that unify become one.
+"""
+function fol_factors(clause::Expression)
+    local literals = disjuncts(clause);
+    local factors = Expression[];
+    for i in 1:length(literals)
+        for j in (i + 1):length(literals)
+            if (is_negative_literal(literals[i]) == is_negative_literal(literals[j]))
+                local theta = unify(literals[i], literals[j], Dict());
+                if (theta !== nothing)
+                    push!(factors, make_clause([full_substitute(theta, l) for l in literals]));
+                end
+            end
+        end
+    end
+    return factors;
+end
+
+"""
+    subterms(x)
+
+Return the pairs (path, subterm) of every compound term or constant inside the arguments of
+x, where a path is a tuple of argument indices.
+"""
+function subterms(x::Expression, path::Tuple=())
+    local result = [];
+    for (k, argument) in enumerate(x.arguments)
+        if (!is_logic_variable(argument))
+            push!(result, ((path..., k), argument));
+            append!(result, subterms(argument, (path..., k)));
+        end
+    end
+    return result;
+end
+
+function replace_at(x::Expression, path::Tuple, new::Expression)
+    if (length(path) == 0)
+        return new;
+    end
+    return Expression(x.operator, Tuple((i == path[1]) ? replace_at(a, path[2:end], new) : a
+                                        for (i, a) in enumerate(x.arguments)));
+end
+
+"""
+    match_pattern(pattern, term, theta=Dict())
+
+Return the substitution for the variables of 'pattern' only that makes it equal to 'term'
+(one-way unification), or 'nothing'.
+"""
+function match_pattern(pattern::Expression, term::Expression, theta::Union{Nothing, Dict}=Dict())
+    if (theta === nothing)
+        return nothing;
+    elseif (is_logic_variable(pattern))
+        if (haskey(theta, pattern))
+            return (theta[pattern] == term) ? theta : nothing;
+        end
+        return extend(theta, pattern, term);
+    elseif (pattern.operator != term.operator || length(pattern.arguments) != length(term.arguments))
+        return nothing;
+    end
+    for (p, t) in zip(pattern.arguments, term.arguments)
+        theta = match_pattern(p, t, theta);
+        if (theta === nothing)
+            return nothing;
+        end
+    end
+    return theta;
+end
+
+"""
+    demodulate(equation, clause)
+
+Demodulation (Section 9.5.5): rewrite, until none is left, every subterm of the clause that
+is an instance of the left side of the unit equation Equal(x, z) with the matching instance
+of its right side.
+"""
+function demodulate(equation::Expression, clause::Expression)
+    local x, z = equation.arguments;
+    local changed::Bool = true;
+    while (changed)
+        changed = false;
+        local new_literals = Expression[];
+        for l in disjuncts(clause)
+            local a = literal_atom(l);
+            for (path, t) in subterms(a)
+                local theta = match_pattern(x, t);
+                if (theta !== nothing)
+                    a = replace_at(a, path, substitute(theta, z));
+                    changed = true;
+                    break;
+                end
+            end
+            push!(new_literals, is_negative_literal(l) ? Expression("~", a) : a);
+        end
+        clause = make_clause(new_literals);
+    end
+    return clause;
+end
+
+"""
+    paramodulate(c_1, c_2)
+
+Paramodulation (Section 9.5.5): for every literal Equal(x, z) of c_1 and every subterm of c_2
+that unifies with x, return the clause of the other literals of c_1 and of c_2 with that
+subterm replaced by z, under the unifier; equality being symmetric, Equal(x, z) is also used
+to replace z by x.
+"""
+function paramodulate(c_1::Expression, c_2::Expression)
+    c_2 = standardize_variables(c_2, standardize_variables_counter);
+    local literals_1 = disjuncts(c_1);
+    local literals_2 = disjuncts(c_2);
+    local results = Expression[];
+    for (e, equation) in enumerate(literals_1)
+        if (equation.operator != "Equal")
+            continue;
+        end
+        local others = [l for (k, l) in enumerate(literals_1) if (k != e)];
+        for (x, z) in (equation.arguments, reverse(equation.arguments))
+            for (i, l) in enumerate(literals_2)
+                local a = literal_atom(l);
+                for (path, t) in subterms(a)
+                    local theta = unify(x, t, Dict());
+                    if (theta !== nothing)
+                        local new_a = replace_at(a, path, z);
+                        local new_literal = is_negative_literal(l) ? Expression("~", new_a) : new_a;
+                        local rest = vcat(others, [(k == i) ? new_literal : m for (k, m) in enumerate(literals_2)]);
+                        push!(results, make_clause([full_substitute(theta, m) for m in rest]));
+                    end
+                end
+            end
+        end
+    end
+    return results;
+end
+
+"""
+    fol_resolution(clauses, query; equality=false, max_clauses=5000)
+
+Prove the query from the clauses by refutation (Section 9.5): add the clause of the negated
+query (whose variables are existential, so universal once negated) and resolve until the
+empty clause appears. The set of support strategy resolves only with a clause derived from
+the negated query, shortest first (unit preference), and every new clause is factored. With
+equality, paramodulation and the resolution of ~Equal(s, t) with unifiable s and t are
+added. Return true when the empty clause is derived, false when the clauses are saturated or
+more than max_clauses have been generated.
+"""
+function fol_resolution(clauses::AbstractVector, query::Expression; equality::Bool=false, max_clauses::Int64=5000)
+    local usable = Expression[c for c in clauses if (!is_tautology(c))];
+    local seen = Set{String}(canonical_clause(c) for c in usable);
+    local negated = make_clause([negate_literal(c) for c in conjuncts(query)]);
+    local support = Expression[negated];
+    push!(seen, canonical_clause(negated));
+    while (length(support) != 0)
+        sort!(support, by=(c -> length(disjuncts(c))));
+        local given = popfirst!(support);
+        local new = Expression[];
+        for other in vcat(usable, [given])
+            append!(new, fol_resolvents(given, other));
+            if (equality)
+                append!(new, paramodulate(given, other));
+                append!(new, paramodulate(other, given));
+            end
+        end
+        if (equality)
+            local literals = disjuncts(given);
+            for (i, l) in enumerate(literals)
+                if (is_negative_literal(l) && l.arguments[1].operator == "Equal")
+                    local theta = unify(l.arguments[1].arguments[1], l.arguments[1].arguments[2], Dict());
+                    if (theta !== nothing)
+                        push!(new, make_clause([full_substitute(theta, m) for (k, m) in enumerate(literals) if (k != i)]));
+                    end
+                end
+            end
+        end
+        push!(usable, given);
+        for c in new
+            if (is_empty_clause(c))
+                return true;
+            end
+            for d in vcat([c], fol_factors(c))
+                local key = canonical_clause(d);
+                if (!(key in seen) && !is_tautology(d))
+                    push!(seen, key);
+                    push!(support, d);
+                end
+            end
+        end
+        if (length(seen) > max_clauses)
+            return false;
+        end
+    end
+    return false;
 end
 
 #=
