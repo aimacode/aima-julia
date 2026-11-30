@@ -5,7 +5,7 @@ using LinearAlgebra
 import Base: getindex, setindex!, values, filter;
 import LinearAlgebra: normalize;
 
-export getindex, setindex!, values,
+export getindex, setindex!, values, DecisionTheoreticAgentProgram,
         AbstractProbabilityDistribution,
         ProbabilityDistribution, normalize, show_approximation, event_values,
         JointProbabilityDistribution, enumerate_joint, enumerate_joint_ask,
@@ -32,30 +32,32 @@ export getindex, setindex!, values,
 
 #=
 
-    DecisionTheoreticAgentProgram is a decision-theoretic agent (Fig. 13.1).
+    DecisionTheoreticAgentProgram is a decision-theoretic agent (Fig. 13.1): it updates its belief
+
+    state with 'observe(belief_state, action, percept)', which returns the new belief state given
+
+    its last action and the percept, and selects among 'actions(belief_state)' the action with the
+
+    highest 'expected_outcome_utility(belief_state, action)'.
 
 =#
 mutable struct DecisionTheoreticAgentProgram <: AgentProgram
-    state::String
-    goal::Union{Nothing, String}
-    actions::AbstractVector
-    compute_probabilities::Function     # compute outcome probabilities and utility of an action
+    belief_state::Any
+    action::Any
+    observe::Function
+    actions::Function
+    expected_outcome_utility::Function
 
-    function DecisionTheoreticAgentProgram(;initial_state::Union{Nothing, String}=nothing)
-        return new(initial_state, nothing, []);
+    function DecisionTheoreticAgentProgram(belief_state; observe::Function, actions::Function, expected_outcome_utility::Function)
+        return new(belief_state, nothing, observe, actions, expected_outcome_utility);
     end
 end
 
 function execute(dtap::DecisionTheoreticAgentProgram, percept)
-    dtap.state = update_state(dtap, dtap.state, percept);
-    # Select the action with highest expected utility based on based on outcome probabilities and utility values.
-    local action = argmax(dtap.actions, dtap.compute_probabilities);
-    return action;
-end
-
-function update_state(dtap::DecisionTheoreticAgentProgram, state::String, percept::Tuple{Any, Any})
-    println("update_state() is not implemented yet for ", typeof(dtap), "!");
-    nothing;
+    dtap.belief_state = dtap.observe(dtap.belief_state, dtap.action, percept);
+    # select the action with the highest expected utility given the outcome probabilities
+    dtap.action = argmax(a -> dtap.expected_outcome_utility(dtap.belief_state, a), dtap.actions(dtap.belief_state));
+    return dtap.action;
 end
 
 abstract type AbstractProbabilityDistribution end;
@@ -923,7 +925,7 @@ function markov_blanket_sample(X::String, e::Dict, bn::BayesianNetwork)
     end
     # Return a boolean variable's value because BayesianNetwork
     # contains only boolean variable nodes.
-    return probability(normalize(Q)[true]);
+    return rand(RandomDeviceInstance) < normalize(Q)[true];
 end
 
 """
