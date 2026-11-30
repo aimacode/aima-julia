@@ -1,12 +1,10 @@
-include("../aima.jl");
-
 using Test;
 
 using Random;
 
 using Statistics;
 
-using Main.aima;
+using aima;
 
 #The following probabilistic programming tests are from the aima-python tests
 

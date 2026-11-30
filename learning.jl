@@ -1740,15 +1740,15 @@ function learning_curve(learner::DataType, dataset::DataSet; trials::Int64=10, s
 end
 
 # The following variables are DataSets read from the aima-data repository.
-orings_dataset = DataSet(name="orings", examples="./aima-data/orings.csv", target="Distressed",
+orings_dataset = DataSet(name="orings", examples=joinpath(AIMAJULIA_DIRECTORY, "aima-data", "orings.csv"), target="Distressed",
                         attributes_names="Rings Distressed Temperature Pressure Flightnumber");
 
-zoo_dataset = DataSet(name="zoo", examples="./aima-data/zoo.csv", target="type", exclude=["name"],
+zoo_dataset = DataSet(name="zoo", examples=joinpath(AIMAJULIA_DIRECTORY, "aima-data", "zoo.csv"), target="type", exclude=["name"],
                     attributes_names=["name", "hair", "feathers", "eggs", "milk", "airborne",
                                     "aquatic", "predator", "toothed", "backbone", "breathes",
                                     "venomous", "fins", "legs", "tail", "domestic", "catsize", "type"]);
 
-iris_dataset = DataSet(name="iris", examples="./aima-data/iris.csv");
+iris_dataset = DataSet(name="iris", examples=joinpath(AIMAJULIA_DIRECTORY, "aima-data", "iris.csv"));
 
 """
     RestaurantDataSet(;examples::Union{Nothing, String, AbstractMatrix}=nothing)
@@ -1757,7 +1757,7 @@ Return a new DataSet based on the restaurant waiting examples (Fig. 18.3).
 """
 function RestaurantDataSet(;examples::Union{Nothing, String, AbstractMatrix}=nothing)
     if (typeof(examples) <: Nothing)
-        return DataSet(name="restaurant", target="Wait", examples="./aima-data/restaurant.csv",
+        return DataSet(name="restaurant", target="Wait", examples=joinpath(AIMAJULIA_DIRECTORY, "aima-data", "restaurant.csv"),
                         attributes_names=["Alternate", "Bar", "Fri/Sat", "Hungry", "Patrons", "Price",
                                         "Raining", "Reservation", "Type", "WaitEstimate", "Wait"]);
     else

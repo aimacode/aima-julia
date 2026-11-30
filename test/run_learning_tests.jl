@@ -1,10 +1,8 @@
-include("../aima.jl");
-
 using Test;
 
-using Main.aima;
+using aima;
 
-using Main.aima.utils;
+using aima.utils;
 
 using LinearAlgebra;
 

@@ -1,8 +1,6 @@
-include("../aima.jl");
-
 using Test;
 
-using Main.aima;
+using aima;
 
 # The following game theory tests are ported from the aima-python tests of game_theory.py
 

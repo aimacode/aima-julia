@@ -1,4 +1,3 @@
-include("../aima.jl");
 using aima;
 using aima.utils;
 

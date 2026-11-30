@@ -1,9 +1,7 @@
-include("../aima.jl");
-
 using Test;
 using Random;
 
-using Main.aima;
+using aima;
 
 #The following probability tests are from the aima-python doctests
 

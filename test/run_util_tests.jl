@@ -1,10 +1,8 @@
-include("../aima.jl");
-
 using Test;
 
-using Main.aima;
+using aima;
 
-using Main.aima.utils;
+using aima.utils;
 
 # The following util functions' tests are from the aima-python utils.py doctest
 

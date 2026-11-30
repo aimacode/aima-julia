@@ -1,10 +1,8 @@
-include("../aima.jl");
-
 using Test;
 
 using Random;
 
-using Main.aima;
+using aima;
 
 # The following deep learning tests are ported from the aima-python tests of deep_learning.py
 
