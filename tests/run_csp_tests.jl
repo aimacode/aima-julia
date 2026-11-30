@@ -83,3 +83,113 @@ AC3(e);
                                                                     Pair{Any,Any}("Parliaments",5),
                                                                     Pair{Any,Any}("Blue",2),
                                                                     Pair{Any,Any}("Chesterfields",2)));
+
+# AC3b and AC4 (from the aima-python tests of AC3b and AC4)
+
+function arc_consistency_test_csp(domains::Dict, constraints::Function)
+    return CSP(["A", "B"], CSPDict(deepcopy(domains)), CSPDict(parse_neighbors("A: B; B: ")), constraints);
+end
+
+for arc_consistency in (AC3b, AC4)
+    for arc_heuristic in (dom_j_up, no_arc_heuristic)
+        local domains = Dict("A" => [0, 1, 2, 3, 4], "B" => [0, 1, 2, 3, 4]);
+        local removals = [];
+        local consistency, checks = arc_consistency(arc_consistency_test_csp(domains,
+                                (X, x, Y, y) -> (x % 2 == 0 && x + y == 4 && y % 2 != 0)),
+                                removals=removals, arc_heuristic=arc_heuristic);
+        @test !consistency && checks > 0;
+
+        removals = [];
+        consistency, checks = arc_consistency(arc_consistency_test_csp(domains,
+                                (X, x, Y, y) -> (x % 2 == 0 && x + y == 4)),
+                                removals=removals, arc_heuristic=arc_heuristic);
+        @test consistency;
+        @test Set(removals) == Set(["A" => 1, "A" => 3, "B" => 1, "B" => 3]);
+
+        removals = [];
+        consistency, checks = arc_consistency(arc_consistency_test_csp(Dict("A" => [2, 4], "B" => [3, 5]),
+                                (X, x, Y, y) -> ((X == "A" && Y == "B") || ((X == "B" && Y == "A") && x > y))),
+                                removals=removals, arc_heuristic=arc_heuristic);
+        @test consistency;
+    end
+end
+
+# AC3b and AC4 leave the same arc-consistent domains on the map of Australia with WA fixed
+for arc_consistency in (AC3b, AC4)
+    local australia = MapColoringCSP(["R", "G", "B"], "SA: WA NT Q NSW V; NT: WA Q; NSW: Q V; T: ");
+    support_pruning(australia);
+    australia.current_domains["WA"] = ["R"];
+    australia.current_domains["NT"] = ["G"];
+    @test arc_consistency(australia)[1];
+    @test australia.current_domains["SA"] == ["B"] && australia.current_domains["Q"] == ["R"];
+end
+
+# n-ary CSPs (from the aima-python tests of NaryCSP, ACSolver and ACSearchSolver)
+
+function complete_and_consistent(problem::AbstractNaryCSP, solution)
+    if (solution === nothing)
+        return false;
+    end
+    local assignment = Dict{Any, Any}(var => (val isa AbstractSet ? first(val) : val) for (var, val) in solution);
+    return Set(keys(assignment)) == problem.variables && consistent(problem, assignment);
+end
+
+nary_csp = NaryCSP(Dict("a" => Set([1, 2, 3]), "b" => Set([1, 2, 3])),
+                    [Constraint(("a", "b"), all_diff_constraint)]);
+
+@test nary_csp.variables == Set(["a", "b"]);
+
+@test consistent(nary_csp, Dict("a" => 1, "b" => 2));
+
+@test !consistent(nary_csp, Dict("a" => 1, "b" => 1));
+
+@test length(nary_csp.var_to_const["a"]) == 1 && length(nary_csp.var_to_const["b"]) == 1;
+
+@test ac_solver(aima.csp_crossword) in (Dict{Any, Any}("one_across" => "has", "one_down" => "hold",
+                                                        "two_down" => "syntax", "three_across" => "land",
+                                                        "four_across" => "ant"),
+                                        Dict{Any, Any}("one_across" => "bus", "one_down" => "buys",
+                                                        "two_down" => "search", "three_across" => "year",
+                                                        "four_across" => "car"));
+
+# T W O + T W O = F O U R has several solutions (e.g., 734 + 734 = 1468)
+@test complete_and_consistent(aima.two_two_four, ac_solver(aima.two_two_four));
+
+send_more_money_solution = Dict{Any, Any}("S" => 9, "M" => 1, "E" => 5, "N" => 6, "D" => 7, "O" => 0, "R" => 8,
+                                        "Y" => 2, "C1" => 1, "C2" => 1, "C3" => 0, "C4" => 1);
+
+@test ac_solver(aima.send_more_money) == send_more_money_solution;
+
+@test complete_and_consistent(aima.csp_crossword, ac_solver(aima.csp_crossword, arc_heuristic=no_heuristic));
+
+@test complete_and_consistent(aima.csp_crossword, ac_search_solver(aima.csp_crossword));
+
+@test complete_and_consistent(aima.two_two_four, ac_search_solver(aima.two_two_four));
+
+@test ac_search_solver(aima.send_more_money) == send_more_money_solution;
+
+@test complete_and_consistent(aima.csp_crossword, domain_splitting(ACSolver(aima.csp_crossword)));
+
+ac_search_node = depth_first_tree_search(ACSearchSolver(aima.csp_crossword));
+
+@test ac_search_node !== nothing && complete_and_consistent(aima.csp_crossword, ac_search_node.state);
+
+# an inconsistent n-ary CSP has no solution
+@test ac_solver(NaryCSP(Dict("a" => Set([1]), "b" => Set([1])), [Constraint(("a", "b"), all_diff_constraint)])) === nothing;
+
+@test ac_search_solver(NaryCSP(Dict("a" => Set([1]), "b" => Set([1])), [Constraint(("a", "b"), all_diff_constraint)])) === nothing;
+
+crossword = Crossword(aima.crossword1, aima.words1);
+
+@test complete_and_consistent(crossword, ac_solver(crossword));
+
+# on a 12x12 grid the cells (1, 11) and (11, 1) must be different variables
+@test length(Crossword([fill("_", 12) for i in 1:12], Set([repeat("a", 12)])).variables) == 144;
+
+@test crossword_cell(1, 11) != crossword_cell(11, 1);
+
+kakuro = Kakuro(aima.kakuro2);
+
+@test complete_and_consistent(kakuro, ac_solver(kakuro));
+
+@test complete_and_consistent(Kakuro(aima.kakuro1), ac_solver(Kakuro(aima.kakuro1)));

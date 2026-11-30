@@ -184,11 +184,11 @@ mutable struct Node{T}
     state::T
     path_cost::Float64
     depth::UInt32
-    action::Union{Nothing, String, Int64, Tuple}
+    action::Any
     parent::Union{Nothing, Node}
     f::Float64
 
-    function Node{T}(state::T; parent::Union{Nothing, Node}=nothing, action::Union{Nothing, String, Int64, Tuple}=nothing, path_cost::Float64=0.0, f::Union{Nothing, Float64}=nothing) where T
+    function Node{T}(state::T; parent::Union{Nothing, Node}=nothing, action::Any=nothing, path_cost::Float64=0.0, f::Union{Nothing, Float64}=nothing) where T
         nn = new(state, path_cost, UInt32(0), action, parent);
         if (typeof(parent) <: Node)
             nn.depth = UInt32(parent.depth + 1);
@@ -225,6 +225,11 @@ function child_node(n::Node, ap::T, action::Int64) where {T <: AbstractProblem}
 end
 
 function child_node(n::Node, ap::T, action::Tuple) where {T <: AbstractProblem}
+    local next_node = get_result(ap, n.state, action);
+    return Node{typeof(next_node)}(next_node, parent=n, action=action, path_cost=path_cost(ap, n.path_cost, n.state, action, next_node));
+end
+
+function child_node(n::Node, ap::T, action) where {T <: AbstractProblem}
     local next_node = get_result(ap, n.state, action);
     return Node{typeof(next_node)}(next_node, parent=n, action=action, path_cost=path_cost(ap, n.path_cost, n.state, action, next_node));
 end
