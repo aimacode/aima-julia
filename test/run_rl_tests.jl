@@ -96,3 +96,16 @@ let rng = MersenneTwister(1), sarsa_agent = SARSALearningAgentProgram(aima.seque
     @test sarsa_agent.Q[((2, 1), (1, 0))] >= -0.5;
     @test sarsa_agent.Q[((1, 2), (-1, 0))] <= 0.5;
 end
+
+# [Section 22.3.1] the exploratory ADP agent learns the 4x3 world: once it has tried every action
+# enough times its utilities approach those of value iteration, and from (3, 3) it heads to the +1 in (3, 4)
+let rng = MersenneTwister(1), env = aima.sequential_decision_environment,
+    agent = ExploratoryADPAgentProgram(env, N_e=5, R_plus=2)
+    for i in 1:300
+        run_single_trial(agent, env, rng=rng);
+    end
+    local U = value_iteration(env, epsilon=0.001);
+    @test all(get(agent.N_sa, (s, a), 0) >= 5 for s in env.states for a in env.actions if !(s in env.terminal_states));
+    @test all(abs(agent.U[s] - U[s]) < 0.1 for s in env.states);
+    @test aima.optimistic_value(agent, (3, 3), (0, 1)) == maximum(aima.optimistic_value(agent, (3, 3), a) for a in env.actions);
+end

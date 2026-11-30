@@ -1,7 +1,7 @@
 
 export PassiveADPAgentMDP, PassiveADPAgentProgram,
         PassiveTDAgentProgram, QLearningAgentProgram,
-        PassiveDUEAgentProgram, estimate_U, SARSALearningAgentProgram,
+        PassiveDUEAgentProgram, estimate_U, SARSALearningAgentProgram, ExploratoryADPAgentProgram,
         take_single_action, run_single_trial;
 
 #=
@@ -468,4 +468,74 @@ function execute(sap::SARSALearningAgentProgram, percept::Tuple{Any, Any})
         q.state, q.action, q.reward = s_prime, a_prime, r_prime;
     end
     return q.action;
+end
+
+#=
+
+    ExploratoryADPAgentProgram is an active reinforcement learning agent based on adaptive dynamic
+
+    programming with an exploration function (section 22.3.1): it learns the transition model and
+
+    the rewards from its percepts (s', r'), and computes the optimistic utilities U+ by the update
+
+    U+(s) <- R(s) + gamma max_a f(sum_s' P(s' | s, a) U+(s'), N(s, a)), where the exploration function
+
+    f(u, n) is R_plus while n < N_e and u afterwards; it takes the action that maximizes f.
+
+=#
+mutable struct ExploratoryADPAgentProgram <: AgentProgram
+    state   # can be any DataType, but check for Nothing DataType later
+    action  # can be any DataType, but check for Nothing DataType later
+    U::Dict
+    R::Dict
+    N_sa::Dict
+    N_s_prime_sa::Dict
+    actions::Set
+    terminal_states::Set
+    gamma::Float64
+    N_e::Int64
+    R_plus::Float64
+    k::Int64    # the number of sweeps of the optimistic Bellman update after each percept
+
+    function ExploratoryADPAgentProgram(mdp::T; N_e::Int64=5, R_plus::Number=2, k::Int64=20) where {T <: AbstractMarkovDecisionProcess}
+        return new(nothing, nothing, Dict(), Dict(), Dict(), Dict(), Set(mdp.actions), Set(mdp.terminal_states),
+                    mdp.gamma, N_e, Float64(R_plus), k);
+    end
+end
+
+exploration_function(eadpap::ExploratoryADPAgentProgram, u::Number, n::Number) = (n < eadpap.N_e) ? eadpap.R_plus : u;
+
+# the expected utility of the action in the state under the learned transition model
+function expected_utility(eadpap::ExploratoryADPAgentProgram, state, action)
+    local n = get(eadpap.N_sa, (state, action), 0);
+    (n == 0) && return 0.0;
+    return sum((count / n) * get(eadpap.U, s_prime, 0.0)
+                for ((s_prime, s, a), count) in eadpap.N_s_prime_sa if ((s, a) == (state, action)); init=0.0);
+end
+
+function optimistic_value(eadpap::ExploratoryADPAgentProgram, state, action)
+    return exploration_function(eadpap, expected_utility(eadpap, state, action), get(eadpap.N_sa, (state, action), 0));
+end
+
+function execute(eadpap::ExploratoryADPAgentProgram, percept::Tuple{Any, Any})
+    s_prime, r_prime = percept;
+    eadpap.R[s_prime] = r_prime;
+    if (!(eadpap.state === nothing))
+        eadpap.N_sa[(eadpap.state, eadpap.action)] = get(eadpap.N_sa, (eadpap.state, eadpap.action), 0) + 1;
+        eadpap.N_s_prime_sa[(s_prime, eadpap.state, eadpap.action)] = get(eadpap.N_s_prime_sa, (s_prime, eadpap.state, eadpap.action), 0) + 1;
+    end
+    for i in 1:eadpap.k
+        for (s, r) in eadpap.R
+            eadpap.U[s] = (s in eadpap.terminal_states) ? r :
+                            r + eadpap.gamma * maximum(optimistic_value(eadpap, s, a) for a in eadpap.actions);
+        end
+    end
+    if (s_prime in eadpap.terminal_states)
+        eadpap.state = nothing;
+        eadpap.action = nothing;
+    else
+        eadpap.state = s_prime;
+        eadpap.action = argmax(a -> optimistic_value(eadpap, s_prime, a), collect(eadpap.actions));
+    end
+    return eadpap.action;
 end
