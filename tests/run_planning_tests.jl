@@ -264,3 +264,76 @@ end
 @test SATPlan(have_cake_and_eat_cake_too_pddl(), 1) === nothing;
 
 @test SATPlan(have_cake_and_eat_cake_too_pddl(), 2, sat_solver=dpll_satisfiable) == map(expr, ["Eat(Cake)", "Bake(Cake)"]);
+
+# The following tests are ported from the aima-python tests of planning.py
+
+let sbw = simple_blocks_world_pddl()
+    @test !goal_test(sbw);
+    for action in map(expr, ["ToTable(A, B)", "FromTable(B, A)"])
+        execute_action(sbw, action);
+    end
+    @test !goal_test(sbw);
+    execute_action(sbw, expr("FromTable(C, B)"));
+    @test goal_test(sbw);
+    @test length(expand_actions(simple_blocks_world_pddl())) == 12;
+end
+
+let sp = shopping_pddl()
+    for action in map(expr, ["Go(Home, HW)", "Buy(Drill, HW)", "Go(HW, SM)", "Buy(Banana, SM)"])
+        execute_action(sp, action);
+    end
+    @test !goal_test(sp);
+    execute_action(sp, expr("Buy(Milk, SM)"));
+    @test goal_test(sp);
+end
+
+let ss = socks_and_shoes_pddl()
+    for action in map(expr, ["RightSock", "RightShoe", "LeftSock"])
+        execute_action(ss, action);
+    end
+    @test !goal_test(ss);
+    execute_action(ss, expr("LeftShoe"));
+    @test goal_test(ss);
+    @test length(expand_actions(socks_and_shoes_pddl())) == 4;
+end
+
+let lp = logistics_pddl()
+    for action in map(expr, ["PutDown(R1, C1, D1)", "PickUp(R1, C2, D1)", "Move(R1, D1, D3)", "PutDown(R1, C2, D3)",
+                            "Move(R1, D3, D2)", "PickUp(R1, C3, D2)", "Move(R1, D2, D3)"])
+        execute_action(lp, action);
+    end
+    @test !goal_test(lp);
+    execute_action(lp, expr("PutDown(R1, C3, D3)"));
+    @test goal_test(lp);
+end
+
+let sussman = blocks_world_pddl(["On(C, A)", "On(A, Table)", "On(B, Table)", "Clear(C)", "Clear(B)"],
+                                ["On(A, B)", "On(B, C)"], ["A", "B", "C"])
+    @test !goal_test(sussman);
+    for action in map(expr, ["MoveToTable(C, A)", "Move(B, Table, C)", "Move(A, Table, B)"])
+        execute_action(sussman, action);
+    end
+    @test goal_test(sussman);
+end
+
+# [Section 10.4.4] the partial-order planner returns a valid plan of every standard problem
+for planning_problem in (spare_tire_pddl, socks_and_shoes_pddl, have_cake_and_eat_cake_too_pddl, three_block_tower_pddl,
+                        air_cargo_pddl, shopping_pddl, simple_blocks_world_pddl)
+    local plan = partial_order_planner(planning_problem());
+    @test !(plan === nothing) && valid_plan(planning_problem(), linearize(plan));
+end
+
+# the feet of the socks and shoes problem are not ordered between them
+let levels = toposort(partial_order_planner(socks_and_shoes_pddl())), plan = partial_order_planner(socks_and_shoes_pddl())
+    local names = [[(s <= 2) ? ((s == 1) ? "Start" : "Finish") : plan.steps[s].name for s in level] for level in levels];
+    @test names[1] == ["Start"] && names[end] == ["Finish"];
+    @test Set(names[2]) == Set(["LeftSock", "RightSock"]) && Set(names[3]) == Set(["LeftShoe", "RightShoe"]);
+end
+
+# a partially ordered plan given by levels is linearized by trying the orders of each level
+@test linearize(spare_tire_pddl(), [map(expr, ["PutOn(Spare, Axle)", "Remove(Flat, Axle)", "Remove(Spare, Trunk)"])]) in
+    ([expr("Remove(Flat, Axle)"), expr("Remove(Spare, Trunk)"), expr("PutOn(Spare, Axle)")],
+    [expr("Remove(Spare, Trunk)"), expr("Remove(Flat, Axle)"), expr("PutOn(Spare, Axle)")]);
+@test linearize(socks_and_shoes_pddl(), [map(expr, ["LeftShoe", "LeftSock"]), map(expr, ["RightSock", "RightShoe"])]) ==
+    map(expr, ["LeftSock", "LeftShoe", "RightSock", "RightShoe"]);
+@test linearize(socks_and_shoes_pddl(), [map(expr, ["LeftShoe"])]) === nothing;
