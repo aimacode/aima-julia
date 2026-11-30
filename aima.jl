@@ -14,6 +14,8 @@ include("search.jl");
 
 include("games.jl");
 
+include("game_theory.jl");
+
 include("csp.jl");
 
 include("planning.jl");

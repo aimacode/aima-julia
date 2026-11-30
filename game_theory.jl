@@ -1,0 +1,262 @@
+
+using LinearAlgebra;
+
+export dominates, dominant_strategy, iterated_dominance, pure_nash_equilibria, solve_zero_sum_game,
+        shapley_value, is_in_core, plurality_winner, borda_winner, condorcet_winner,
+        vickrey_auction, contract_net, alternating_offers_bargaining;
+
+#=
+
+    Multiagent decision making: game theory and social choice (Chapter 18). The payoff matrix of a
+
+    player has its own strategies as rows and the strategies of the opponent as columns.
+
+=#
+
+"""
+    dominates(payoff::AbstractMatrix, s::Int64, t::Int64; strongly::Bool=true)
+
+Return whether the strategy 's' dominates the strategy 't' (section 18.2): strongly if it is
+strictly better against every strategy of the opponent, weakly if it is never worse and better
+against some strategy.
+"""
+function dominates(payoff::AbstractMatrix, s::Int64, t::Int64; strongly::Bool=true)
+    local a, b = payoff[s, :], payoff[t, :];
+    return strongly ? all(a .> b) : (all(a .>= b) && any(a .> b));
+end
+
+"""
+    dominant_strategy(payoff::AbstractMatrix; strongly::Bool=true)
+
+Return the strategy that dominates all the other strategies of the player, or 'nothing' (section
+18.2). For the column player, pass the transpose of its payoff matrix.
+"""
+function dominant_strategy(payoff::AbstractMatrix; strongly::Bool=true)
+    local n = size(payoff, 1);
+    for s in 1:n
+        if (all(dominates(payoff, s, t, strongly=strongly) for t in 1:n if (t != s)))
+            return s;
+        end
+    end
+    return nothing;
+end
+
+"""
+    iterated_dominance(payoff1::AbstractMatrix, payoff2::AbstractMatrix; strongly::Bool=true)
+
+Return the strategies of the row and of the column player that survive the iterated elimination
+of the dominated strategies (section 18.2), given the payoff matrices of the two players indexed
+by [row, column].
+"""
+function iterated_dominance(payoff1::AbstractMatrix, payoff2::AbstractMatrix; strongly::Bool=true)
+    local rows, cols = collect(1:size(payoff1, 1)), collect(1:size(payoff1, 2));
+    local find_dominated = function(payoff, own, opponent)
+        for s in own, t in own
+            if (s != t)
+                local better, worse = payoff[t, opponent], payoff[s, opponent];
+                if (strongly ? all(better .> worse) : (all(better .>= worse) && any(better .> worse)))
+                    return s;
+                end
+            end
+        end
+        return nothing;
+    end
+    while (true)
+        local row = find_dominated(payoff1, rows, cols);
+        (row === nothing) || filter!(r -> r != row, rows);
+        local col = find_dominated(permutedims(payoff2), cols, rows);
+        (col === nothing) || filter!(c -> c != col, cols);
+        if (row === nothing && col === nothing)
+            return rows, cols;
+        end
+    end
+end
+
+"""
+    pure_nash_equilibria(payoff1::AbstractMatrix, payoff2::AbstractMatrix)
+
+Return the pure strategy profiles (i, j) of a two-player game in which each player plays a best
+response to the other (section 18.2).
+"""
+function pure_nash_equilibria(payoff1::AbstractMatrix, payoff2::AbstractMatrix)
+    local m, n = size(payoff1);
+    return [(i, j) for i in 1:m for j in 1:n
+            if (payoff1[i, j] >= maximum(payoff1[:, j]) && payoff2[i, j] >= maximum(payoff2[i, :]))];
+end
+
+"""
+    solve_zero_sum_game(payoff::AbstractMatrix)
+
+Return the value of the two-player zero-sum game with the payoff matrix 'payoff' of the row
+(maximizing) player and the optimal mixed strategies of the row and of the column player (section
+18.2). The payoffs are shifted to be positive and the linear program of the column player,
+maximize sum(y) subject to payoff y <= 1 and y >= 0, is solved by the simplex method with Bland's
+rule; the strategy of the row player is the solution of the dual problem.
+"""
+function solve_zero_sum_game(payoff::AbstractMatrix)
+    local m, n = size(payoff);
+    local shift = 1.0 - minimum(payoff);
+    local M = Float64.(payoff) .+ shift;
+    # the tableau [M I 1; -1' 0' 0] with the slack variables n + 1, ..., n + m in the basis
+    local T = zeros(m + 1, n + m + 1);
+    T[1:m, 1:n] = M;
+    T[1:m, (n + 1):(n + m)] = Matrix{Float64}(I, m, m);
+    T[1:m, end] .= 1.0;
+    T[m + 1, 1:n] .= -1.0;
+    local basis = collect((n + 1):(n + m));
+    local epsilon = 1e-12;
+    while (true)
+        local entering = findfirst(c -> c < -epsilon, T[m + 1, 1:(n + m)]);
+        entering === nothing && break;
+        local leaving = 0;
+        local best_ratio = Inf;
+        for r in 1:m
+            if (T[r, entering] > epsilon)
+                local ratio = T[r, end] / T[r, entering];
+                if (ratio < best_ratio - epsilon || (abs(ratio - best_ratio) <= epsilon && basis[r] < basis[leaving]))
+                    best_ratio, leaving = ratio, r;
+                end
+            end
+        end
+        T[leaving, :] ./= T[leaving, entering];
+        for r in 1:(m + 1)
+            if (r != leaving)
+                T[r, :] .-= T[r, entering] .* T[leaving, :];
+            end
+        end
+        basis[leaving] = entering;
+    end
+    local z = T[m + 1, end];
+    local y = zeros(n);
+    for (r, b) in enumerate(basis)
+        (b <= n) && (y[b] = T[r, end]);
+    end
+    local x = T[m + 1, (n + 1):(n + m)];
+    return 1 / z - shift, x ./ z, y ./ z;
+end
+
+"""
+    shapley_value(players::AbstractVector, characteristic_function::Function)
+
+Return the Shapley value of the cooperative game (section 18.3), the average over the orderings of
+the players of the marginal contribution v(C ∪ {i}) - v(C) of each player to the players before it,
+as a Dict; the characteristic function maps a Set of players to its value.
+"""
+function shapley_value(players::AbstractVector, characteristic_function::Function)
+    local phi = Dict(i=>0.0 for i in players);
+    local orderings = 0;
+    local permute;
+    permute = function(order::AbstractVector, rest::AbstractVector)
+        if (isempty(rest))
+            orderings = orderings + 1;
+            local preceding = Set();
+            for i in order
+                phi[i] = phi[i] + characteristic_function(union(preceding, Set([i]))) - characteristic_function(preceding);
+                push!(preceding, i);
+            end
+            return;
+        end
+        for (k, i) in enumerate(rest)
+            permute(vcat(order, [i]), vcat(rest[1:(k - 1)], rest[(k + 1):end]));
+        end
+    end
+    permute([], collect(players));
+    return Dict(i=>phi[i] / orderings for i in players);
+end
+
+"""
+    is_in_core(players::AbstractVector, characteristic_function::Function, payoff::Dict)
+
+Return whether the division 'payoff' is in the core of the cooperative game (section 18.3): it
+distributes the value of the grand coalition and gives every coalition C at least v(C).
+"""
+function is_in_core(players::AbstractVector, characteristic_function::Function, payoff::Dict)
+    if (!isapprox(sum(payoff[i] for i in players), characteristic_function(Set(players))))
+        return false;
+    end
+    return all(sum(payoff[i] for i in coalition) >= characteristic_function(Set(coalition)) - 1e-9
+                for size in 1:(length(players) - 1) for coalition in combinations(collect(players), size));
+end
+
+"""
+    plurality_winner(preferences::AbstractVector)
+
+Return the candidate ranked first by the most voters (section 18.4); each ballot lists the
+candidates from the most to the least preferred.
+"""
+function plurality_winner(preferences::AbstractVector)
+    local candidates = unique(first(ballot) for ballot in preferences);
+    return argmax(candidates, (c -> count(ballot -> first(ballot) == c, preferences)));
+end
+
+"""
+    borda_winner(preferences::AbstractVector)
+
+Return the winner of the Borda count (section 18.4): with k candidates, each voter gives k points
+to its first choice, k - 1 to the second, down to 1 to the last.
+"""
+function borda_winner(preferences::AbstractVector)
+    local scores = Dict();
+    for ballot in preferences, (rank, candidate) in enumerate(ballot)
+        scores[candidate] = get(scores, candidate, 0) + length(ballot) - rank + 1;
+    end
+    return argmax(collect(first(preferences)), (c -> scores[c]));
+end
+
+"""
+    condorcet_winner(preferences::AbstractVector)
+
+Return the candidate that beats every other in the pairwise majority comparisons (section 18.4),
+or 'nothing' if the majority preference is cyclic (Condorcet's paradox).
+"""
+function condorcet_winner(preferences::AbstractVector)
+    local candidates = collect(first(preferences));
+    local beats = (a, b) -> count(ballot -> findfirst(isequal(a), ballot) < findfirst(isequal(b), ballot), preferences) > length(preferences) / 2;
+    local i = findfirst(a -> all(a == b || beats(a, b) for b in candidates), candidates);
+    return (i === nothing) ? nothing : candidates[i];
+end
+
+"""
+    vickrey_auction(bids::Dict)
+
+Return the winner of the sealed-bid second-price auction (section 18.4) and the price it pays,
+the second highest bid.
+"""
+function vickrey_auction(bids::Dict)
+    local ranked = sort(collect(values(bids)), rev=true);
+    local winner = argmax(sort(collect(keys(bids))), (b -> bids[b]));
+    return winner, (length(ranked) > 1) ? ranked[2] : ranked[1];
+end
+
+"""
+    contract_net(tasks::AbstractVector, agents::AbstractVector, bid::Function; select::Function=argmin)
+
+Allocate the tasks by the contract net protocol (section 18.4.1): every agent bids bid(agent, task),
+or 'nothing' if it cannot perform the task, and each task goes to the best bid, the lowest one by
+default ('select' is argmin or argmax). Return a Dict of the (agent, bid) awards, 'nothing' for a
+task without bids.
+"""
+function contract_net(tasks::AbstractVector, agents::AbstractVector, bid::Function; select::Function=argmin)
+    local allocation = Dict();
+    for task in tasks
+        local bidders = [a for a in agents if !(bid(a, task) === nothing)];
+        if (isempty(bidders))
+            allocation[task] = nothing;
+        else
+            local winner = select(bidders, (a -> bid(a, task)));
+            allocation[task] = (winner, bid(winner, task));
+        end
+    end
+    return allocation;
+end
+
+"""
+    alternating_offers_bargaining(discount_a::Real, discount_b::Real)
+
+Return the shares of the pie of the agents A (who offers first) and B in the subgame perfect
+equilibrium of Rubinstein's alternating offers bargaining (section 18.4.4) with the given discount factors.
+"""
+function alternating_offers_bargaining(discount_a::Real, discount_b::Real)
+    local share_a = (1 - discount_b) / (1 - discount_a * discount_b);
+    return share_a, 1 - share_a;
+end
