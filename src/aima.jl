@@ -38,4 +38,6 @@ include("../nlp.jl");
 
 include("../text.jl");
 
+include("../perception.jl");
+
 end;

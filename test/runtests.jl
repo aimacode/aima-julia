@@ -4,7 +4,7 @@
 
 const TESTS = ["agent", "search", "util", "game", "game_theory", "csp", "logic",
                "planning", "probability", "probabilistic_programming", "mdp",
-               "learning", "deep_learning", "kl", "rl", "nlp", "text"];
+               "learning", "deep_learning", "kl", "rl", "nlp", "text", "perception"];
 
 const CI = get(ENV, "GITHUB_ACTIONS", "") == "true";
 

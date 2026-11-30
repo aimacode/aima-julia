@@ -1,0 +1,86 @@
+using Test;
+
+using Random;
+
+using LinearAlgebra;
+
+using aima;
+
+# The following perception tests are ported from the aima-python tests of perception.py
+
+@test array_normalization([1, 2, 3, 4, 5], 0, 1) == [0, 0.25, 0.5, 0.75, 1];
+
+@test array_normalization([1, 2, 3, 4, 5], 1, 2) == [1, 1.25, 1.5, 1.75, 2];
+
+@test convolve2d([1 2 3; 4 5 6], [1 -1]) == [1 1 1; 4 1 1];
+
+@test sum(gaussian_kernel_2d()) ≈ 1 && argmax(gaussian_kernel_2d()) == CartesianIndex(2, 2);
+
+# [Section 25.3.1] the edge detectors respond to a vertical step between the columns 3 and 4
+step_image = hcat(zeros(5, 3), fill(255.0, 5, 3));
+
+let edges = gradient_edge_detector(step_image)
+    @test all(argmax(edges[r, :]) == 4 for r in 1:5);
+    @test minimum(edges) == 0 && maximum(edges) == 255;
+end
+
+let edges = gaussian_derivative_edge_detector(step_image)
+    @test all(argmax(edges[r, :]) in (3, 4) for r in 2:4);
+end
+
+let edges = laplacian_edge_detector(step_image)
+    # inside the image the Laplacian is 0 on both sides of the step, negative before it and positive after it
+    @test all(edges[r, 3] < edges[r, 1] == edges[r, 5] < edges[r, 4] for r in 2:4);
+end
+
+# [Section 25.3.3] the optical flow of a random patch shifted by (2, -3) pixels
+let pic1 = rand(MersenneTwister(1), 0:255, 20, 20)
+    @test sum_squared_difference(pic1, pic1, max_shift=5) == ((0, 0), 0.0);
+    local (dxy, ssd) = sum_squared_difference(pic1, circshift(pic1, (-2, 3)), max_shift=5);
+    @test dxy == (2, -3) && ssd == 0.0;
+    @test sum_squared_difference(pic1, rand(MersenneTwister(2), 0:255, 20, 20), max_shift=2)[2] > 0;
+end
+
+@test gen_gray_scale_picture(3, 3) == [0 125 250; 125 125 250; 250 250 250];
+
+@test gen_gray_scale_picture(2, 2) == [0 250; 250 250];
+
+# [Section 25.3.4] segmentation: the contours of a vertical step found by pairs of half discs
+let discs = gen_discs(3, 2)
+    @test length(discs) == 2 && length(discs[1]) == length(discs[2]) == 8;
+    @test size(discs[2][1]) == (6, 6);
+end
+
+let image = hcat(zeros(9, 4), fill(255.0, 9, 5)), contours = probability_contour_detection(image, gen_discs(3)[1])
+    @test Set(c[2] for c in findall(contours .== 255)) == Set([4, 5]);
+    @test all(any(contours[r, 4:5] .== 255) for r in 2:8);
+end
+
+# k-means on the brightness separates the two regions, even with some noise
+let image = hcat(fill(10.0, 6, 3), fill(240.0, 6, 3)) .+ rand(MersenneTwister(3), 6, 6)
+    local segmented = group_contour_detection(image, 2);
+    @test length(Set(segmented)) == 2;
+    @test all(segmented[:, 1:3] .< 20) && all(segmented[:, 4:6] .> 230);
+end
+
+let graph = image_to_graph(gen_gray_scale_picture(2, 2))
+    @test graph[(1, 1)] == [(2, 1), (1, 2)] && graph[(2, 2)] == [nothing, nothing];
+    @test generate_edge_weight(gen_gray_scale_picture(3), (1, 1), (3, 3)) == 5;
+    @test generate_edge_weight(gen_gray_scale_picture(3), (2, 1), (1, 2)) == 255;
+end
+
+# [Section 25.5] ROI pooling (Faster R-CNN): the maximum of each area of the regions of interest
+let feature_map = ones(Float32, 200, 100, 1)
+    feature_map[200, 98, 1] = 50;
+    local pooled = pool_rois(feature_map, [[0.5, 0.2, 0.7, 0.4], [0.0, 0.0, 1.0, 1.0]], 3, 7);
+    @test pooled[1] == ones(3, 7);
+    @test pooled[2] == [ones(2, 7); 1 1 1 1 1 1 50];
+end
+
+# the HOG descriptor of a 16x16 image split by a vertical edge: the horizontal
+# gradients fall in the first bin of each of the 4 cells, which make one normalized block
+let image = hcat(zeros(16, 8), fill(255.0, 16, 8)), features = hog(image, cell_size=8, bins=9, block_size=2)
+    @test length(features) == 2 * 2 * 9 && all(isfinite, features);
+    @test abs(norm(features) - 1) < 1e-3;
+    @test features[[1, 10, 19, 28]] ≈ fill(0.5, 4) && count(!iszero, features) == 4;
+end
