@@ -22,7 +22,7 @@ export hash, ==, show,
         no_branching_heuristic, min_clauses, moms, momsf, posit, zm, dlis, dlcs, jw, jw2,
         no_restart, luby, glucose, cdcl_satisfiable, conflict_analysis, pl_binary_resolution, backjump,
         ImplicationGraph, TwoWLClauseDatabase, get_first_watched, get_second_watched,
-        get_pos_watched, get_neg_watched, add_clause!, unit_propagation, assign_decision_literal, HybridWumpusAgentProgram, plan_route,
+        get_pos_watched, get_neg_watched, add_clause!, unit_propagation, assign_decision_literal, HybridWumpusAgentProgram, plan_route, plan_shot,
         translate_to_sat, extract_solution, sat_plan,
         unify, occurrence_check, extend, substitute,
         standardize_variables, fol_fc_ask,
@@ -30,7 +30,7 @@ export hash, ==, show,
         fol_bc_ask,
         unify_mm, term_reduction, vars_elimination,
         negate_literal, literal_atom, make_clause, canonical_clause, is_tautology,
-        fol_resolvents, fol_factors, subterms, replace_at, match_pattern,
+        fol_resolvents, fol_factors, fol_to_conjunctive_normal_form, skolemize, subsumes, subsumption, subterms, replace_at, match_pattern,
         demodulate, paramodulate, fol_resolution,
         LogicVariable, LOGIC_TRAIL, prolog_list, deref, unify_trail, reset_trail,
         append, resolve_term, append_solutions,
@@ -216,21 +216,33 @@ mutable struct KnowledgeBaseAgentProgram <: AgentProgram
 end
 
 function make_percept_sentence(percept::Expression, t::UInt64)
-    return Expression("Percept")(percept, Expression(dec(t)));
+    return Expression("Percept", percept, Expression(string(t)));
 end
 
 function make_action_query(t::UInt64)
-    return Expression(@sprintf("ShouldDo(action, %s)", dec(t)));
+    return Expression("ShouldDo", Expression("action"), Expression(string(t)));
 end
 
-function make_action_sentence(action::Dict, t::UInt64)
-    return Expression("Did")(action[Expression("action")], Expression(dec(t)));
+function make_action_sentence(action::Expression, t::UInt64)
+    return Expression("Did", action, Expression(string(t)));
 end
 
+"""
+    execute(ap::KnowledgeBaseAgentProgram, percept::Expression)
+
+Tell the knowledge base what the agent perceives, ask it which action to take, tell it that the
+action was taken and return the action (Fig. 7.1); the action is the value of the variable
+'action' in the first answer to the query ShouldDo(action, t), or 'nothing' if there is none.
+"""
 function execute(ap::KnowledgeBaseAgentProgram, percept::Expression)
     tell(ap.knowledge_base, make_percept_sentence(percept, ap.t));
-    action = ask(ap.knowledge_base, make_action_query(ap.t));
-    tell(ap.knowledge_base, make_action_sentence(action, ap.t));
+    local answers = ask(ap.knowledge_base, make_action_query(ap.t));
+    local answer = (answers isa Union{Tuple, AbstractVector}) ? (isempty(answers) ? nothing : first(answers)) :
+                    ((answers isa Dict) ? answers : nothing);
+    local action = (answer === nothing) ? nothing : get(answer, Expression("action"), nothing);
+    if (!(action === nothing))
+        tell(ap.knowledge_base, make_action_sentence(action, ap.t));
+    end
     ap.t = ap.t + 1;
     if (ap.isTracing)
         @printf("%s perceives %s and does %s\n", string(typeof(ap)), repr(percept), string(action));
@@ -1128,28 +1140,119 @@ end
 
 #=
 
-    HybridWumpusAgentProgram is a hybrid Wumpus implementation of AgentProgram (Fig. 7.20).
+    HybridWumpusAgentProgram is the hybrid agent for the wumpus world of 'dimrow' x 'dimrow' squares
+
+    (Fig. 7.20): it keeps a WumpusKnowledgeBase, deduces from it where it is, which squares are
+
+    safe and which may hold the wumpus, and plans its routes by A* search on the safe squares.
+
+    Its position is the tuple (x, y, orientation), with the orientation "UP", "DOWN", "LEFT" or
+
+    "RIGHT", and its percepts are vectors of names, as given by WumpusEnvironment.
 
 =#
 mutable struct HybridWumpusAgentProgram <: AgentProgram
     isTracing::Bool
     kb::AbstractKnowledgeBase
-    t::UInt64
-    plan::AbstractVector
+    t::Int64
+    plan::Vector{String}
+    current_position::Tuple{Int64, Int64, String}
+    dimrow::Int64
 
-    function HybridWumpusAgentProgram(kb::T; trace::Bool=false) where {T <: AbstractKnowledgeBase}
-        return new(trace, kb, UInt64(0), []);
+    function HybridWumpusAgentProgram(dimrow::Int64=4; trace::Bool=false)
+        return new(trace, WumpusKnowledgeBase(dimrow), 0, String[], (1, 1, "RIGHT"), dimrow);
     end
 end
 
-function plan_route(current, goals, allowed)
-    println("plan_route() is not implemented yet!");
-    nothing;
+"""
+    plan_route(current, goals, allowed, dimrow)
+
+Return the actions that lead from the position 'current' to one of the 'goals' ((x, y) squares,
+or (x, y, orientation) positions) moving only through the 'allowed' squares, found by A*
+search; return an empty array if there is no such route.
+"""
+function plan_route(current::Tuple, goals::AbstractVector, allowed::AbstractVector, dimrow::Int64)
+    if (isempty(goals))
+        return String[];
+    end
+    local node = astar_search(PlanRoute(current, goals, allowed, dimrow));
+    return (node === nothing) ? String[] : String[a for a in solution(node)];
+end
+
+"""
+    plan_shot(current, goals, allowed, dimrow)
+
+Return the actions that lead from 'current' through the 'allowed' squares to a position that
+faces one of the squares 'goals' where the wumpus may be, followed by "Shoot".
+"""
+function plan_shot(current::Tuple, goals::AbstractVector, allowed::AbstractVector, dimrow::Int64)
+    local shooting_positions = Set{Tuple{Int64, Int64, String}}();
+    for (x, y) in goals
+        for i in 1:dimrow
+            (i < x) && push!(shooting_positions, (i, y, "RIGHT"));
+            (i > x) && push!(shooting_positions, (i, y, "LEFT"));
+            (i < y) && push!(shooting_positions, (x, i, "UP"));
+            (i > y) && push!(shooting_positions, (x, i, "DOWN"));
+        end
+    end
+    # the agent cannot shoot from a square where the wumpus may be
+    filter!(p -> !((p[1], p[2]) in goals), shooting_positions);
+    local route = plan_route(current, collect(shooting_positions), allowed, dimrow);
+    if (isempty(route) && !(current in shooting_positions))
+        return String[];
+    end
+    return vcat(route, "Shoot");
+end
+
+function wumpus_action_sentence(action::String, t::Int64)
+    return Dict("Forward"=>move_forward, "Shoot"=>shoot, "TurnLeft"=>turn_left, "TurnRight"=>turn_right,
+                "Grab"=>(t -> Expression("Grab", Expression(string(t)))),
+                "Climb"=>(t -> Expression("Climb", Expression(string(t)))))[action](t);
 end
 
 function execute(ap::HybridWumpusAgentProgram, percept::AbstractVector)
-    println("execute() is not implemented yet for HybridWumpusAgentProgram!");
-    nothing;
+    local kb = ap.kb;
+    local t = ap.t;
+    local n = ap.dimrow;
+    local squares = [(i, j) for i in 1:n for j in 1:n];
+    make_percept_sentence(kb, percept, t);
+    add_temporal_sentences(kb, t);
+    local here = findfirst(s -> ask_if_true(kb, location(s[1], s[2], t)), squares);
+    if (!(here === nothing))
+        local x, y = squares[here];
+        for (sentence, orientation) in ((facing_north, "UP"), (facing_south, "DOWN"), (facing_west, "LEFT"), (facing_east, "RIGHT"))
+            if (ask_if_true(kb, sentence(t)))
+                ap.current_position = (x, y, orientation);
+                break;
+            end
+        end
+    end
+    local safe = [s for s in squares if ask_if_true(kb, ok_to_move(s[1], s[2], t))];
+    if (ask_if_true(kb, percept_glitter(t)))
+        ap.plan = vcat("Grab", plan_route(ap.current_position, [(1, 1)], safe, n), "Climb");
+    end
+    if (isempty(ap.plan))
+        local unvisited = [s for s in squares if !any(ask_if_true(kb, location(s[1], s[2], k)) for k in 0:t)];
+        ap.plan = plan_route(ap.current_position, [s for s in unvisited if (s in safe)], safe, n);
+    end
+    if (isempty(ap.plan) && ask_if_true(kb, have_arrow(t)))
+        local possible_wumpus = [s for s in squares if !ask_if_true(kb, logic_not(wumpus(s[1], s[2])))];
+        ap.plan = plan_shot(ap.current_position, possible_wumpus, safe, n);
+    end
+    if (isempty(ap.plan))
+        local not_unsafe = [s for s in squares if !ask_if_true(kb, logic_not(ok_to_move(s[1], s[2], t)))];
+        ap.plan = plan_route(ap.current_position, not_unsafe, safe, n);
+    end
+    if (isempty(ap.plan))
+        ap.plan = vcat(plan_route(ap.current_position, [(1, 1)], safe, n), "Climb");
+    end
+    local action = popfirst!(ap.plan);
+    make_action_sentence(kb, wumpus_action_sentence(action, t), t);
+    ap.t = t + 1;
+    if (ap.isTracing)
+        @printf("%s perceives %s and does %s\n", string(typeof(ap)), string(percept), action);
+    end
+    return action;
 end
 
 function translate_to_sat(initial, transition::Dict, goal, time::Int64, state_dict::Dict, action_dict::Dict)
@@ -1816,46 +1919,44 @@ end
 """
     fol_fc_ask(kb, alpha)
 
-Apply a simple forward-chaining algorithm (Fig. 9.3) to a atomic sentence query and knowledge base of
-first-order logic definite clauses. Return a dictionary of substitutions or false on failure.
+Apply the simple forward-chaining algorithm (Fig. 9.3) to the knowledge base of first-order
+definite clauses and the atomic sentence 'alpha': the rules are fired on the known facts until
+no new fact is inferred. Return the array of the substitutions that unify 'alpha' with a fact,
+known or inferred (empty if there is none). The knowledge base itself is not changed.
 """
 function fol_fc_ask(kb::FirstOrderLogicKnowledgeBase, alpha::Expression)
-    local new_sentences::Array{Expression, 1} = Array{Expression, 1}();
-    while (length(new_sentences) == 0)
-        empty!(new_sentences);
-        for rule in kb.clauses
-            p, q = parse_logic_definite_clause(standardize_variables(rule, standardize_variables_counter));
-            # Generate p_prime using unimplemented invert_literals() function.
-            for p_prime in fetch(invert_literals(kb.clauses))
-                # generate_thetas() is an unimplmented function that generates substitutions
-                # such that each dictionary of substitution 's' fulfills 
-                # (substitute(s, p) == substitute(s, p_prime))
-                for theta in generate_thetas(p, p_prime)
-                    q_prime = substitute(theta, q);
-                    # Check if either q' and 'atomic_sentences(kb)''
-                    # or q' and 'new_sentences' can unify.
-                    #
-                    # Both unify(::Expression, ::Expression) and atomic_sentences(kb)
-                    # are unimplemented.
-                    if (!(typeof(unify(q_prime, atomic_sentences(kb))) <: Nothing) ||
-                        !(typeof(unify(q_prime, new_sentences)) <: Nothing))
-                        push!(new_sentence, q_prime);
-                        phi = unify(q_prime, alpha);
-                        if (!(typeof(phi) <: Nothing))
-                            return phi;
-                        end
-                    end
+    local rules = [parse_logic_definite_clause(c) for c in kb.clauses if (c.operator == "==>")];
+    local facts = Expression[c for c in kb.clauses if (c.operator != "==>")];
+    # the substitutions that make each premise equal to some fact
+    function premise_substitutions(premises::AbstractVector, theta::Dict)
+        if (isempty(premises))
+            return [theta];
+        end
+        local thetas = Dict[];
+        for fact in facts
+            local theta_prime = unify(substitute(theta, premises[1]), fact, copy(theta));
+            if (!(theta_prime === nothing))
+                append!(thetas, premise_substitutions(premises[2:end], theta_prime));
+            end
+        end
+        return thetas;
+    end
+    while (true)
+        local new = Expression[];
+        for (p, q) in rules
+            for theta in premise_substitutions(p, Dict())
+                local q_prime = substitute(theta, q);
+                if (!any(unify(q_prime, fact, Dict()) !== nothing for fact in vcat(facts, new)))
+                    push!(new, q_prime);
                 end
             end
         end
-        # Add atomic sentences in new_sentences to 'kb'.
-        for new_sentence in new_sentences
-            for new_literal in atomic_sentences(new_sentence)
-                tell(kb, new_literal);
-            end
+        if (isempty(new))
+            break;
         end
+        append!(facts, new);
     end
-    return false;
+    return [phi for phi in (unify(alpha, fact, Dict()) for fact in facts) if (phi !== nothing)];
 end
 
 function fol_bc_and(kb::FirstOrderLogicKnowledgeBase, goals::Array{Expression, 1}, theta::Nothing, standardize_variables_counter_ref::AbstractVector)
@@ -2054,6 +2155,146 @@ end
 function is_tautology(clause::Expression)
     local literals = Set(disjuncts(clause));
     return any(negate_literal(l) in literals for l in literals);
+end
+
+#=
+
+    Conversion of first-order sentences to conjunctive normal form (section 9.5.1). The quantifiers
+
+    are written as All(x, P) and Exists(x, P), e.g., expr("All(x, Exists(y, Loves(x, y)))").
+
+=#
+is_quantifier(e::Expression) = ((e.operator in ("All", "Exists")) && (length(e.arguments) == 2));
+
+function fol_eliminate_implications(e::Expression)
+    if (is_quantifier(e))
+        return Expression(e.operator, e.arguments[1], fol_eliminate_implications(e.arguments[2]));
+    elseif (!(e.operator in ("==>", "<==", "<=>", "^", "&", "|", "~")))
+        return e;
+    end
+    local arguments = map(fol_eliminate_implications, e.arguments);
+    local a::Expression, b::Expression = first(arguments), last(arguments);
+    if (e.operator == "==>")
+        return Expression("|", Expression("~", a), b);
+    elseif (e.operator == "<==")
+        return Expression("|", a, Expression("~", b));
+    elseif (e.operator == "<=>")
+        return Expression("&", Expression("|", Expression("~", a), b), Expression("|", a, Expression("~", b)));
+    elseif (e.operator == "^")
+        return Expression("|", Expression("&", a, Expression("~", b)), Expression("&", Expression("~", a), b));
+    end
+    return Expression(e.operator, arguments...);
+end
+
+function fol_move_not_inwards(e::Expression)
+    if (e.operator == "~")
+        local a = e.arguments[1];
+        if (a.operator == "~")
+            return fol_move_not_inwards(a.arguments[1]);
+        elseif (a.operator in ("&", "|"))
+            return Expression((a.operator == "&") ? "|" : "&", (fol_move_not_inwards(Expression("~", x)) for x in a.arguments)...);
+        elseif (is_quantifier(a))
+            # not all x P is there exists x not P, and not exists x P is for all x not P
+            return Expression((a.operator == "All") ? "Exists" : "All", a.arguments[1], fol_move_not_inwards(Expression("~", a.arguments[2])));
+        end
+        return e;
+    elseif (is_quantifier(e))
+        return Expression(e.operator, e.arguments[1], fol_move_not_inwards(e.arguments[2]));
+    elseif (e.operator in ("&", "|"))
+        return Expression(e.operator, map(fol_move_not_inwards, e.arguments)...);
+    end
+    return e;
+end
+
+# rename the variables of the quantifiers so that each quantifier has its own variable
+function fol_standardize_quantifiers(e::Expression, renaming::Dict, used::Set{Expression})
+    if (is_quantifier(e))
+        local x = e.arguments[1];
+        local y, k = x, 1;
+        while (y in used)
+            y, k = Expression(x.operator * string(k)), k + 1;
+        end
+        push!(used, y);
+        return Expression(e.operator, y, fol_standardize_quantifiers(e.arguments[2], merge(renaming, Dict(x=>y)), used));
+    elseif (is_logic_variable(e))
+        return get(renaming, e, e);
+    end
+    return Expression(e.operator, (fol_standardize_quantifiers(a, renaming, used) for a in e.arguments)...);
+end
+
+"""
+    skolemize(e)
+
+Remove the existential quantifiers of the sentence 'e' (with the negations moved inwards and the
+quantifiers standardized apart) by Skolemization, replacing each of their variables by a new
+Skolem function F1, F2, ... of the universally quantified variables in whose scope it is (a
+Skolem constant if there are none), and drop the universal quantifiers.
+"""
+function skolemize(e::Expression, universal::AbstractVector=Expression[], skolem::Vector{Int64}=[0], renaming::Dict=Dict())
+    if (is_quantifier(e) && e.operator == "All")
+        return skolemize(e.arguments[2], vcat(universal, e.arguments[1]), skolem, renaming);
+    elseif (is_quantifier(e))
+        skolem[1] = skolem[1] + 1;
+        local term = Expression("F" * string(skolem[1]), universal...);
+        return skolemize(e.arguments[2], universal, skolem, merge(renaming, Dict(e.arguments[1]=>term)));
+    elseif (is_logic_variable(e))
+        return get(renaming, e, e);
+    end
+    return Expression(e.operator, (skolemize(a, universal, skolem, renaming) for a in e.arguments)...);
+end
+
+"""
+    fol_to_conjunctive_normal_form(e)
+
+Convert the first-order sentence 'e' to conjunctive normal form (section 9.5.1): eliminate the
+implications, move the negations inwards, standardize the variables, Skolemize, drop the universal
+quantifiers and distribute the disjunctions over the conjunctions.
+"""
+function fol_to_conjunctive_normal_form(e::Expression)
+    e = fol_move_not_inwards(fol_eliminate_implications(e));
+    e = skolemize(fol_standardize_quantifiers(e, Dict(), Set{Expression}()));
+    return distribute_and_over_or(e);
+end
+
+"""
+    subsumes(c_i, c_j)
+
+Return true if the clause c_i subsumes the clause c_j (section 9.5.6), i.e., if some substitution
+of the variables of c_i maps each of its literals to a literal of c_j; e.g., P(x) subsumes P(A)
+and P(A) | Q(B).
+"""
+function subsumes(c_i::Expression, c_j::Expression)
+    local literals_i = disjuncts(c_i);
+    local literals_j = disjuncts(c_j);
+    function extend_match(k::Int64, theta::Dict)
+        if (k > length(literals_i))
+            return true;
+        end
+        for l in literals_j
+            local theta_prime = match_pattern(literals_i[k], l, theta);
+            if (!(theta_prime === nothing) && extend_match(k + 1, theta_prime))
+                return true;
+            end
+        end
+        return false;
+    end
+    return length(literals_i) <= length(literals_j) && extend_match(1, Dict());
+end
+
+"""
+    subsumption(clauses)
+
+Return the clauses without those subsumed by another one (of two clauses that subsume each other,
+the first is kept).
+"""
+function subsumption(clauses::AbstractVector)
+    local kept = Expression[];
+    for (k, c) in enumerate(clauses)
+        if (!any(subsumes(d, c) && !(subsumes(c, d) && (k < m)) for (m, d) in enumerate(clauses) if (m != k)))
+            push!(kept, c);
+        end
+    end
+    return kept;
 end
 
 """
@@ -3166,7 +3407,7 @@ struct WumpusKnowledgeBase <: AbstractKnowledgeBase
         for i in 1:dimrow, j in 1:dimrow
             tell(kb, logic_implies(location(i, j, 0), logic_equiv(percept_breeze(0), breeze(i, j))));
             tell(kb, logic_implies(location(i, j, 0), logic_equiv(percept_stench(0), stench(i, j))));
-            tell(kb, logic_equiv(ok_to_move(i, j, 0), logic_and(logic_not(pit(i, j)), logic_not(wumpus(i, j)), wumpus_alive(0))));
+            tell(kb, logic_equiv(ok_to_move(i, j, 0), logic_and(logic_not(pit(i, j)), logic_not(logic_and(wumpus(i, j), wumpus_alive(0))))));
             if (i != 1 || j != 1)
                 tell(kb, logic_not(location(i, j, 0)));
             end
@@ -3224,14 +3465,14 @@ function add_temporal_sentences(kb::WumpusKnowledgeBase, time::Int64)
     for i in 1:n, j in 1:n
         tell(kb, logic_implies(location(i, j, time), logic_equiv(percept_breeze(time), breeze(i, j))));
         tell(kb, logic_implies(location(i, j, time), logic_equiv(percept_stench(time), stench(i, j))));
-        local s = Expression[logic_equiv(location(i, j, time),
-                                        Expression("|", logic_and(location(i, j, time), logic_not(move_forward(time))), percept_bump(time)))];
+        # the agent is in [i, j] if it was there and did not move (or bumped), or it moved there
+        local s = Expression[logic_and(location(i, j, t), Expression("|", logic_not(move_forward(t)), percept_bump(time)))];
         (i != 1) && push!(s, logic_and(location(i - 1, j, t), facing_east(t), move_forward(t)));
         (i != n) && push!(s, logic_and(location(i + 1, j, t), facing_west(t), move_forward(t)));
         (j != 1) && push!(s, logic_and(location(i, j - 1, t), facing_north(t), move_forward(t)));
         (j != n) && push!(s, logic_and(location(i, j + 1, t), facing_south(t), move_forward(t)));
-        tell(kb, logic_or(s));
-        tell(kb, logic_equiv(ok_to_move(i, j, time), logic_and(logic_not(pit(i, j)), logic_not(wumpus(i, j)), wumpus_alive(time))));
+        tell(kb, logic_equiv(location(i, j, time), logic_or(s)));
+        tell(kb, logic_equiv(ok_to_move(i, j, time), logic_and(logic_not(pit(i, j)), logic_not(logic_and(wumpus(i, j), wumpus_alive(time))))));
     end
     local unchanged(f) = logic_and(f(t), logic_not(turn_left(t)), logic_not(turn_right(t)));
     tell(kb, logic_equiv(facing_east(time), logic_or([logic_and(facing_north(t), turn_right(t)),
