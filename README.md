@@ -67,10 +67,10 @@ Index of Algorithms
 | 6.11    | Tree-CSP-Solver    | `tree_csp_solver` | [`csp.jl`](csp.jl) |
 | 7       | KB                 | `KnowledgeBase` | [`logic.jl`](logic.jl) |
 | 7.1     | KB-Agent           | `KnowledgeBaseAgentProgram` | [`logic.jl`](logic.jl) |
-| 7.7     | Propositional Logic Sentence | `Expression` | [`logic.jl`](logic.jl) |
+| 7.7     | Propositional-Logic-Sentence | `Expression` | [`logic.jl`](logic.jl) |
 | 7.10    | TT-Entails         | `tt_entails` | [`logic.jl`](logic.jl) |
 | 7.12    | PL-Resolution      | `pl_resolution` | [`logic.jl`](logic.jl) |
-| 7.14    | Convert to CNF     | `to_conjunctive_normal_form` | [`logic.jl`](logic.jl) |
+| 7.14    | Convert-to-CNF     | `to_conjunctive_normal_form` | [`logic.jl`](logic.jl) |
 | 7.15    | PL-FC-Entails?     | `pl_fc_resolution` | [`logic.jl`](logic.jl) |
 | 7.17    | DPLL-Satisfiable?  | `dpll_satisfiable` | [`logic.jl`](logic.jl) |
 | 7.18    | WalkSAT            | `walksat` | [`logic.jl`](logic.jl) |
@@ -81,17 +81,17 @@ Index of Algorithms
 | 9.3     | FOL-FC-Ask         | `fol_fc_ask` | [`logic.jl`](logic.jl) |
 | 9.6     | FOL-BC-Ask         | `fol_bc_ask` | [`logic.jl`](logic.jl) |
 | 9.8     | Append             |  |  |
-| 10.1    | Air-Cargo-problem  | `air_cargo_pddl` |[`planning.jl`](planning.jl) |
-| 10.2    | Spare-Tire-problem | `spare_tire_pddl` |[`planning.jl`](planning.jl) |
+| 10.1    | Air-Cargo-Transport-Problem | `air_cargo_pddl` |[`planning.jl`](planning.jl) |
+| 10.2    | Spare-Tire-Problem | `spare_tire_pddl` |[`planning.jl`](planning.jl) |
 | 10.3    | Three-Block-Tower  | `three_block_tower_pddl` |[`planning.jl`](planning.jl) |
-| 10.7    | Cake-problem       | `have_cake_and_eat_cake_too_pddl` |[`planning.jl`](planning.jl) |
-| 10.9    | Graphplan          | `graphplan` | [`planning.jl`](planning.jl) |
+| 10.7    | Have-Cake-And-Eat-Cake-Too-Problem | `have_cake_and_eat_cake_too_pddl` |[`planning.jl`](planning.jl) |
+| 10.9    | Graphplan                         | `graphplan` | [`planning.jl`](planning.jl) |
 | 10.13   | Partial-Order-Planner |  |  |
-| 11.1    | Job-Shop-Problem-With-Resources | `job_shop_scheduling_pddl` |[`planning.jl`](planning.jl) |
+| 11.1    | Job-Shop-Scheduling-Problem     | `job_shop_scheduling_pddl` |[`planning.jl`](planning.jl) |
 | 11.5    | Hierarchical-Search | `hierarchical_search` | [`planning.jl`](planning.jl) |
 | 11.8    | Angelic-Search   |  |  |
-| 11.10   | Doubles-Tennis-problem   | `doubles_tennis_pddl` | [`planning.jl`](planning.jl) |
-| 13      | Discrete Probability Distribution | `ProbabilityDistribution` | [`probability.jl`](probability.jl) |
+| 11.10   | Doubles-Tennis-Problem   | `doubles_tennis_pddl` | [`planning.jl`](planning.jl) |
+| 13      | Discrete-Probability-Distribution | `ProbabilityDistribution` | [`probability.jl`](probability.jl) |
 | 13.1    | DT-Agent                    | `DecisionTheoreticAgentProgram` | [`probability.jl`](probability.jl) |
 | 14.9    | Enumeration-Ask             | `enumeration_ask` | [`probability.jl`](probability.jl) |
 | 14.11   | Elimination-Ask             | `elimination_ask` | [`probability.jl`](probability.jl) |
@@ -107,7 +107,7 @@ Index of Algorithms
 | 17.7    | Policy-Iteration            | `policy_iteration` | [`mdp.jl`](mdp.jl) |
 | 17.7    | POMDP-Value-Iteration  	    |  |  |
 | 18.5    | Decision-Tree-Learning 	    | `decision_tree_learning` | [`learning.jl`](learning.jl) |
-| 18.8    | Cross-Validation       	    | `cross_validation` | [`learning.jl`](learning.jl) |
+| 18.8    | Cross-Validation-Wrapper    | `cross_validation` | [`learning.jl`](learning.jl) |
 | 18.11   | Decision-List-Learning 	    | `decision_list_learning` | [`learning.jl`](learning.jl) |
 | 18.24   | Back-Prop-Learning     	    | `back_propagation_learning!` | [`learning.jl`](learning.jl) |
 | 18.34   | AdaBoost               	    | `adaboost!` | [`learning.jl`](learning.jl) |
