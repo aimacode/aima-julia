@@ -1,8 +1,6 @@
-include("../aima.jl");
-
 using Test;
 
-using Main.aima;
+using aima;
 
 #The following mdp tests are from the aima-python doctests
 

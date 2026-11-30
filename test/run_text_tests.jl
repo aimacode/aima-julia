@@ -1,11 +1,9 @@
-include("../aima.jl");
-
 using Test;
 using Printf;
 
-using Main.aima;
+using aima;
 
-using Main.aima.utils;
+using aima.utils;
 
 #The following text tests are from the aima-python doctests
 

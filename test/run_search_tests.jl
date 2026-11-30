@@ -1,10 +1,8 @@
-include("../aima.jl");
-
 using Test;
 
 using Random;
 
-using Main.aima;
+using aima;
 
 #The following search tests are from the aima-python doctest
 

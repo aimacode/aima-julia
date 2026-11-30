@@ -41,7 +41,7 @@ Avoid using `RandomDevice()`. Try using `aima.RandomDeviceInstance` (can be refe
 - String formatting can be accomplished with `sprintf()` and string concatenation (using the `*` operator or passing the `*` operator to `reduce()`).
 - Division between 2 real numbers results in a float.
 - Julia has native matrices, avoid using arrays of arrays unless required.
-- Add more tests in `test_*.jl` files. Strive for terseness; it is ok to group multiple asserts into one function. Move most tests to `test_*.jl`, but it is fine to have a single doctest example in the docstring of a function in the `.jl` file, if the purpose of the doctest is to explain how to use the function, rather than test the implementation.
+- Add more tests in the `test/run_*_tests.jl` files. Strive for terseness; it is ok to group multiple asserts into one function. Move most tests to `test/run_*_tests.jl`, but it is fine to have a single doctest example in the docstring of a function in the `.jl` file, if the purpose of the doctest is to explain how to use the function, rather than test the implementation.
 
 ## New and Improved Algorithms
 
