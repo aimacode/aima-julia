@@ -350,7 +350,9 @@ function execute(ap::TableDrivenAgentProgram, percept::Tuple{Any, Any})
     else
         # The table is not complete with all possible percept sequences.
         # So, this program should now behave like a ReflexVacuumAgentProgram.
-        if (percept[1] == loc_A)
+        if (percept[2] == "Dirty")
+            action = "Suck";
+        elseif (percept[1] == loc_A)
             action = "Right";
         elseif (percept[1] == loc_B)
             action = "Left";
@@ -514,12 +516,12 @@ function TableDrivenVacuumAgent()
                 Pair(((loc_A, "Dirty"),), "Suck"),
                 Pair(((loc_B, "Clean"),), "Left"),
                 Pair(((loc_B, "Dirty"),), "Suck"),
-                Pair(((loc_A, "Clean"), (loc_A, "Clean")), "Right"),
-                Pair(((loc_A, "Clean"), (loc_A, "Dirty")), "Suck"),
-                # ...
-                Pair(((loc_A, "Clean"), (loc_A, "Clean"), (loc_A, "Clean")), "Right"),
-                Pair(((loc_A, "Clean"), (loc_A, "Clean"), (loc_A, "Dirty")), "Suck"),
-                # ...
+                Pair(((loc_A, "Dirty"), (loc_A, "Clean")), "Right"),
+                Pair(((loc_A, "Clean"), (loc_B, "Dirty")), "Suck"),
+                Pair(((loc_B, "Clean"), (loc_A, "Dirty")), "Suck"),
+                Pair(((loc_B, "Dirty"), (loc_B, "Clean")), "Left"),
+                Pair(((loc_A, "Dirty"), (loc_A, "Clean"), (loc_B, "Dirty")), "Suck"),
+                Pair(((loc_B, "Dirty"), (loc_B, "Clean"), (loc_A, "Dirty")), "Suck"),
                 ]);
     return Agent(TableDrivenAgentProgram(table_dict=table));
 end
