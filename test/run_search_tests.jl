@@ -257,3 +257,55 @@ let rng = MersenneTwister(3), edges = [(1, 2), (1, 4), (2, 3), (3, 4)]
 end
 
 @test compare_graph_searchers()[2, :] == ["breadth_first_tree_search", "<  15/  16/  39/B>", "< 755/ 756/2101/N>", "<   9/  10/  32/WA>"];
+
+# [Figure 3.7] the general tree and graph searches with a FIFO queue or a stack as frontier
+let ab = GraphProblem("A", "B", aima.romania)
+    @test solution(tree_search(ab, aima.utils.FIFOQueue())) == ["S", "F", "B"];
+    @test solution(graph_search(ab, aima.utils.FIFOQueue())) == ["S", "F", "B"];
+    @test solution(graph_search(ab, aima.utils.Stack())) == ["T", "L", "M", "D", "C", "P", "B"];
+    @test tree_search(GraphProblem("A", "A", aima.romania), aima.utils.Stack()).state == "A";
+    # a goal that cannot be reached makes the graph search fail
+    @test graph_search(GraphProblem("X", "W", UndirectedGraph(Dict("X"=>Dict("Y"=>1), "Z"=>Dict("W"=>2)), Dict{String, Tuple{Any, Any}}())),
+                        aima.utils.FIFOQueue()) === nothing;
+end
+
+# [Figure 3.7] best-first search: with f = g it is uniform-cost search, with f = h it is greedy best-first search
+let ab = GraphProblem("A", "B", aima.romania)
+    local ucs = best_first_graph_search(ab, n -> n.path_cost);
+    @test solution(ucs) == ["S", "R", "P", "B"] && ucs.path_cost == 418.0;
+    # greedy best-first search follows the straight-line distance: Arad, Sibiu, Fagaras, Bucharest (section 3.5.1)
+    local greedy = greedy_best_first_graph_search(ab, n -> heuristic(ab, n));
+    @test solution(greedy) == ["S", "F", "B"] && greedy.path_cost == 450.0;
+end
+
+# Problem holds the initial state and the goal, and its default goal test compares a state with the goal
+let p = Problem("A", goal_state="B")
+    @test p isa Problem && p.initial == "A" && p.goal == "B";
+    @test goal_test(p, "B") && !goal_test(p, "A");
+    @test path_cost(p, 2.0, "A", "go", "B") == 3.0;
+end
+
+# [Figure 3.1] the simple problem-solving agent searches once and then follows its sequence of actions
+let program = SimpleProblemSolvingAgentProgram(formulate_goal=(state -> "B"),
+                                                formulate_problem=((state, goal) -> GraphProblem(state, goal, aima.romania)))
+    @test execute(program, "A") == "S";
+    @test program.goal == "B" && program.seq == ["F", "B"];
+    @test execute(program, "S") == "F";
+    @test execute(program, "F") == "B";
+    # with the sequence empty, at the goal it finds nothing to do
+    @test execute(program, "B") === nothing;
+end
+
+# [Figure 4.21] the online DFS agent explores the 1D state space from State_3 until it reaches State_5
+let problem = OnlineSearchProblem("State_3", "State_5", aima.one_dim_state_space, aima.one_dim_state_space_least_costs),
+    program = OnlineDFSAgentProgram(problem)
+    local state, actions_taken = "State_3", String[];
+    for i in 1:20
+        local action = execute(program, state);
+        action === nothing && break;
+        push!(actions_taken, action);
+        state = get_result(problem, state, action);
+    end
+    @test state == "State_5";
+    @test actions_taken == ["Left", "Left", "Right", "Right", "Right", "Left", "Right", "Right"];
+end
