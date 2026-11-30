@@ -20,7 +20,9 @@ export AbstractPDDL,
         is_primitive, angelic_refinements, making_progress, angelic_search, decompose,
         job_shop_scheduling_pddl, job_shop_scheduling_pddl_goal_test,
         expand_actions, expand_fluents, ignore_delete_lists_heuristic,
-        ForwardPlan, BackwardPlan, CSPlan, SATPlan;
+        ForwardPlan, BackwardPlan, CSPlan, SATPlan,
+        simple_blocks_world_pddl, shopping_pddl, socks_and_shoes_pddl, logistics_pddl, blocks_world_pddl,
+        PartialOrderPlan, partial_order_planner, toposort, linearize;
 
 abstract type AbstractPDDL end;
 
@@ -1678,4 +1680,311 @@ function SATPlan(problem::PDDL, solution_length::Int64; sat_solver::Function=cdc
     end
     return sat_plan(initial, transition, state -> all(holds_literal(g, state) for g in problem.goals),
                     solution_length + 1, sat_solver=sat_solver);
+end
+
+#=
+
+    More planning problems from aima-python, given as PDDLs whose goals are also stored as
+
+    literals. The facts that no action changes (the "domain" of the action schemas in
+
+    aima-python, e.g., Block(A)) are part of the initial state and of the preconditions.
+
+=#
+
+"""
+    pddl_goals_test(goals::AbstractVector)
+
+Return the goal test of a PDDL that holds when every goal literal holds in the knowledge base.
+"""
+function pddl_goals_test(goals::AbstractVector)
+    return (kb::FirstOrderLogicKnowledgeBase -> all(holds_literal(g, Set{Expression}(kb.clauses)) for g in goals));
+end
+
+planning_schema(name::String, positive, negated, add, delete) =
+    PlanningAction(expr(name), (Expression[map(expr, positive)...], Expression[map(expr, negated)...]),
+                    (Expression[map(expr, add)...], Expression[map(expr, delete)...]));
+
+"""
+    simple_blocks_world_pddl()
+
+Return the PDDL of a simplified Sussman anomaly, with the actions ToTable(x, y) and FromTable(y, x).
+"""
+function simple_blocks_world_pddl()
+    local goals = map(expr, ["On(B, A)", "On(C, B)"]);
+    return PDDL(map(expr, ["On(A, B)", "Clear(A)", "OnTable(B)", "OnTable(C)", "Clear(C)"]),
+                [planning_schema("ToTable(x, y)", ["On(x, y)", "Clear(x)"], [], ["Clear(y)", "OnTable(x)"], ["On(x, y)"]),
+                planning_schema("FromTable(y, x)", ["OnTable(y)", "Clear(y)", "Clear(x)"], [], ["On(y, x)"], ["OnTable(y)", "Clear(x)"])],
+                pddl_goals_test(goals), goals=goals);
+end
+
+"""
+    shopping_pddl()
+
+Return the PDDL of the shopping problem (section 10.1): buy milk and bananas at the
+supermarket (SM) and a drill at the hardware store (HW), starting from home.
+"""
+function shopping_pddl()
+    local goals = map(expr, ["Have(Milk)", "Have(Banana)", "Have(Drill)"]);
+    return PDDL(map(expr, ["At(Home)", "Sells(SM, Milk)", "Sells(SM, Banana)", "Sells(HW, Drill)",
+                            "Place(Home)", "Place(SM)", "Place(HW)", "Store(SM)", "Store(HW)",
+                            "Item(Milk)", "Item(Banana)", "Item(Drill)"]),
+                [planning_schema("Buy(x, store)", ["At(store)", "Sells(store, x)", "Store(store)", "Item(x)"], [], ["Have(x)"], []),
+                planning_schema("Go(x, y)", ["At(x)", "Place(x)", "Place(y)"], [], ["At(y)"], ["At(x)"])],
+                pddl_goals_test(goals), goals=goals);
+end
+
+"""
+    socks_and_shoes_pddl()
+
+Return the PDDL of putting on socks and shoes (Fig. 10.13), whose partial-order plan leaves
+the two feet unordered.
+"""
+function socks_and_shoes_pddl()
+    local goals = map(expr, ["RightShoeOn", "LeftShoeOn"]);
+    return PDDL(Expression[],
+                [planning_schema("RightShoe", ["RightSockOn"], [], ["RightShoeOn"], []),
+                planning_schema("RightSock", [], [], ["RightSockOn"], []),
+                planning_schema("LeftShoe", ["LeftSockOn"], [], ["LeftShoeOn"], []),
+                planning_schema("LeftSock", [], [], ["LeftSockOn"], [])],
+                pddl_goals_test(goals), goals=goals);
+end
+
+"""
+    logistics_pddl(goals::AbstractVector=["In(C2, D3)", "In(C3, D3)"])
+
+Return the PDDL of the logistics problem: the robot R1, which holds the container C1, moves
+between the places D1, D2 and D3 picking up and putting down containers to deliver them.
+"""
+function logistics_pddl(goals::AbstractVector=["In(C2, D3)", "In(C3, D3)"])
+    local goal_literals = map(expr, goals);
+    local domain = ["Robot(r)", "Place(d)", "Container(c)"];
+    return PDDL(map(expr, ["In(C1, R1)", "In(C2, D1)", "In(C3, D2)", "In(R1, D1)", "Holding(R1)",
+                            "Container(C1)", "Container(C2)", "Container(C3)",
+                            "Place(D1)", "Place(D2)", "Place(D3)", "Robot(R1)"]),
+                [planning_schema("PickUp(r, c, d)", vcat(["In(r, d)", "In(c, d)"], domain), ["Holding(r)"],
+                                ["Holding(r)", "In(c, r)"], ["In(c, d)"]),
+                planning_schema("PutDown(r, c, d)", vcat(["In(r, d)", "In(c, r)", "Holding(r)"], domain), [],
+                                ["In(c, d)"], ["Holding(r)", "In(c, r)"]),
+                planning_schema("Move(r, s, e)", ["In(r, s)", "Robot(r)", "Place(s)", "Place(e)"], [],
+                                ["In(r, e)"], ["In(r, s)"])],
+                pddl_goals_test(goal_literals), goals=goal_literals);
+end
+
+"""
+    blocks_world_pddl(initial::AbstractVector, goals::AbstractVector, blocks::AbstractVector)
+
+Return the PDDL of the blocks world (section 10.1.3) with the given blocks, initial state and goals.
+"""
+function blocks_world_pddl(initial::AbstractVector, goals::AbstractVector, blocks::AbstractVector)
+    local goal_literals = map(expr, goals);
+    return PDDL(vcat(map(expr, initial), [expr(string("Block(", b, ")")) for b in blocks]),
+                [planning_schema("Move(b, x, y)", ["On(b, x)", "Clear(b)", "Clear(y)", "Block(b)", "Block(y)"], [],
+                                ["On(b, y)", "Clear(x)"], ["On(b, x)", "Clear(y)"]),
+                planning_schema("MoveToTable(b, x)", ["On(b, x)", "Clear(b)", "Block(b)", "Block(x)"], [],
+                                ["On(b, Table)", "Clear(x)"], ["On(b, x)"])],
+                pddl_goals_test(goal_literals), goals=goal_literals);
+end
+
+#=
+
+    PartialOrderPlan is a partial-order plan (section 10.4.4) on the ground actions of a planning
+
+    problem: the step 1 is Start, whose effects are the initial state (and, for the closed world,
+
+    the negation of every other atom), the step 2 is Finish, whose preconditions are the goals,
+
+    'orderings' holds the constraints (a, b) for "a before b", 'causal_links' the links
+
+    (a, p, b) where the step a achieves the precondition p of the step b, and 'agenda' the open
+
+    preconditions (p, b).
+
+=#
+mutable struct PartialOrderPlan
+    steps::Vector{Union{Nothing, PlanningAction}}
+    orderings::Set{Tuple{Int64, Int64}}
+    causal_links::Vector{Tuple{Int64, Expression, Int64}}
+    agenda::Vector{Tuple{Expression, Int64}}
+end
+
+Base.copy(p::PartialOrderPlan) = PartialOrderPlan(copy(p.steps), copy(p.orderings), copy(p.causal_links), copy(p.agenda));
+
+function pop_achieves(step::Int64, action, literal::Expression, initial::Set{Expression})
+    if (step == 1)
+        return holds_literal(literal, initial);
+    elseif (action === nothing)
+        return false;
+    end
+    return is_negative_literal(literal) ? (literal_atom(literal) in action.effect_delete_list) : (literal in action.effect_add_list);
+end
+
+function pop_threatens(action, literal::Expression)
+    return !(action === nothing) && (is_negative_literal(literal) ? (literal_atom(literal) in action.effect_add_list) :
+                                                                    (literal in action.effect_delete_list));
+end
+
+function pop_reachable(orderings::Set{Tuple{Int64, Int64}}, source::Int64, target::Int64)
+    local stack, seen = [source], Set{Int64}();
+    while (!isempty(stack))
+        local node = pop!(stack);
+        node == target && return true;
+        node in seen && continue;
+        push!(seen, node);
+        append!(stack, [b for (a, b) in orderings if (a == node)]);
+    end
+    return false;
+end
+
+# add the ordering a < b if it keeps the orderings acyclic, Start first and Finish last
+function pop_order!(plan::PartialOrderPlan, a::Int64, b::Int64)
+    if (a == b || a == 2 || b == 1 || pop_reachable(plan.orderings, b, a))
+        return false;
+    end
+    push!(plan.orderings, (a, b));
+    return true;
+end
+
+function pop_open_threat(plan::PartialOrderPlan)
+    for (a0, p, a1) in plan.causal_links, (s, action) in enumerate(plan.steps)
+        if (s != a0 && s != a1 && pop_threatens(action, p) &&
+            !(pop_reachable(plan.orderings, s, a0) || pop_reachable(plan.orderings, a1, s)))
+            return s, a0, a1;
+        end
+    end
+    return nothing;
+end
+
+function pop_search!(plan::PartialOrderPlan, ground_actions::Vector{PlanningAction}, initial::Set{Expression},
+                    budget::Vector{Int64}, limit::Int64)
+    if (budget[1] <= 0)
+        return nothing;
+    end
+    budget[1] = budget[1] - 1;
+    # resolve a threat to a causal link by promotion or demotion
+    local threat = pop_open_threat(plan);
+    if (!(threat === nothing))
+        local s, a0, a1 = threat;
+        for (a, b) in ((s, a0), (a1, s))
+            local child = copy(plan);
+            if (pop_order!(child, a, b))
+                local result = pop_search!(child, ground_actions, initial, budget, limit);
+                (result === nothing) || return result;
+            end
+        end
+        return nothing;
+    end
+    if (isempty(plan.agenda))
+        return plan;
+    end
+    # the open precondition with the fewest achievers
+    local best = nothing;
+    for (p, step) in sort(plan.agenda, by=string)
+        local achievers = vcat([(s, plan.steps[s]) for s in 1:length(plan.steps) if (s != step && pop_achieves(s, plan.steps[s], p, initial))],
+                                [(0, a) for a in ground_actions if pop_achieves(0, a, p, initial)]);
+        if (isempty(achievers))
+            return nothing;
+        end
+        if (best === nothing || length(achievers) < length(best[3]))
+            best = (p, step, achievers);
+        end
+    end
+    local p, step, achievers = best;
+    local introduced = length(plan.steps) - 2;
+    for (s, action) in achievers
+        if (s == 0 && introduced >= limit)
+            continue;
+        end
+        local child = copy(plan);
+        filter!(x -> x != (p, step), child.agenda);
+        local s_new = s;
+        if (s == 0)
+            push!(child.steps, action);
+            s_new = length(child.steps);
+            append!(child.agenda, [(q, s_new) for q in vcat(action.precondition_positive,
+                                                            [Expression("~", (n,)) for n in action.precondition_negated])]);
+            pop_order!(child, 1, s_new);
+            pop_order!(child, s_new, 2);
+        end
+        if (pop_reachable(child.orderings, s_new, step) || pop_order!(child, s_new, step))
+            push!(child.causal_links, (s_new, p, step));
+            local result = pop_search!(child, ground_actions, initial, budget, limit);
+            (result === nothing) || return result;
+        end
+    end
+    return nothing;
+end
+
+"""
+    partial_order_planner(problem::PDDL; max_actions::Int64=12, max_expansions::Int64=20000)
+
+Return a partial-order plan of the planning problem (section 10.4.4), found by a depth-first
+search in the space of the plans on the ground actions, which repeatedly resolves a threat to a
+causal link by promotion or demotion, or else satisfies the open precondition with the fewest
+achievers by an action already in the plan or by a new one, with iterative deepening on the
+number of the actions; return 'nothing' if there is no plan within the bounds.
+"""
+function partial_order_planner(problem::PDDL; max_actions::Int64=12, max_expansions::Int64=20000)
+    local initial = Set{Expression}(problem.kb.clauses);
+    local ground_actions = expand_actions(problem);
+    for limit in 1:max_actions
+        local plan = PartialOrderPlan(Union{Nothing, PlanningAction}[nothing, nothing], Set([(1, 2)]),
+                                    Tuple{Int64, Expression, Int64}[], [(g, 2) for g in problem.goals]);
+        local result = pop_search!(plan, ground_actions, initial, [max_expansions], limit);
+        (result === nothing) || return result;
+    end
+    return nothing;
+end
+
+"""
+    toposort(plan::PartialOrderPlan)
+
+Return the levels of the steps of the plan in topological order: the steps of a level are not
+ordered among them and follow all the steps of the previous levels.
+"""
+function toposort(plan::PartialOrderPlan)
+    local remaining = Set(1:length(plan.steps));
+    local levels = Vector{Vector{Int64}}();
+    while (!isempty(remaining))
+        local level = sort([s for s in remaining if !any((a, s) in plan.orderings for a in remaining)]);
+        isempty(level) && error("toposort(): the orderings are cyclic!");
+        push!(levels, level);
+        setdiff!(remaining, level);
+    end
+    return levels;
+end
+
+"""
+    linearize(plan::PartialOrderPlan)
+
+Return the actions of a linearization of the partial-order plan, without Start and Finish.
+"""
+function linearize(plan::PartialOrderPlan)
+    return [ground_action_expression(plan.steps[s]) for level in toposort(plan) for s in level if (s > 2)];
+end
+
+"""
+    linearize(problem::PDDL, levels::AbstractVector)
+
+Return a total order of the partially ordered plan 'levels' (an array of arrays of ground action
+expressions, e.g., the levels of Graphplan), ordering the actions of each level so that each
+action is applicable in turn from the initial state, or 'nothing' if a level has no such order.
+"""
+function linearize(problem::PDDL, levels::AbstractVector)
+    local actions = Dict(ground_action_expression(a)=>a for a in expand_actions(problem));
+    local state = Set{Expression}(problem.kb.clauses);
+    local plan = Expression[];
+    for level in levels
+        local found = false;
+        for order in planning_permutations(collect(level), length(level))
+            local s = state;
+            if (all((is_applicable(actions[a], s) && (s = apply_action(actions[a], s); true)) for a in order))
+                append!(plan, order);
+                state, found = s, true;
+                break;
+            end
+        end
+        found || return nothing;
+    end
+    return plan;
 end
