@@ -335,3 +335,26 @@ end
 @test linearize(socks_and_shoes_pddl(), [map(expr, ["LeftShoe", "LeftSock"]), map(expr, ["RightSock", "RightShoe"])]) ==
     map(expr, ["LeftSock", "LeftShoe", "RightSock", "RightShoe"]);
 @test linearize(socks_and_shoes_pddl(), [map(expr, ["LeftShoe"])]) === nothing;
+
+# [Figure 11.5] hierarchical search refines Go(Home, SFO) breadth-first into a primitive plan that reaches SFO
+let drive = angelic_primitive_action("Drive(Home, SFOLongTermParking)", ["At(Home)", "Have(Car)"], ["At(SFOLongTermParking)"], ["At(Home)"]),
+    shuttle = angelic_primitive_action("Shuttle(SFOLongTermParking, SFO)", ["At(SFOLongTermParking)"], ["At(SFO)"], ["At(SFOLongTermParking)"]),
+    taxi = angelic_primitive_action("Taxi(Home, SFO)", ["At(Home)", "Have(Cash)"], ["At(SFO)"], ["At(Home)", "Have(Cash)"]),
+    go = angelic_primitive_action("Go(Home, SFO)", ["At(Home)"], ["At(SFO)"], ["At(Home)"]),
+    hierarchy = Dict(expr("Go(Home, SFO)")=>[[drive, shuttle], [taxi]]),
+    at_sfo(kb) = (expr("At(SFO)") in kb.clauses)
+    @test hierarchical_search(HighLevelPDDL(map(expr, ["At(Home)", "Have(Car)", "Have(Cash)"]), [go], at_sfo), hierarchy) == [drive, shuttle];
+    # without the car only the taxi is left, and without the cash too there is no plan
+    @test hierarchical_search(HighLevelPDDL(map(expr, ["At(Home)", "Have(Cash)"]), [go], at_sfo), hierarchy) == [taxi];
+    @test hierarchical_search(HighLevelPDDL(map(expr, ["At(Home)"]), [go], at_sfo), hierarchy) === nothing;
+end
+
+# [Section 11.2.3] the partial-order plan of the socks and shoes: Start (1) and Finish (2), each shoe after its sock
+let plan = partial_order_planner(socks_and_shoes_pddl())
+    @test plan isa PartialOrderPlan && plan.steps[1] === nothing && plan.steps[2] === nothing;
+    @test isempty(plan.agenda) && all((a, b) != (b, a) for (a, b) in plan.orderings);
+    local step(name) = findfirst(a -> !(a === nothing) && a.name == name, plan.steps);
+    @test all(aima.pop_reachable(plan.orderings, step(sock), step(shoe)) for (sock, shoe) in (("LeftSock", "LeftShoe"), ("RightSock", "RightShoe")));
+    # every causal link goes from an earlier step to a later one
+    @test all(aima.pop_reachable(plan.orderings, a, b) for (a, p, b) in plan.causal_links);
+end

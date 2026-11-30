@@ -974,39 +974,46 @@ function refinements(hla::PlanningHighLevelAction, state::HighLevelPDDL, dict::D
 end
 
 """
-    hierarchical_search(problem, hierarchy)
+    hierarchical_search(problem::HighLevelPDDL, hierarchy::Dict)
 
-Use the breadth-first implementation of the Hierarchical Search algorithm (Fig. 11.5) to the 
-given high-level planning problem 'problem' and 'hierarchy'. Return the solution or 'nothing' 
-on failure.
+Apply the breadth-first hierarchical search (Fig. 11.5) to the high-level planning problem,
+starting from the plan made of its first action, and return a primitive plan (an array of
+PlanningHighLevelActions) that reaches the goal from the initial state, or 'nothing' on failure.
+'hierarchy' maps the Expression of each high-level action to the array of its refinements (each
+an array of actions); the actions without refinements are primitive. A plan is refined at its
+first high-level action, with the refinements whose first action is applicable in the outcome of
+the primitive prefix of the plan. The knowledge base of the problem is not changed.
 """
-function hierarchical_search(problem::HighLevelPDDL, hierarchy)
-    local act::Node = Node(problem.actions[1]);
-    local frontier::FIFOQueue();
-    push!(frontier, act);
-    while (true)
-        if (length(frontier) == 0)
-            return nothing;
+function hierarchical_search(problem::HighLevelPDDL, hierarchy::Dict)
+    local initial = Set{Expression}(problem.kb.clauses);
+    local frontier::FIFOQueue = FIFOQueue();
+    push!(frontier, [first(problem.actions)]);
+    while (length(frontier) != 0)
+        local plan::AbstractVector = pop!(frontier);
+        local index = findfirst(a -> is_high_level_action(a, hierarchy), plan);
+        local prefix::AbstractVector = (index === nothing) ? plan : plan[1:(index - 1)];
+        # the outcome of the primitive prefix, or nothing if it cannot be executed
+        local outcome::Union{Nothing, Set{Expression}} = initial;
+        for action in prefix
+            if (!angelic_applicable(action, outcome))
+                outcome = nothing;
+                break;
+            end
+            outcome = angelic_result(action, outcome);
         end
-        local plan = pop!(frontier);
-        hla = plan.state;
-        if (!(plan.parent === nothing))
-            prefix = plan.parent.action;
-        else
-            prefix = nothing;
-        end
-        local outcome::HighLevelPDDL = get_result(problem, prefix);
-        if (typeof(hla) <: Nothing)
-            if (goal_test(outcome))
-                return path(plan);
+        if (outcome === nothing)
+            continue;
+        elseif (index === nothing)
+            if (problem.goal_test(FirstOrderLogicKnowledgeBase(collect(outcome))))
+                return plan;
             end
         else
-            for sequence in refinements(hla, outcome, hierachy)
-                push!(frontier, Node(plan.state, parent=plan.parent, action=sequence));
+            for sequence in angelic_refinements(plan[index], outcome, hierarchy)
+                push!(frontier, vcat(prefix, sequence, plan[(index + 1):end]));
             end
         end
     end
-    nothing;
+    return nothing;
 end
 
 #=
