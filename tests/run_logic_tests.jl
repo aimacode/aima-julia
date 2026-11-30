@@ -449,3 +449,24 @@ west_clauses = map(expr, ["~American(x) | ~Weapon(y) | ~Sells(x, y, z) | ~Hostil
 @test !fol_resolution(map(expr, ["Equal(F(A), B)", "P(F(A))"]), expr("P(B)"));
 
 @test fol_resolution(map(expr, ["Equal(F(A), B)", "P(F(A))"]), expr("P(B)"), equality=true);
+
+# The wumpus world knowledge base, ported from the aima-python tests of logic.py
+let kb = WumpusKnowledgeBase(2)
+    make_percept_sentence(kb, ["Stench", "Breeze"], 0);
+    @test percept_stench(0) in kb.clauses && percept_breeze(0) in kb.clauses;
+    @test Expression("~", percept_glitter(0)) in kb.clauses;
+end
+
+let kb = WumpusKnowledgeBase(2)
+    # [1, 1] is safe at time 0, and with no breeze and no stench in [1, 1] so are [1, 2] and [2, 1]
+    @test ask_if_true(kb, ok_to_move(1, 1, 0));
+    @test !ask_if_true(kb, ok_to_move(2, 1, 0));
+    make_percept_sentence(kb, nothing, 0);
+    @test ask_if_true(kb, ok_to_move(2, 1, 0)) && ask_if_true(kb, ok_to_move(1, 2, 0));
+    # with only [2, 2] left for the wumpus, it is there
+    @test ask_if_true(kb, wumpus(2, 2));
+    # after moving forward the agent still faces east and has the arrow
+    make_action_sentence(kb, move_forward(0), 0);
+    add_temporal_sentences(kb, 1);
+    @test ask_if_true(kb, facing_east(1)) && ask_if_true(kb, have_arrow(1)) && !ask_if_true(kb, facing_north(1));
+end
