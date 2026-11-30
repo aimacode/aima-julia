@@ -465,3 +465,38 @@ let rng = MersenneTwister(7), m = ContinuousMonteCarloLocalizationMap(10, 10, ob
     @test length(S) == N;
     @test count(s -> hypot(s[1] - 2, s[2] - 2) < 1.5, S) > N / 2;
 end
+
+# [Figure 13.1] a decision-theoretic agent takes the umbrella when the forecast makes rain likely enough:
+# with U(take, rain) = 70, U(take, sun) = 80, U(leave, rain) = 0 and U(leave, sun) = 100 that is P(rain) > 2/9
+let utility = Dict(("Take", true)=>70, ("Take", false)=>80, ("Leave", true)=>0, ("Leave", false)=>100),
+    p_forecast = Dict(("Rainy", true)=>0.8, ("Rainy", false)=>0.15, ("Sunny", true)=>0.2, ("Sunny", false)=>0.85),
+    observe(p, action, forecast) = p_forecast[(forecast, true)] * p / (p_forecast[(forecast, true)] * p + p_forecast[(forecast, false)] * (1 - p)),
+    program = DecisionTheoreticAgentProgram(0.1, observe=observe, actions=(p -> ["Take", "Leave"]),
+                                            expected_outcome_utility=((p, a) -> p * utility[(a, true)] + (1 - p) * utility[(a, false)]))
+    @test execute(program, "Sunny") == "Leave";
+    @test program.belief_state < 2 / 9;
+    @test execute(program, "Rainy") == "Leave";
+    @test execute(program, "Rainy") == "Take" && program.belief_state > 2 / 9;
+end
+
+# [Figure 13.2] a Bayesian network of two boolean variables: P(A | B) by Bayes' rule
+let bn = BayesianNetwork([("A", "", 0.3), ("B", "A", Dict(true=>0.9, false=>0.2))])
+    @test bn.variables == ["A", "B"] && length(bn.nodes) == 2;
+    @test enumeration_ask("A", Dict("B"=>true), bn)[true] ≈ 0.27 / (0.27 + 0.14);
+    @test enumeration_ask("B", Dict(), bn)[true] ≈ 0.41;
+end
+
+# [Figure 13.16] prior sampling of the sprinkler network: each event assigns all the variables,
+# and the frequencies approach P(Cloudy) = 0.5 and P(Rain) = 0.5
+let rng = MersenneTwister(5), samples = [prior_sample(aima.sprinkler_network, rng) for i in 1:5000]
+    @test all(Set(keys(s)) == Set(aima.sprinkler_network.variables) for s in samples);
+    @test abs(count(s -> s["Cloudy"], samples) / 5000 - 0.5) < 0.03;
+    @test abs(count(s -> s["Rain"], samples) / 5000 - 0.5) < 0.03;
+end
+
+# [Figure 13.21] Gibbs sampling approaches P(Rain | Sprinkler, WetGrass), about <0.3, 0.7> (section 13.4.3)
+let e = Dict("Sprinkler"=>true, "WetGrass"=>true)
+    local exact = enumeration_ask("Rain", e, aima.sprinkler_network)[true];
+    @test abs(gibbs_ask("Rain", e, aima.sprinkler_network, 10000)[true] - exact) < 0.05;
+    @test abs(exact - 0.3) < 0.03;
+end
