@@ -106,3 +106,14 @@ let mdp = aima.sequential_decision_environment
     @test q_value(mdp, (1, 1), nothing, U) == reward(mdp, (1, 1));
     @test isapprox(maximum(q_value(mdp, (1, 1), a, U) for a in actions(mdp, (1, 1))), U[(1, 1)], atol=0.01);
 end
+
+# MDP2: the utility of a terminal state is its reward
+let mdp = MDP2("A", Set(["go", "stay"]), Set(["T"]),
+                Dict("A"=>Dict("go"=>[(0.8, "T"), (0.2, "A")], "stay"=>[(1.0, "A")])),
+                reward=Dict("A"=>-0.1, "T"=>1.0), gamma=0.9)
+    @test mdp.states == Set(["A", "T"]);
+    @test transition_model(mdp, "T", nothing) == [(0.0, "T")];
+    local U = value_iteration(mdp, epsilon=1e-6);
+    @test U["T"] == 1.0;
+    @test isapprox(U["A"], 0.62 / 0.82, atol=1e-4);
+end
