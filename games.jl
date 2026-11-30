@@ -8,7 +8,12 @@ export AbstractGame, Figure52Game, TicTacToeGame, ConnectFourGame,
         minimax_decision, alphabeta_full_search, alphabeta_search, iterative_deepening_alphabeta_search,
         MonteCarloTreeSearchNode, ucb, monte_carlo_tree_search, monte_carlo_tree_search_player,
         display,
-        random_player, alphabeta_player, play_game;
+        random_player, alphabeta_player, play_game,
+        GomokuGame, Figure52ExtendedGame,
+        AbstractStochasticGame, chances, outcome, probability, expectiminimax,
+        BackgammonState, BackgammonGame, get_all_moves, checkers_at_home, is_point_open,
+        move_checker, is_legal_move,
+        minimax_player, expectiminimax_player, query_player;
 
 abstract type AbstractGame end;
 
@@ -92,7 +97,8 @@ struct Figure52Game <: AbstractGame
 end
 
 function actions(game::Figure52Game, state::String)
-    return collect(keys(get(game.nodes, state, Dict())));
+    # sorted, so the order of the moves does not depend on how a Dict hashes its keys
+    return sort(collect(keys(get(game.nodes, state, Dict()))));
 end
 
 function result(game::Figure52Game, state::String, move::String)
@@ -143,6 +149,10 @@ struct TicTacToeGame <: AbstractGame
 
     function TicTacToeGame()
         return new(TicTacToeState("X", 0, Dict(), collect((x, y) for x in 1:3 for y in 1:3)), 3, 3, 3);
+    end
+
+    function TicTacToeGame(h::Int64, v::Int64, k::Int64)
+        return new(TicTacToeState("X", 0, Dict(), collect((x, y) for x in 1:h for y in 1:v)), h, v, k);
     end
 end
 
@@ -234,7 +244,7 @@ struct ConnectFourGame <: AbstractGame
     k::Int64
 
     function ConnectFourGame(initial::ConnectFourState)
-        return new(initial, 3, 3, 3);
+        return new(initial, 7, 6, 4);
     end
 
     function ConnectFourGame()
@@ -243,7 +253,7 @@ struct ConnectFourGame <: AbstractGame
 end
 
 function actions(game::ConnectFourGame, state::ConnectFourState)
-    return collect((x,y) for (x, y) in state.moves if ((y == 0) || ((x, y - 1) in state.board)));
+    return collect((x, y) for (x, y) in state.moves if ((y == game.v) || haskey(state.board, (x, y + 1))));
 end
 
 function result(game::ConnectFourGame, state::ConnectFourState, move::Tuple{Signed, Signed})
@@ -316,7 +326,7 @@ function k_in_row(game::ConnectFourGame, board::Dict, move::Tuple{Signed, Signed
     return n >= game.k;
 end
 
-function minimax_max_value(game::T, player::String, state::String) where {T <: AbstractGame}
+function minimax_max_value(game::T, player::String, state) where {T <: AbstractGame}
     if (terminal_test(game, state))
         return utility(game, state, player)
     end
@@ -326,7 +336,7 @@ function minimax_max_value(game::T, player::String, state::String) where {T <: A
     return v;
 end
 
-function minimax_min_value(game::T, player::String, state::String) where {T <: AbstractGame}
+function minimax_min_value(game::T, player::String, state) where {T <: AbstractGame}
     if (terminal_test(game, state))
         return utility(game, state, player);
     end
@@ -341,15 +351,13 @@ end
 
 Calculate the best move by searching through moves, all the way to the leaves (terminal states) (Fig 5.3).
 """
-function minimax_decision(state::String, game::T) where {T <: AbstractGame}
+function minimax_decision(state, game::T) where {T <: AbstractGame}
     local player = to_move(game, state);
-    return argmax(actions(game, state),
-                    (function(action::String,; relevant_game::AbstractGame=game, relevant_player::String=player, relevant_state::String=state)
-                        return minimax_min_value(relevant_game, relevant_player, result(relevant_game, relevant_state, action));
-                    end));
+    return argmax(collect(actions(game, state)),
+                    (action -> minimax_min_value(game, player, result(game, state, action))));
 end
 
-function alphabeta_full_search_max_value(game::T, player::String, state::String, alpha::Number, beta::Number) where {T <: AbstractGame}
+function alphabeta_full_search_max_value(game::T, player::String, state, alpha::Number, beta::Number) where {T <: AbstractGame}
 	if (terminal_test(game, state))
 		return utility(game, state, player)
 	end
@@ -364,7 +372,7 @@ function alphabeta_full_search_max_value(game::T, player::String, state::String,
 	return v;
 end
 
-function alphabeta_full_search_min_value(game::T, player::String, state::String, alpha::Number, beta::Number) where {T <: AbstractGame}
+function alphabeta_full_search_min_value(game::T, player::String, state, alpha::Number, beta::Number) where {T <: AbstractGame}
     if (terminal_test(game, state))
         return utility(game, state, player);
     end
@@ -384,12 +392,10 @@ end
 
 Search the given game to find the best action using alpha-beta pruning (Fig 5.7).
 """
-function alphabeta_full_search(state::String, game::T) where {T <: AbstractGame}
-	local player::String = to_move(game, state);
-    return argmax(actions(game, state), 
-                    (function(action::String,; relevant_game::AbstractGame=game, relevant_state::String=state, relevant_player::String=player)
-                        return alphabeta_full_search_min_value(relevant_game, relevant_player, result(relevant_game, relevant_state, action), -Inf64, Inf64);
-                    end));
+function alphabeta_full_search(state, game::T) where {T <: AbstractGame}
+    local player::String = to_move(game, state);
+    return argmax(collect(actions(game, state)),
+                    (action -> alphabeta_full_search_min_value(game, player, result(game, state, action), -Inf64, Inf64)));
 end
 
 function alphabeta_search_max_value(game::T, player::String, cutoff_test_fn::Function, evaluation_fn::Function, state::String, alpha::Number, beta::Number, depth::Int64) where {T <: AbstractGame}
@@ -429,10 +435,10 @@ function alphabeta_search_min_value(game::T, player::String, cutoff_test_fn::Fun
     local v::Float64 = Inf64;
     for action in actions(game, state)
         v = min(v, alphabeta_search_max_value(game, player, cutoff_test_fn, evaluation_fn, result(game, state, action), alpha, beta, depth + 1));
-        if (v >= alpha)
+        if (v <= alpha)
             return v;
         end
-        beta = min(alpha, v);
+        beta = min(beta, v);
     end
     return v;
 end
@@ -444,10 +450,10 @@ function alphabeta_search_min_value(game::T, player::String, cutoff_test_fn::Fun
     local v::Float64 = Inf64;
     for action in actions(game, state)
         v = min(v, alphabeta_search_max_value(game, player, cutoff_test_fn, evaluation_fn, result(game, state, action), alpha, beta, depth + 1));
-        if (v >= alpha)
+        if (v <= alpha)
             return v;
         end
-        beta = min(alpha, v);
+        beta = min(beta, v);
     end
     return v;
 end
@@ -645,3 +651,336 @@ function play_game(game::T, players::Vararg{Function}) where {T <: AbstractGame}
     end
 end
 
+
+"""
+    GomokuGame(;h::Int64=15, v::Int64=16, k::Int64=5)
+
+Return the Gomoku game (five in a row), a TicTacToeGame on a 'h'x'v' board with 'k' in a row.
+"""
+GomokuGame(;h::Int64=15, v::Int64=16, k::Int64=5) = TicTacToeGame(h, v, k);
+
+#=
+
+    Figure52ExtendedGame is a game tree like the one of Fig. 5.2 but one ply deeper: the nodes
+
+    0 to 12 have the moves "l", "m" and "r" to the nodes 3i + 1, 3i + 2 and 3i + 3, and the
+
+    utilities of the leaves 13 to 39 are given by the dictionary 'utilities'.
+
+=#
+struct Figure52ExtendedGame <: AbstractGame
+    initial::Int64
+    utilities::Dict{Int64, Float64}
+
+    function Figure52ExtendedGame(utilities::Dict=Dict{Int64, Float64}())
+        return new(0, Dict{Int64, Float64}(utilities));
+    end
+end
+
+actions(game::Figure52ExtendedGame, state::Int64) = (0 <= state <= 12) ? ["l", "m", "r"] : String[];
+
+result(game::Figure52ExtendedGame, state::Int64, move::String) = 3 * state + Dict("l"=>1, "m"=>2, "r"=>3)[move];
+
+utility(game::Figure52ExtendedGame, state::Int64, player::String) = (player == "MAX") ? game.utilities[state] : -game.utilities[state];
+
+terminal_test(game::Figure52ExtendedGame, state::Int64) = !(0 <= state <= 12);
+
+to_move(game::Figure52ExtendedGame, state::Int64) = (state in (1, 2, 3)) ? "MIN" : "MAX";
+
+#=
+
+    AbstractStochasticGame is a game whose moves depend on chance events (section 5.5), e.g.,
+
+    the roll of the dice: its implementations define chances(), outcome() and probability()
+
+    besides the methods of AbstractGame.
+
+=#
+abstract type AbstractStochasticGame <: AbstractGame end;
+
+"""
+    chances(game::AbstractStochasticGame, state)
+
+Return the array of the chance events that can occur in the given state.
+"""
+function chances(game::AbstractStochasticGame, state)
+    error("chances() is not implemented yet for ", typeof(game), "!");
+end
+
+"""
+    outcome(game::AbstractStochasticGame, state, chance)
+
+Return the state that results from the chance event 'chance' in the given state.
+"""
+function outcome(game::AbstractStochasticGame, state, chance)
+    error("outcome() is not implemented yet for ", typeof(game), "!");
+end
+
+"""
+    probability(game::AbstractStochasticGame, chance)
+
+Return the probability of the chance event 'chance'.
+"""
+function probability(game::AbstractStochasticGame, chance)
+    error("probability() is not implemented yet for ", typeof(game), "!");
+end
+
+"""
+    expectiminimax(state, game::AbstractStochasticGame)
+
+Return the best move for the player to move in the given state, which already holds the
+outcome of the chance event (e.g., the dice), by the expectiminimax value (section 5.5,
+Fig. 5.11): the chance nodes after each move are worth the expected value of their outcomes.
+"""
+function expectiminimax(state, game::AbstractStochasticGame)
+    local player = to_move(game, state);
+    local max_value, min_value, chance_node;
+    max_value = function(s)
+        if (terminal_test(game, s))
+            return utility(game, s, player);
+        end
+        return reduce(max, (chance_node(s, a) for a in actions(game, s)), init=-Inf64);
+    end
+    min_value = function(s)
+        if (terminal_test(game, s))
+            return utility(game, s, player);
+        end
+        return reduce(min, (chance_node(s, a) for a in actions(game, s)), init=Inf64);
+    end
+    chance_node = function(s, action)
+        local res = result(game, s, action);
+        if (terminal_test(game, res))
+            return utility(game, res, player);
+        end
+        local expected_value::Float64 = 0.0;
+        for chance in chances(game, res)
+            local out = outcome(game, res, chance);
+            local value = (to_move(game, out) == player) ? max_value(out) : min_value(out);
+            expected_value = expected_value + value * probability(game, chance);
+        end
+        return expected_value;
+    end
+    local moves = collect(actions(game, state));
+    return isempty(moves) ? nothing : argmax(moves, (a -> chance_node(state, a)));
+end
+
+"""
+    play_game(game::AbstractStochasticGame, players::Vararg{Function}; rng::AbstractRNG=RandomDeviceInstance)
+
+Play the stochastic game: before each move a random chance event occurs, then the player moves.
+Return the utility of the final state for the player who moves first.
+"""
+function play_game(game::AbstractStochasticGame, players::Vararg{Function}; rng::AbstractRNG=RandomDeviceInstance)
+    local state = game.initial;
+    while (true)
+        for player in players
+            state = outcome(game, state, rand(rng, chances(game, state)));
+            local move = player(game, state);
+            state = result(game, state, move);
+            if (terminal_test(game, state))
+                return utility(game, state, to_move(game, game.initial));
+            end
+        end
+    end
+end
+
+struct BackgammonState
+    turn::String
+    utility::Int64
+    board::Vector{Dict{String, Int64}}
+    moves::Vector{Tuple}
+    chance::Union{Nothing, Tuple{Int64, Int64}}
+end
+
+#=
+
+    BackgammonGame is the game of backgammon (section 5.5): each player moves his 15 checkers
+
+    by the numbers on two dice and wins by moving all of them off the board. The points of the
+
+    board are numbered from 1 to 24, a move is the tuple of the points of the two checkers to
+
+    move, and white ("W") moves towards point 1 while black ("B") moves towards point 24.
+
+=#
+struct BackgammonGame <: AbstractStochasticGame
+    initial::BackgammonState
+    allow_bear_off::Dict{String, Bool}
+    direction::Dict{String, Int64}
+
+    function BackgammonGame()
+        local board = [Dict("W"=>0, "B"=>0) for _ in 1:24];
+        board[1]["B"] = board[24]["W"] = 2;
+        board[6]["W"] = board[19]["B"] = 5;
+        board[8]["W"] = board[17]["B"] = 3;
+        board[12]["B"] = board[13]["W"] = 5;
+        local game = new(BackgammonState("W", 0, board, Tuple[], nothing),
+                        Dict("W"=>false, "B"=>false), Dict("W"=>-1, "B"=>1));
+        return new(BackgammonState("W", 0, board, get_all_moves(game, board, "W"), nothing),
+                    game.allow_bear_off, game.direction);
+    end
+end
+
+"""
+    get_all_moves(game::BackgammonGame, board::AbstractVector, player::String)
+
+Return all the ways of choosing the points of two checkers of 'player' to move.
+"""
+function get_all_moves(game::BackgammonGame, board::AbstractVector, player::String)
+    local taken = [i for (i, point) in enumerate(board) if (point[player] > 0)];
+    if (checkers_at_home(game, board, player) == 1)
+        return Tuple[(first(taken),)];
+    end
+    local moves = Tuple[(i, j) for i in taken for j in taken if (i != j)];
+    return vcat(moves, Tuple[(i, i) for (i, point) in enumerate(board) if (point[player] >= 2)]);
+end
+
+"""
+    checkers_at_home(game::BackgammonGame, board::AbstractVector, player::String)
+
+Return the number of checkers of 'player' in his home board.
+"""
+function checkers_at_home(game::BackgammonGame, board::AbstractVector, player::String)
+    return sum(board[i][player] for i in ((player == "W") ? (1:7) : (18:24)));
+end
+
+"""
+    is_point_open(game::BackgammonGame, player::String, point::Dict)
+
+Return whether 'player' can move a checker to the point, i.e., whether it holds at most one
+checker of the opponent.
+"""
+is_point_open(game::BackgammonGame, player::String, point::Dict) = point[(player == "W") ? "B" : "W"] <= 1;
+
+"""
+    move_checker(game::BackgammonGame, board::AbstractVector, start::Int64, steps::Int64, player::String)
+
+Move a checker of 'player' from the point 'start' by 'steps' points, off the board if the
+destination is not a point of the board.
+"""
+function move_checker(game::BackgammonGame, board::AbstractVector, start::Int64, steps::Int64, player::String)
+    local dest = start + steps;
+    board[start][player] = board[start][player] - 1;
+    if (1 <= dest <= 24)
+        board[dest][player] = board[dest][player] + 1;
+        if (checkers_at_home(game, board, player) == 15)
+            game.allow_bear_off[player] = true;
+        end
+    end
+    nothing;
+end
+
+"""
+    is_legal_move(game::BackgammonGame, board::AbstractVector, start::Tuple, steps::Tuple, player::String)
+
+Return whether moving the checkers at the points 'start' by the dice 'steps' is legal: each
+destination must be open, and a checker may leave the board only when all the checkers of the
+player are in his home board.
+"""
+function is_legal_move(game::BackgammonGame, board::AbstractVector, start::Tuple, steps::Tuple, player::String)
+    for (i, (s, d)) in enumerate(zip(start, steps))
+        local dest = s + d;
+        if ((1 <= dest <= 24) ? !is_point_open(game, player, board[dest]) : !game.allow_bear_off[player])
+            return false;
+        end
+        if (i < length(start))
+            move_checker(game, board, s, d, player);
+        end
+    end
+    return true;
+end
+
+function actions(game::BackgammonGame, state::BackgammonState)
+    if (length(state.moves) == 1 && length(first(state.moves)) == 1)
+        return state.moves;
+    end
+    return [move for move in state.moves if is_legal_move(game, deepcopy(state.board), move, state.chance, state.turn)];
+end
+
+function result(game::BackgammonGame, state::BackgammonState, move::Tuple)
+    local board = deepcopy(state.board);
+    local player = state.turn;
+    for (i, point) in enumerate(move)
+        move_checker(game, board, point, state.chance[i], player);
+    end
+    local next_player = (player == "W") ? "B" : "W";
+    local u = all(board[i][player] == 0 for i in 1:24) ? ((player == "W") ? 1 : -1) : 0;
+    return BackgammonState(next_player, u, board, get_all_moves(game, board, next_player), nothing);
+end
+
+utility(game::BackgammonGame, state::BackgammonState, player::String) = (player == "W") ? state.utility : -state.utility;
+
+terminal_test(game::BackgammonGame, state::BackgammonState) = (state.utility != 0);
+
+to_move(game::BackgammonGame, state::BackgammonState) = state.turn;
+
+"""
+    chances(game::BackgammonGame, state::BackgammonState)
+
+Return the 21 distinct rolls of two dice.
+"""
+chances(game::BackgammonGame, state::BackgammonState) = [(i, j) for i in 1:6 for j in i:6];
+
+function outcome(game::BackgammonGame, state::BackgammonState, chance::Tuple)
+    local d = game.direction[state.turn];
+    return BackgammonState(state.turn, state.utility, state.board, state.moves, (d * chance[1], d * chance[2]));
+end
+
+probability(game::BackgammonGame, chance::Tuple) = (chance[1] == chance[2]) ? 1/36 : 1/18;
+
+function display(game::BackgammonGame, state::BackgammonState)
+    println("current state : ");
+    for (i, point) in enumerate(state.board)
+        println("point : ", i, "\tW : ", point["W"], "    B : ", point["B"]);
+    end
+    println("to play : ", state.turn);
+end
+
+"""
+    random_player(game::AbstractGame, state)
+
+Return a random legal move, or 'nothing' if there is none.
+"""
+function random_player(game::AbstractGame, state)
+    local moves = collect(actions(game, state));
+    return isempty(moves) ? nothing : rand(RandomDeviceInstance, moves);
+end
+
+"""
+    minimax_player(game::AbstractGame, state)
+
+Return the move of the full minimax search (Fig. 5.3).
+"""
+minimax_player(game::AbstractGame, state) = minimax_decision(state, game);
+
+"""
+    expectiminimax_player(game::AbstractStochasticGame, state)
+
+Return the move of the expectiminimax search (section 5.5).
+"""
+expectiminimax_player(game::AbstractStochasticGame, state) = expectiminimax(state, game);
+
+"""
+    query_player(game::AbstractGame, state)
+
+Return the move typed on the standard input, after displaying the state and the legal moves.
+"""
+function query_player(game::AbstractGame, state)
+    println("current state:");
+    display(game, state);
+    local moves = collect(actions(game, state));
+    println("available moves: ", moves);
+    if (isempty(moves))
+        println("no legal moves: passing turn to next player");
+        return nothing;
+    end
+    while (true)
+        local line = strip(readline());
+        for move in moves
+            if (string(move) == line)
+                return move;
+            end
+        end
+        println("illegal move, try again");
+    end
+end

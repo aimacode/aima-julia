@@ -68,3 +68,84 @@ randttt_result = play_game(TicTacToeGame(), random_player, random_player);
 colorize_testv_doctest_results(randttt_result == 0);
 println("Expression: play_game(TicTacToeGame(), random_player, random_player) == 0");
 println("Evaluated: ", randttt_result, " == 0");
+
+# The following tests are ported from the aima-python tests of games.py
+
+for (state, move) in (("A", "A1"), ("B", "B1"), ("C", "C1"), ("D", "D3"))
+    @test minimax_decision(state, Figure52Game()) == move;
+    @test alphabeta_full_search(state, Figure52Game()) == move;
+    @test alphabeta_search(state, Figure52Game()) == move;
+end
+
+let ttt = TicTacToeGame(), state = ttt.initial
+    for move in [(1, 1), (1, 2), (3, 3), (3, 2)]
+        state = aima.result(ttt, state, move);
+    end
+    @test minimax_decision(state, ttt) == (2, 2);
+    @test alphabeta_full_search(state, ttt) == (2, 2);
+    @test minimax_player(ttt, state) == (2, 2);
+    # X never loses when it plays first with the full alpha-beta search
+    @test play_game(TicTacToeGame(), ((g, s) -> alphabeta_full_search(s, g)), random_player) >= 0;
+end
+
+# Connect Four drops the pieces from the top: the first legal moves are the 7 squares of the
+# bottom row, and a piece there opens the square above it
+let c4 = ConnectFourGame()
+    @test sort(aima.actions(c4, c4.initial)) == [(x, 6) for x in 1:7];
+    local state = aima.result(c4, c4.initial, (4, 6));
+    @test (4, 5) in aima.actions(c4, state) && !((4, 4) in aima.actions(c4, state));
+end
+
+let gomoku = GomokuGame()
+    @test (gomoku.h, gomoku.v, gomoku.k) == (15, 16, 5) && length(aima.actions(gomoku, gomoku.initial)) == 240;
+end
+
+# the extended tree of Fig. 5.2, with the utilities of its 27 leaves
+let game = Figure52ExtendedGame(Dict(i=>Float64((7 * i) % 11) for i in 13:39))
+    @test minimax_decision(0, game) == alphabeta_full_search(0, game);
+    @test minimax_decision(0, game) in ["l", "m", "r"];
+end
+
+# [Section 5.5] a stochastic game: MAX plays "safe" (utility 2), "risky" (a fair coin gives 10 or -10)
+# or "gamble" (a fair coin gives the MIN node G1, with the leaves 9 and 8, or G0, with -1 and -1.5)
+struct CoinGame <: AbstractStochasticGame
+    initial::String
+end
+
+coin_moves = Dict("S"=>Dict("safe"=>"T2", "risky"=>"R", "gamble"=>"G"),
+                "G1"=>Dict("low"=>"T8", "high"=>"T9"), "G0"=>Dict("low"=>"Tm1.5", "high"=>"Tm1"));
+coin_outcomes = Dict(("R", "H")=>"T10", ("R", "T")=>"Tm10", ("G", "H")=>"G1", ("G", "T")=>"G0");
+coin_utilities = Dict("T2"=>2.0, "T10"=>10.0, "Tm10"=>-10.0, "T8"=>8.0, "T9"=>9.0, "Tm1.5"=>-1.5, "Tm1"=>-1.0);
+
+aima.actions(game::CoinGame, state::String) = sort(collect(keys(get(coin_moves, state, Dict()))));
+aima.result(game::CoinGame, state::String, move::String) = coin_moves[state][move];
+aima.terminal_test(game::CoinGame, state::String) = haskey(coin_utilities, state);
+aima.utility(game::CoinGame, state::String, player::String) = (player == "MAX") ? coin_utilities[state] : -coin_utilities[state];
+aima.to_move(game::CoinGame, state::String) = startswith(state, "G") ? "MIN" : "MAX";
+aima.chances(game::CoinGame, state::String) = ["H", "T"];
+aima.outcome(game::CoinGame, state::String, chance::String) = get(coin_outcomes, (state, chance), state);
+aima.probability(game::CoinGame, chance::String) = 0.5;
+
+let game = CoinGame("S")
+    # safe is worth 2, risky 0 and gamble 0.5 * min(8, 9) + 0.5 * min(-1.5, -1) = 3.25
+    @test expectiminimax("S", game) == "gamble";
+    @test expectiminimax_player(game, "S") == "gamble";
+end
+
+# Backgammon: the 21 rolls of two dice, and the moves for a roll
+let bg = BackgammonGame()
+    @test length(chances(bg, bg.initial)) == 21;
+    @test isapprox(sum(probability(bg, c) for c in chances(bg, bg.initial)), 1.0);
+    @test sum(p["W"] for p in bg.initial.board) == 15 && sum(p["B"] for p in bg.initial.board) == 15;
+    local state = outcome(bg, bg.initial, (6, 5));
+    @test state.chance == (-6, -5);
+    local moves = aima.actions(bg, state);
+    # white can move a checker from 24 to 18 and one from 13 to 8, but not from 24 to 19,
+    # which holds 5 black checkers
+    @test (24, 13) in moves && !((13, 24) in moves);
+    local next = aima.result(bg, state, (24, 13));
+    @test next.board[18]["W"] == 1 && next.board[8]["W"] == 4 && next.board[13]["W"] == 4 && next.board[24]["W"] == 1;
+    @test aima.to_move(bg, next) == "B" && !aima.terminal_test(bg, next);
+    @test checkers_at_home(bg, next.board, "W") == 5;
+    @test is_point_open(bg, "W", Dict("W"=>0, "B"=>1)) && !is_point_open(bg, "W", Dict("W"=>0, "B"=>2));
+end
