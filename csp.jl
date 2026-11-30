@@ -11,7 +11,14 @@ export ConstantFunctionDict, CSPDict, CSP, NQueensCSP, SudokuCSP, ZebraCSP,
     num_legal_values, unordered_domain_values, least_constraining_values,
     no_inference, forward_checking, maintain_arc_consistency,
     min_conflicts, tree_csp_solver, topological_sort,
-    support_pruning, solve_zebra;
+    support_pruning, solve_zebra,
+    no_arc_heuristic, dom_j_up, AC3b, AC4,
+    AbstractNaryCSP, NaryCSP, Constraint, holds, consistent,
+    all_diff_constraint, is_word_constraint, meet_at_constraint, adjacent_constraint,
+    sum_constraint, is_constraint, ne_constraint, no_heuristic, sat_up,
+    ACSolver, GAC, new_to_do, any_holds, domain_splitting, partition_domain,
+    ACSearchSolver, ac_solver, ac_search_solver,
+    Crossword, crossword_cell, Kakuro, kakuro_cell;
 
 #Constraint Satisfaction Problems (CSP)
 
@@ -889,3 +896,852 @@ function solve_zebra(problem::ZebraCSP, algorithm::Function; kwargs...)
     return answer["Zebra"], answer["Water"], problem.nassigns, answer;
 end
 
+
+#=
+
+    Arc consistency variants of AC-3. An arc heuristic selects the next arc (X_i, X_j) to
+
+    revise from the queue, which is kept as a set of arcs.
+
+=#
+
+"""
+    no_arc_heuristic(problem, queue)
+
+Return any arc of the queue (no ordering heuristic for the arc consistency algorithms).
+"""
+function no_arc_heuristic(problem::T, queue::AbstractSet) where {T <: AbstractCSP}
+    return first(queue);
+end
+
+"""
+    dom_j_up(problem, queue)
+
+Return the arc (X_i, X_j) of the queue whose second variable X_j has the smallest current
+domain (the dom_j up heuristic of van Dongen, "AC-3_d an Efficient Arc-Consistency Algorithm
+with a Low Space-Complexity", CP 2002).
+"""
+function dom_j_up(problem::T, queue::AbstractSet) where {T <: AbstractCSP}
+    local best = nothing;
+    local best_size::Int64 = typemax(Int64);
+    for arc in queue
+        local size::Int64 = length(problem.current_domains[arc[2]]);
+        if (size < best_size)
+            best = arc;
+            best_size = size;
+        end
+    end
+    return best;
+end
+
+function arc_queue(problem::T, queue::Union{Nothing, AbstractVector, AbstractSet}) where {T <: AbstractCSP}
+    if (queue === nothing)
+        return Set{Any}((X_i, X_k) for X_i in problem.vars for X_k in problem.neighbors[X_i]);
+    end
+    return Set{Any}(queue);
+end
+
+function pop_arc!(problem::T, queue::AbstractSet, arc_heuristic::Function) where {T <: AbstractCSP}
+    local arc = arc_heuristic(problem, queue);
+    delete!(queue, arc);
+    return arc;
+end
+
+"""
+    AC3b(problem; queue=nothing, removals=nothing, arc_heuristic=dom_j_up)
+
+Enforce arc consistency with AC-3b, the version of AC-3 that uses double-support checks to
+share the work between an arc (X_i, X_j) and its reverse (X_j, X_i) (van Dongen, "Saving
+Support-Checks Does Not Always Save Time", Artificial Intelligence Review 21, 2004). Return
+a tuple (is_consistent, checks): false if a domain is wiped out, true if the CSP is made
+arc-consistent, where checks counts the consistency checks performed.
+"""
+function AC3b(problem::T; queue::Union{Nothing, AbstractVector, AbstractSet}=nothing,
+            removals::Union{Nothing, AbstractVector}=nothing, arc_heuristic::Function=dom_j_up) where {T <: AbstractCSP}
+    queue = arc_queue(problem, queue);
+    support_pruning(problem);
+    local checks::Int64 = 0;
+    while (length(queue) != 0)
+        local X_i, X_j = pop_arc!(problem, queue, arc_heuristic);
+        # S_i_p values are all known to be supported by X_j,
+        # S_j_p values are all known to be supported by X_i,
+        # S_j_u values are unknown, as yet, to be supported by X_i
+        local S_i_p, S_j_p, S_j_u;
+        S_i_p, S_j_p, S_j_u, checks = partition(problem, X_i, X_j, checks);
+        if (length(S_i_p) == 0)
+            return false, checks;
+        end
+        local revised::Bool = false;
+        for x in setdiff(Set(problem.current_domains[X_i]), S_i_p)
+            prune(problem, X_i, x, removals);
+            revised = true;
+        end
+        if (revised)
+            for X_k in problem.neighbors[X_i]
+                if (X_k != X_j)
+                    push!(queue, (X_k, X_i));
+                end
+            end
+        end
+        if ((X_j, X_i) in queue)
+            delete!(queue, (X_j, X_i));
+            # the values of D_j supported by X_i are those of S_j_p and those of S_j_u
+            # that further processing shows to be supported by some v_i_p in S_i_p
+            for v_j_u in S_j_u
+                for v_i_p in S_i_p
+                    checks = checks + 1;
+                    if (problem.constraints(X_j, v_j_u, X_i, v_i_p))
+                        push!(S_j_p, v_j_u);
+                        break;
+                    end
+                end
+            end
+            revised = false;
+            for x in setdiff(Set(problem.current_domains[X_j]), S_j_p)
+                prune(problem, X_j, x, removals);
+                revised = true;
+            end
+            if (revised)
+                for X_k in problem.neighbors[X_j]
+                    if (X_k != X_i)
+                        push!(queue, (X_k, X_j));
+                    end
+                end
+            end
+        end
+    end
+    return true, checks;
+end
+
+"""
+    partition(problem, X_i, X_j, checks)
+
+Split the domains of X_i and X_j by double-support checks for AC3b. Return the tuple
+(S_i_p, S_j_p, S_j_u, checks), where S_i_p is the set of values of X_i supported by X_j,
+S_j_p the set of values of X_j already known to be supported by X_i, S_j_u the remaining
+values of X_j and checks the updated count of consistency checks.
+"""
+function partition(problem::T, X_i, X_j, checks::Int64) where {T <: AbstractCSP}
+    local S_i_p = Set{Any}();
+    local S_j_p = Set{Any}();
+    local S_j_u = Set{Any}(problem.current_domains[X_j]);
+    for v_i_u in problem.current_domains[X_i]
+        local conflict::Bool = true;
+        # a support for v_i_u is searched first among the values of S_j_u, where each check
+        # is a double-support check ...
+        for v_j_u in setdiff(S_j_u, S_j_p)
+            checks = checks + 1;
+            if (problem.constraints(X_i, v_i_u, X_j, v_j_u))
+                conflict = false;
+                push!(S_i_p, v_i_u);
+                push!(S_j_p, v_j_u);
+                break;
+            end
+        end
+        # ... and only then among the values of S_j_p, with single-support checks
+        if (conflict)
+            for v_j_p in S_j_p
+                checks = checks + 1;
+                if (problem.constraints(X_i, v_i_u, X_j, v_j_p))
+                    push!(S_i_p, v_i_u);
+                    break;
+                end
+            end
+        end
+    end
+    return S_i_p, S_j_p, setdiff(S_j_u, S_j_p), checks;
+end
+
+"""
+    AC4(problem; queue=nothing, removals=nothing, arc_heuristic=dom_j_up)
+
+Enforce arc consistency with AC-4 (Mohr and Henderson, "Arc and Path Consistency Revisited",
+Artificial Intelligence 28, 1986), which keeps a support counter for every value so that
+pruning a value only triggers the re-check of the values it supported. Return a tuple
+(is_consistent, checks): false if a domain is wiped out, true if the CSP is made
+arc-consistent, where checks counts the consistency checks performed.
+"""
+function AC4(problem::T; queue::Union{Nothing, AbstractVector, AbstractSet}=nothing,
+            removals::Union{Nothing, AbstractVector}=nothing, arc_heuristic::Function=dom_j_up) where {T <: AbstractCSP}
+    queue = arc_queue(problem, queue);
+    support_pruning(problem);
+    local support_counter = Dict{Any, Int64}();
+    local variable_value_pairs_supported = Dict{Any, Set{Any}}();
+    local unsupported_variable_value_pairs = [];
+    local checks::Int64 = 0;
+    # construction and initialization of the support sets
+    while (length(queue) != 0)
+        local X_i, X_j = pop_arc!(problem, queue, arc_heuristic);
+        local revised::Bool = false;
+        for x in copy(problem.current_domains[X_i])
+            for y in problem.current_domains[X_j]
+                if (problem.constraints(X_i, x, X_j, y))
+                    support_counter[(X_i, x, X_j)] = get(support_counter, (X_i, x, X_j), 0) + 1;
+                    push!(get!(variable_value_pairs_supported, (X_j, y), Set{Any}()), (X_i, x));
+                end
+                checks = checks + 1;
+            end
+            if (get(support_counter, (X_i, x, X_j), 0) == 0)
+                prune(problem, X_i, x, removals);
+                revised = true;
+                push!(unsupported_variable_value_pairs, (X_i, x));
+            end
+        end
+        if (revised && length(problem.current_domains[X_i]) == 0)
+            return false, checks;
+        end
+    end
+    # propagation of the removed values
+    while (length(unsupported_variable_value_pairs) != 0)
+        local X_j, y = pop!(unsupported_variable_value_pairs);
+        for (X_i, x) in get(variable_value_pairs_supported, (X_j, y), Set{Any}())
+            if (x in problem.current_domains[X_i])
+                support_counter[(X_i, x, X_j)] = support_counter[(X_i, x, X_j)] - 1;
+                if (support_counter[(X_i, x, X_j)] == 0)
+                    prune(problem, X_i, x, removals);
+                    push!(unsupported_variable_value_pairs, (X_i, x));
+                    if (length(problem.current_domains[X_i]) == 0)
+                        return false, checks;
+                    end
+                end
+            end
+        end
+    end
+    return true, checks;
+end
+
+#=
+
+    n-ary Constraint Satisfaction Problems: a constraint is a scope (a tuple of variables)
+
+    with a condition on the values of those variables.
+
+=#
+
+abstract type AbstractNaryCSP end;
+
+"""
+    Constraint(scope, condition)
+
+A constraint of an n-ary CSP: 'scope' is a tuple of variables and 'condition' a function
+applied to the values of those variables (in the order of the scope). It is a mutable type,
+so that two constraints with the same scope and condition remain distinct.
+"""
+mutable struct Constraint
+    scope::Tuple
+    condition::Function
+
+    function Constraint(scope::Union{Tuple, AbstractVector}, condition::Function)
+        return new(Tuple(scope), condition);
+    end
+end
+
+"""
+    holds(constraint, assignment)
+
+Return the value of the constraint evaluated in the assignment, where every variable of its
+scope is assumed to be assigned.
+"""
+function holds(constraint::Constraint, assignment::Dict)
+    return constraint.condition((assignment[v] for v in constraint.scope)...);
+end
+
+function var_to_constraints(variables::AbstractSet, constraints::AbstractVector)
+    local var_to_const = Dict{Any, Set{Constraint}}(var => Set{Constraint}() for var in variables);
+    for constraint in constraints
+        for var in constraint.scope
+            push!(var_to_const[var], constraint);
+        end
+    end
+    return var_to_const;
+end
+
+"""
+    NaryCSP(domains, constraints)
+
+An n-ary CSP, given by a dictionary 'domains' mapping each variable to its domain (a set of
+values) and a vector of constraints; 'var_to_const' maps each variable to the set of the
+constraints whose scope contains it.
+"""
+mutable struct NaryCSP <: AbstractNaryCSP
+    variables::Set{Any}
+    domains::Dict{Any, Set}
+    constraints::Vector{Constraint}
+    var_to_const::Dict{Any, Set{Constraint}}
+
+    function NaryCSP(domains::Dict, constraints::AbstractVector)
+        local variables = Set{Any}(keys(domains));
+        return new(variables, Dict{Any, Set}(k => Set(v) for (k, v) in domains),
+                    Vector{Constraint}(constraints), var_to_constraints(variables, constraints));
+    end
+end
+
+"""
+    consistent(problem, assignment)
+
+Return true if every constraint of the n-ary CSP whose scope is assigned in 'assignment'
+holds.
+"""
+function consistent(problem::T, assignment::Dict) where {T <: AbstractNaryCSP}
+    return all(holds(constraint, assignment) for constraint in problem.constraints
+                if all(haskey(assignment, v) for v in constraint.scope));
+end
+
+function display(problem::T, assignment::Dict) where {T <: AbstractNaryCSP}
+    println(assignment);
+    nothing;
+end
+
+"""
+    all_diff_constraint(values...)
+
+Return true if all the values are different.
+"""
+function all_diff_constraint(values...)
+    return length(values) == length(Set(values));
+end
+
+"""
+    is_word_constraint(words)
+
+Return a condition that holds when the letters, concatenated, form one of the words.
+"""
+function is_word_constraint(words)
+    return (letters...) -> (join(letters) in words);
+end
+
+"""
+    meet_at_constraint(p1, p2)
+
+Return a condition that holds when two words meet at the positions p1 and p2 (starting from 1).
+"""
+function meet_at_constraint(p1::Int64, p2::Int64)
+    return (w1, w2) -> (w1[p1] == w2[p2]);
+end
+
+"""
+    adjacent_constraint(x, y)
+
+Return true if x and y are adjacent numbers.
+"""
+function adjacent_constraint(x, y)
+    return abs(x - y) == 1;
+end
+
+"""
+    sum_constraint(n)
+
+Return a condition that holds when the sum of the values is n.
+"""
+function sum_constraint(n)
+    return (values...) -> (sum(values) == n);
+end
+
+"""
+    is_constraint(val)
+
+Return a condition that holds when its argument is equal to val.
+"""
+function is_constraint(val)
+    return x -> (x == val);
+end
+
+"""
+    ne_constraint(val)
+
+Return a condition that holds when its argument is not equal to val.
+"""
+function ne_constraint(val)
+    return x -> (x != val);
+end
+
+"""
+    no_heuristic(to_do)
+
+Return any (variable, constraint) pair of the to_do set (no ordering heuristic for GAC).
+"""
+function no_heuristic(to_do::AbstractSet)
+    return first(to_do);
+end
+
+"""
+    sat_up(to_do)
+
+Return the (variable, constraint) pair of the to_do set whose constraint has the smallest
+scope, so that the constraints most likely to prune are processed first.
+"""
+function sat_up(to_do::AbstractSet)
+    local best = nothing;
+    local best_size::Int64 = typemax(Int64);
+    for arc in to_do
+        if (length(arc[2].scope) < best_size)
+            best = arc;
+            best_size = length(arc[2].scope);
+        end
+    end
+    return best;
+end
+
+"""
+    ACSolver(problem)
+
+A solver of n-ary CSPs by generalized arc consistency and domain splitting (Poole and
+Mackworth, "Artificial Intelligence: Foundations of Computational Agents", section 4.4).
+"""
+struct ACSolver
+    csp::AbstractNaryCSP
+end
+
+"""
+    GAC(solver; orig_domains=nothing, to_do=nothing, arc_heuristic=sat_up)
+
+Make the CSP of the solver generalized arc-consistent, starting from the domains
+'orig_domains' and the set 'to_do' of (variable, constraint) pairs to check. Return a tuple
+(is_consistent, domains, checks), where domains are the reduced domains.
+"""
+function GAC(solver::ACSolver; orig_domains::Union{Nothing, Dict}=nothing,
+            to_do::Union{Nothing, AbstractSet}=nothing, arc_heuristic::Function=sat_up)
+    if (orig_domains === nothing)
+        orig_domains = solver.csp.domains;
+    end
+    if (to_do === nothing)
+        to_do = Set{Any}((var, constraint) for constraint in solver.csp.constraints for var in constraint.scope);
+    else
+        to_do = copy(to_do);
+    end
+    local domains = copy(orig_domains);
+    local checks::Int64 = 0;
+    while (length(to_do) != 0)
+        local arc = arc_heuristic(to_do);
+        delete!(to_do, arc);
+        local var, constraint = arc;
+        local other_vars = [ov for ov in constraint.scope if (ov != var)];
+        local new_domain = Set{Any}();
+        if (length(other_vars) == 0)
+            for val in domains[var]
+                checks = checks + 1;
+                if (holds(constraint, Dict{Any, Any}(var => val)))
+                    push!(new_domain, val);
+                end
+            end
+        elseif (length(other_vars) == 1)
+            local other = other_vars[1];
+            for val in domains[var]
+                for other_val in domains[other]
+                    checks = checks + 1;
+                    if (holds(constraint, Dict{Any, Any}(var => val, other => other_val)))
+                        push!(new_domain, val);
+                        break;
+                    end
+                end
+            end
+        else
+            for val in domains[var]
+                local h::Bool;
+                h, checks = any_holds(solver, domains, constraint, Dict{Any, Any}(var => val), other_vars, checks=checks);
+                if (h)
+                    push!(new_domain, val);
+                end
+            end
+        end
+        if (new_domain != domains[var])
+            domains[var] = new_domain;
+            if (length(new_domain) == 0)
+                return false, domains, checks;
+            end
+            union!(to_do, new_to_do(solver, var, constraint));
+        end
+    end
+    return true, domains, checks;
+end
+
+"""
+    new_to_do(solver, var, constraint)
+
+Return the (variable, constraint) pairs to check again after the domain of 'var' changed
+because of 'constraint' (nothing for a split of the domain).
+"""
+function new_to_do(solver::ACSolver, var, constraint)
+    return Set{Any}((nvar, nconstraint) for nconstraint in solver.csp.var_to_const[var]
+                    if (nconstraint !== constraint)
+                    for nvar in nconstraint.scope if (nvar != var));
+end
+
+"""
+    any_holds(solver, domains, constraint, env, other_vars; ind=1, checks=0)
+
+Return a tuple (holds, checks), where holds is true if the constraint holds for an
+assignment that extends 'env' with values of the variables other_vars[ind:end] (env is
+modified in place).
+"""
+function any_holds(solver::ACSolver, domains::Dict, constraint::Constraint, env::Dict,
+                    other_vars::AbstractVector; ind::Int64=1, checks::Int64=0)
+    if (ind > length(other_vars))
+        return holds(constraint, env), checks + 1;
+    end
+    local var = other_vars[ind];
+    for val in domains[var]
+        env[var] = val;
+        local h::Bool;
+        h, checks = any_holds(solver, domains, constraint, env, other_vars, ind=ind + 1, checks=checks);
+        if (h)
+            return true, checks;
+        end
+    end
+    return false, checks;
+end
+
+"""
+    partition_domain(domain)
+
+Split the domain in two sets of about the same size.
+"""
+function partition_domain(domain::AbstractSet)
+    local values = collect(domain);
+    local split::Int64 = div(length(values), 2);
+    local dom1 = Set{Any}(values[1:split]);
+    return dom1, setdiff(Set{Any}(domain), dom1);
+end
+
+function extend_domains(domains::Dict, var, domain)
+    local new_domains = copy(domains);
+    new_domains[var] = domain;
+    return new_domains;
+end
+
+"""
+    domain_splitting(solver; domains=nothing, to_do=nothing, arc_heuristic=sat_up)
+
+Return a solution of the CSP of the solver (a dictionary from variables to values) found by
+generalized arc consistency and domain splitting, or nothing if there is none.
+"""
+function domain_splitting(solver::ACSolver; domains::Union{Nothing, Dict}=nothing,
+                        to_do::Union{Nothing, AbstractSet}=nothing, arc_heuristic::Function=sat_up)
+    if (domains === nothing)
+        domains = solver.csp.domains;
+    end
+    local consistency, new_domains, _ = GAC(solver, orig_domains=domains, to_do=to_do, arc_heuristic=arc_heuristic);
+    if (!consistency)
+        return nothing;
+    elseif (all(length(new_domains[var]) == 1 for var in keys(domains)))
+        return Dict{Any, Any}(var => first(new_domains[var]) for var in keys(domains));
+    end
+    local var = first(x for x in solver.csp.variables if (length(new_domains[x]) > 1));
+    local dom1, dom2 = partition_domain(new_domains[var]);
+    local split_to_do = new_to_do(solver, var, nothing);
+    for dom in (dom1, dom2)
+        local result = domain_splitting(solver, domains=extend_domains(new_domains, var, dom),
+                                        to_do=split_to_do, arc_heuristic=arc_heuristic);
+        if (result !== nothing)
+            return result;
+        end
+    end
+    return nothing;
+end
+
+"""
+    ACSearchSolver(problem; arc_heuristic=sat_up)
+
+The search problem of solving an n-ary CSP by generalized arc consistency and domain
+splitting, where a state (and an action) is a dictionary of domains.
+"""
+struct ACSearchSolver <: AbstractProblem
+    cons::ACSolver
+    initial::Dict
+    heuristic::Function
+
+    function ACSearchSolver(problem::T; arc_heuristic::Function=sat_up) where {T <: AbstractNaryCSP}
+        local cons = ACSolver(problem);
+        local consistency, domains, _ = GAC(cons, arc_heuristic=arc_heuristic);
+        if (!consistency)
+            error("ACSearchSolver: the CSP is inconsistent!");
+        end
+        return new(cons, domains, arc_heuristic);
+    end
+end
+
+function goal_test(problem::ACSearchSolver, state::Dict)
+    return all(length(state[var]) == 1 for var in keys(state));
+end
+
+function actions(problem::ACSearchSolver, state::Dict)
+    local neighs = [];
+    local idx = findfirst(x -> length(state[x]) > 1, collect(keys(state)));
+    if (idx !== nothing)
+        local var = collect(keys(state))[idx];
+        local dom1, dom2 = partition_domain(state[var]);
+        local to_do = new_to_do(problem.cons, var, nothing);
+        for dom in (dom1, dom2)
+            local consistency, cons_doms, _ = GAC(problem.cons, orig_domains=extend_domains(state, var, dom),
+                                                    to_do=to_do, arc_heuristic=problem.heuristic);
+            if (consistency)
+                push!(neighs, cons_doms);
+            end
+        end
+    end
+    return neighs;
+end
+
+function get_result(problem::ACSearchSolver, state::Dict, action::Dict)
+    return action;
+end
+
+function path_cost(problem::ACSearchSolver, cost::Float64, state1::Dict, action::Dict, state2::Dict)
+    return cost + 1;
+end
+
+"""
+    ac_solver(problem; arc_heuristic=sat_up)
+
+Solve the n-ary CSP by arc consistency and domain splitting (recursive interface).
+"""
+function ac_solver(problem::T; arc_heuristic::Function=sat_up) where {T <: AbstractNaryCSP}
+    return domain_splitting(ACSolver(problem), arc_heuristic=arc_heuristic);
+end
+
+"""
+    ac_search_solver(problem; arc_heuristic=sat_up)
+
+Solve the n-ary CSP by arc consistency and domain splitting (search interface, with depth
+first tree search); return nothing if the CSP has no solution.
+"""
+function ac_search_solver(problem::T; arc_heuristic::Function=sat_up) where {T <: AbstractNaryCSP}
+    local search_problem;
+    try
+        search_problem = ACSearchSolver(problem, arc_heuristic=arc_heuristic);
+    catch
+        return nothing;
+    end
+    local node = depth_first_tree_search(search_problem);
+    if (node === nothing)
+        return nothing;
+    end
+    return Dict{Any, Any}(var => first(node.state[var]) for var in keys(node.state));
+end
+
+csp_crossword = NaryCSP(Dict("one_across" => Set(["ant", "big", "bus", "car", "has"]),
+                            "one_down" => Set(["book", "buys", "hold", "lane", "year"]),
+                            "two_down" => Set(["ginger", "search", "symbol", "syntax"]),
+                            "three_across" => Set(["book", "buys", "hold", "land", "year"]),
+                            "four_across" => Set(["ant", "big", "bus", "car", "has"])),
+                        [Constraint(("one_across", "one_down"), meet_at_constraint(1, 1)),
+                        Constraint(("one_across", "two_down"), meet_at_constraint(3, 1)),
+                        Constraint(("three_across", "two_down"), meet_at_constraint(3, 3)),
+                        Constraint(("three_across", "one_down"), meet_at_constraint(1, 3)),
+                        Constraint(("four_across", "two_down"), meet_at_constraint(1, 5))]);
+
+crossword1 = [["_", "_", "_", "*", "*"],
+            ["_", "*", "_", "*", "*"],
+            ["_", "_", "_", "_", "*"],
+            ["_", "*", "_", "*", "*"],
+            ["*", "*", "_", "_", "_"],
+            ["*", "*", "_", "*", "*"]];
+
+words1 = Set(["ant", "big", "bus", "car", "has", "book", "buys", "hold",
+            "lane", "year", "ginger", "search", "symbol", "syntax"]);
+
+"""
+    crossword_cell(row, col)
+
+Return the name of the variable of the cell in the given row and column (counted from 0, as
+in aima-python); the separator keeps the names distinct when the grid has ten or more rows
+or columns.
+"""
+function crossword_cell(row::Int64, col::Int64)
+    return "p" * string(col) * "_" * string(row);
+end
+
+function word_constraints!(constraints::AbstractVector, lines::AbstractVector, cell::Function, words)
+    for (i, line) in enumerate(lines)
+        local scope = [];
+        for (j, element) in enumerate(line)
+            if (element == "_")
+                push!(scope, cell(i - 1, j - 1));
+            else
+                if (length(scope) > 1)
+                    push!(constraints, Constraint(Tuple(scope), is_word_constraint(words)));
+                end
+                empty!(scope);
+            end
+        end
+        if (length(scope) > 1)
+            push!(constraints, Constraint(Tuple(scope), is_word_constraint(words)));
+        end
+    end
+    return constraints;
+end
+
+"""
+    Crossword(puzzle, words)
+
+An n-ary CSP for a crossword puzzle. The puzzle is a grid where "_" marks a writable cell and
+"*" a blocked cell; each maximal run of two or more cells (across or down) is constrained
+to spell one of the given words.
+"""
+mutable struct Crossword <: AbstractNaryCSP
+    variables::Set{Any}
+    domains::Dict{Any, Set}
+    constraints::Vector{Constraint}
+    var_to_const::Dict{Any, Set{Constraint}}
+    puzzle::AbstractVector
+
+    function Crossword(puzzle::AbstractVector, words)
+        local domains = Dict{Any, Set}();
+        for (i, line) in enumerate(puzzle)
+            for (j, element) in enumerate(line)
+                if (element == "_")
+                    domains[crossword_cell(i - 1, j - 1)] = Set{Any}('a':'z');
+                end
+            end
+        end
+        local constraints = Constraint[];
+        word_constraints!(constraints, puzzle, crossword_cell, words);
+        local columns = [[puzzle[i][j] for i in 1:length(puzzle)] for j in 1:length(puzzle[1])];
+        word_constraints!(constraints, columns, (i, j) -> crossword_cell(j, i), words);
+        local variables = Set{Any}(keys(domains));
+        return new(variables, domains, constraints, var_to_constraints(variables, constraints), puzzle);
+    end
+end
+
+function display(problem::Crossword, assignment::Union{Nothing, Dict}=nothing)
+    for (i, line) in enumerate(problem.puzzle)
+        local row = "";
+        for (j, element) in enumerate(line)
+            if (element == "*")
+                row = row * "[*] ";
+            else
+                local value = (assignment === nothing) ? nothing : get(assignment, crossword_cell(i - 1, j - 1), nothing);
+                if (value isa AbstractSet && length(value) == 1)
+                    value = first(value);
+                end
+                row = row * ((value isa Char || value isa AbstractString) ? "[" * uppercase(string(value)) * "] " : "[_] ");
+            end
+        end
+        println(row);
+    end
+    nothing;
+end
+
+kakuro1 = [Any["*", "*", "*", [6, ""], [3, ""]],
+        Any["*", [4, ""], [3, 3], "_", "_"],
+        Any[["", 10], "_", "_", "_", "_"],
+        Any[["", 3], "_", "_", "*", "*"]];
+
+kakuro2 = [Any["*", [10, ""], [13, ""], "*"],
+        Any[["", 3], "_", "_", [13, ""]],
+        Any[["", 12], "_", "_", "_"],
+        Any[["", 21], "_", "_", "_"]];
+
+kakuro3 = [Any["*", [17, ""], [28, ""], "*", [42, ""], [22, ""]],
+        Any[["", 9], "_", "_", [31, 14], "_", "_"],
+        Any[["", 20], "_", "_", "_", "_", "_"],
+        Any["*", ["", 30], "_", "_", "_", "_"],
+        Any["*", [22, 24], "_", "_", "_", "*"],
+        Any[["", 25], "_", "_", "_", "_", [11, ""]],
+        Any[["", 20], "_", "_", "_", "_", "_"],
+        Any[["", 14], "_", "_", ["", 17], "_", "_"]];
+
+"""
+    kakuro_cell(row, col)
+
+Return the name of the variable of the cell in the given row and column (counted from 0, as
+in aima-python).
+"""
+function kakuro_cell(row::Int64, col::Int64)
+    return "X" * lpad(string(row), 2, '0') * lpad(string(col), 2, '0');
+end
+
+"""
+    Kakuro(puzzle)
+
+An n-ary CSP for a Kakuro puzzle. Each "_" cell is a variable with domain 1:9; every
+horizontal or vertical run of cells must hold distinct digits that sum to the clue of the
+adjacent [down, right] header cell, where "" marks a missing clue.
+"""
+mutable struct Kakuro <: AbstractNaryCSP
+    variables::Set{Any}
+    domains::Dict{Any, Set}
+    constraints::Vector{Constraint}
+    var_to_const::Dict{Any, Set{Constraint}}
+    puzzle::AbstractVector
+
+    function Kakuro(puzzle::AbstractVector)
+        local domains = Dict{Any, Set}();
+        local constraints = Constraint[];
+        for (i, line) in enumerate(puzzle)
+            for (j, element) in enumerate(line)
+                if (element == "_")
+                    domains[kakuro_cell(i - 1, j - 1)] = Set{Any}(1:9);
+                elseif (element != "*")
+                    if (element[1] != "")
+                        local x = [];
+                        for k in (i + 1):length(puzzle)
+                            if (puzzle[k][j] != "_")
+                                break;
+                            end
+                            push!(x, kakuro_cell(k - 1, j - 1));
+                        end
+                        push!(constraints, Constraint(x, sum_constraint(element[1])));
+                        push!(constraints, Constraint(x, all_diff_constraint));
+                    end
+                    if (element[2] != "")
+                        local x = [];
+                        for k in (j + 1):length(line)
+                            if (line[k] != "_")
+                                break;
+                            end
+                            push!(x, kakuro_cell(i - 1, k - 1));
+                        end
+                        push!(constraints, Constraint(x, sum_constraint(element[2])));
+                        push!(constraints, Constraint(x, all_diff_constraint));
+                    end
+                end
+            end
+        end
+        local variables = Set{Any}(keys(domains));
+        return new(variables, domains, constraints, var_to_constraints(variables, constraints), puzzle);
+    end
+end
+
+function display(problem::Kakuro, assignment::Union{Nothing, Dict}=nothing)
+    for (i, line) in enumerate(problem.puzzle)
+        local row = "";
+        for (j, element) in enumerate(line)
+            if (element == "*")
+                row = row * "[*]\t";
+            elseif (element == "_")
+                local value = (assignment === nothing) ? nothing : get(assignment, kakuro_cell(i - 1, j - 1), nothing);
+                if (value isa AbstractSet && length(value) == 1)
+                    value = first(value);
+                end
+                row = row * ((value isa Integer) ? "[" * string(value) * "]\t" : "[_]\t");
+            else
+                row = row * string(element[1]) * "\\" * string(element[2]) * "\t";
+            end
+        end
+        println(row);
+    end
+    nothing;
+end
+
+# [Figure 6.2] T W O + T W O = F O U R
+two_two_four = NaryCSP(Dict("T" => Set(1:9), "F" => Set(1:9),
+                            "W" => Set(0:9), "O" => Set(0:9), "U" => Set(0:9), "R" => Set(0:9),
+                            "C1" => Set(0:1), "C2" => Set(0:1), "C3" => Set(0:1)),
+                        [Constraint(("T", "F", "W", "O", "U", "R"), all_diff_constraint),
+                        Constraint(("O", "R", "C1"), (o, r, c1) -> (o + o == r + 10 * c1)),
+                        Constraint(("W", "U", "C1", "C2"), (w, u, c1, c2) -> (c1 + w + w == u + 10 * c2)),
+                        Constraint(("T", "O", "C2", "C3"), (t, o, c2, c3) -> (c2 + t + t == o + 10 * c3)),
+                        Constraint(("F", "C3"), ==)]);
+
+# S E N D + M O R E = M O N E Y
+send_more_money = NaryCSP(Dict("S" => Set(1:9), "M" => Set(1:9),
+                                "E" => Set(0:9), "N" => Set(0:9), "D" => Set(0:9),
+                                "O" => Set(0:9), "R" => Set(0:9), "Y" => Set(0:9),
+                                "C1" => Set(0:1), "C2" => Set(0:1), "C3" => Set(0:1), "C4" => Set(0:1)),
+                            [Constraint(("S", "E", "N", "D", "M", "O", "R", "Y"), all_diff_constraint),
+                            Constraint(("D", "E", "Y", "C1"), (d, e, y, c1) -> (d + e == y + 10 * c1)),
+                            Constraint(("N", "R", "E", "C1", "C2"), (n, r, e, c1, c2) -> (c1 + n + r == e + 10 * c2)),
+                            Constraint(("E", "O", "N", "C2", "C3"), (e, o, n, c2, c3) -> (c2 + e + o == n + 10 * c3)),
+                            Constraint(("S", "M", "O", "C3", "C4"), (s, m, o, c3, c4) -> (c3 + s + m == o + 10 * c4)),
+                            Constraint(("M", "C4"), ==)]);
