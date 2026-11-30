@@ -18,7 +18,11 @@ export hash, ==, show,
         tell, ask, retract, clauses_with_premise,
         pl_resolution, pl_resolve, pl_fc_entails,
         inspect_literal, unit_clause_assign, find_unit_clause, find_pure_symbol,
-        dpll, dpll_satisfiable, walksat, HybridWumpusAgentProgram, plan_route,
+        dpll, dpll_satisfiable, walksat,
+        no_branching_heuristic, min_clauses, moms, momsf, posit, zm, dlis, dlcs, jw, jw2,
+        no_restart, luby, glucose, cdcl_satisfiable, conflict_analysis, pl_binary_resolution, backjump,
+        ImplicationGraph, TwoWLClauseDatabase, get_first_watched, get_second_watched,
+        get_pos_watched, get_neg_watched, add_clause!, unit_propagation, assign_decision_literal, HybridWumpusAgentProgram, plan_route,
         translate_to_sat, extract_solution, sat_plan,
         unify, occurrence_check, extend, substitute,
         standardize_variables, fol_fc_ask,
@@ -359,7 +363,161 @@ function find_unit_clause(clauses::Array{Expression, 1}, model::Dict)
     return nothing, nothing;
 end
 
-function dpll(clauses::Array{Expression, 1}, symbols::Array{Expression, 1}, model::Dict)
+#=
+
+    Branching heuristics of DPLL: each one takes the unassigned symbols and the clauses whose
+
+    truth value is still unknown, and returns the symbol to branch on with its first value.
+
+=#
+
+"""
+    no_branching_heuristic(symbols, clauses)
+
+Return the first unassigned symbol with the value true (the branching rule of Fig. 7.17).
+"""
+function no_branching_heuristic(symbols::AbstractVector, clauses::AbstractVector)
+    return symbols[1], true;
+end
+
+"""
+    min_clauses(clauses)
+
+Return the clauses of minimum size, where a unit clause counts as a clause of size 2 (as
+the MOMS heuristics require).
+"""
+function min_clauses(clauses::AbstractVector)
+    local min_length::Int64 = minimum((length(disjuncts(c)) for c in clauses), init=2);
+    local target::Int64 = (min_length > 1) ? min_length : 2;
+    return collect(c for c in clauses if (length(disjuncts(c)) == target));
+end
+
+function literal_scores(clauses::AbstractVector; weight::Function=(c -> 1))
+    local scores = Dict{Expression, Float64}();
+    for c in clauses
+        for l in disjuncts(c)
+            scores[l] = get(scores, l, 0.0) + weight(c);
+        end
+    end
+    return scores;
+end
+
+function symbol_score(scores::Dict, symbol::Expression)
+    return get(scores, symbol, 0.0);
+end
+
+function negated_score(scores::Dict, symbol::Expression)
+    return get(scores, Expression("~", symbol), 0.0);
+end
+
+function branch_on(symbols::AbstractVector, scores::Dict, key::Function)
+    local P = argmax(symbols, key);
+    return P, (symbol_score(scores, P) >= negated_score(scores, P));
+end
+
+"""
+    moms(symbols, clauses)
+
+Return the symbol with the most occurrences in the clauses of minimum size (MOMS, Maximum
+Occurrences in clauses of Minimum Size) with the value true.
+"""
+function moms(symbols::AbstractVector, clauses::AbstractVector)
+    local scores = Dict{Expression, Float64}();
+    for c in min_clauses(clauses)
+        for l in proposition_symbols(c)
+            scores[l] = get(scores, l, 0.0) + 1;
+        end
+    end
+    return argmax(symbols, s -> symbol_score(scores, s)), true;
+end
+
+"""
+    momsf(symbols, clauses; k=0)
+
+Return the symbol x maximizing (f(x) + f(~x)) * 2^k + f(x) * f(~x), where f counts the
+occurrences of a literal in the clauses of minimum size, with the value true if f(x) >= f(~x)
+and false otherwise.
+"""
+function momsf(symbols::AbstractVector, clauses::AbstractVector; k::Int64=0)
+    local scores = literal_scores(min_clauses(clauses));
+    return branch_on(symbols, scores,
+                    s -> (symbol_score(scores, s) + negated_score(scores, s)) * 2.0^k +
+                        symbol_score(scores, s) * negated_score(scores, s));
+end
+
+"""
+    posit(symbols, clauses)
+
+Freeman's POSIT version of MOMS: return the symbol x maximizing f(x) + f(~x) over the clauses
+of minimum size, with the value true if f(x) >= f(~x) and false otherwise.
+"""
+function posit(symbols::AbstractVector, clauses::AbstractVector)
+    local scores = literal_scores(min_clauses(clauses));
+    return branch_on(symbols, scores, s -> symbol_score(scores, s) + negated_score(scores, s));
+end
+
+"""
+    zm(symbols, clauses)
+
+Zabih and McAllester's version of MOMS: return the symbol with the most negative occurrences
+in the clauses of minimum size, with the value true.
+"""
+function zm(symbols::AbstractVector, clauses::AbstractVector)
+    local scores = literal_scores(min_clauses(clauses));
+    return argmax(symbols, s -> negated_score(scores, s)), true;
+end
+
+"""
+    dlis(symbols, clauses)
+
+DLIS (Dynamic Largest Individual Sum): return the symbol x whose positive literal occurs in
+the most unsatisfied clauses, with the value true if C_p >= C_n and false otherwise.
+"""
+function dlis(symbols::AbstractVector, clauses::AbstractVector)
+    local scores = literal_scores(clauses);
+    return branch_on(symbols, scores, s -> symbol_score(scores, s));
+end
+
+"""
+    dlcs(symbols, clauses)
+
+DLCS (Dynamic Largest Combined Sum): return the symbol x maximizing C_p + C_n, the numbers of
+unsatisfied clauses holding x and ~x, with the value true if C_p >= C_n and false otherwise.
+"""
+function dlcs(symbols::AbstractVector, clauses::AbstractVector)
+    local scores = literal_scores(clauses);
+    return branch_on(symbols, scores, s -> symbol_score(scores, s) + negated_score(scores, s));
+end
+
+"""
+    jw(symbols, clauses)
+
+Jeroslow-Wang heuristic: return the symbol x maximizing J(x), the sum of 2^-|c| over the
+clauses c holding x, with the value true.
+"""
+function jw(symbols::AbstractVector, clauses::AbstractVector)
+    local scores = Dict{Expression, Float64}();
+    for c in clauses
+        for l in proposition_symbols(c)
+            scores[l] = get(scores, l, 0.0) + 2.0^(-length(disjuncts(c)));
+        end
+    end
+    return argmax(symbols, s -> symbol_score(scores, s)), true;
+end
+
+"""
+    jw2(symbols, clauses)
+
+Two-sided Jeroslow-Wang heuristic: return the symbol x maximizing J(x) + J(~x), with the
+value true if J(x) >= J(~x) and false otherwise.
+"""
+function jw2(symbols::AbstractVector, clauses::AbstractVector)
+    local scores = literal_scores(clauses, weight=(c -> 2.0^(-length(disjuncts(c)))));
+    return branch_on(symbols, scores, s -> symbol_score(scores, s) + negated_score(scores, s));
+end
+
+function dpll(clauses::Array{Expression, 1}, symbols::Array{Expression, 1}, model::Dict;
+                branching_heuristic::Function=no_branching_heuristic)
     local unknown_clauses::Array{Expression, 1} = Array{Expression, 1}();
     for clause in clauses
         val = pl_true(clause, model=model);
@@ -375,33 +533,551 @@ function dpll(clauses::Array{Expression, 1}, symbols::Array{Expression, 1}, mode
     end
     P, value = find_pure_symbol(symbols, unknown_clauses);
     if (!(typeof(P) <: Nothing))
-        return dpll(clauses, removeall(symbols, P), extend(model, P, value));
+        return dpll(clauses, removeall(symbols, P), extend(model, P, value), branching_heuristic=branching_heuristic);
     end
     P, value = find_unit_clause(clauses, model);
     if (!(typeof(P) <: Nothing))
-        return dpll(clauses, removeall(symbols, P), extend(model, P, value));
+        return dpll(clauses, removeall(symbols, P), extend(model, P, value), branching_heuristic=branching_heuristic);
     end
-    P, symbols = symbols[1], symbols[2:end];
+    P, value = branching_heuristic(symbols, unknown_clauses);
+    symbols = removeall(symbols, P);
 
-    # DPLL(clauses, rest, model ∪ {P=true}) or DPLL(clauses, rest, model ∪ {P=false})
-    local result = dpll(clauses, symbols, extend(model, P, true));
+    # DPLL(clauses, rest, model ∪ {P=value}) or DPLL(clauses, rest, model ∪ {P=!value})
+    local result = dpll(clauses, symbols, extend(model, P, value), branching_heuristic=branching_heuristic);
     if (typeof(result) <: Dict)
         return result;
     end
-    return dpll(clauses, symbols, extend(model, P, false));
+    return dpll(clauses, symbols, extend(model, P, !value), branching_heuristic=branching_heuristic);
 end
 
 """
-    dpll_satisfiable(s)
+    dpll_satisfiable(s; branching_heuristic=no_branching_heuristic)
 
 Use the Davis-Putnam-Logemann-Loveland (DPLL) algorithm (Fig. 7.17) to check satisfiability
 of the given propositional logic sentence 's' and return the model (dictionary of truth value
-assignments) if the sentence 's' is satisfiable and false otherwise.
+assignments) if the sentence 's' is satisfiable and false otherwise. The branching heuristic
+chooses the symbol to branch on and its first value (the first symbol with the value true by
+default, as in Fig. 7.17).
 """
-function dpll_satisfiable(s::Expression)
+function dpll_satisfiable(s::Expression; branching_heuristic::Function=no_branching_heuristic)
     local clauses = conjuncts(to_conjunctive_normal_form(s));
     local symbols = proposition_symbols(s);
-    return dpll(clauses, symbols, Dict());
+    return dpll(clauses, symbols, Dict(), branching_heuristic=branching_heuristic);
+end
+
+#=
+
+    CDCL (Conflict-Driven Clause Learning) with the first UIP learning scheme, the two
+
+    watched literals lazy data structure, the VSIDS branching heuristic and restarts.
+
+=#
+
+"""
+    no_restart(conflicts, restarts, queue_lbd, sum_lbd)
+
+Never restart (the default restart strategy of cdcl_satisfiable).
+"""
+function no_restart(conflicts::Int64, restarts::Int64, queue_lbd::AbstractVector, sum_lbd::Int64)
+    return false;
+end
+
+function luby_sequence(i::Int64)
+    local k::Int64 = 1;
+    while (true)
+        if (i == (1 << k) - 1)
+            return 1 << (k - 1);
+        elseif ((1 << (k - 1)) <= i < (1 << k) - 1)
+            return luby_sequence(i - (1 << (k - 1)) + 1);
+        end
+        k = k + 1;
+    end
+end
+
+"""
+    luby(conflicts, restarts, queue_lbd, sum_lbd; unit=512)
+
+Restart after unit * luby(restarts) conflicts, where luby(i) is the i-th term 1, 1, 2, 1, 1,
+2, 4, ... of the Luby sequence (Luby, Sinclair and Zuckerman, "Optimal Speedup of Las Vegas
+Algorithms", Information Processing Letters 47, 1993).
+"""
+function luby(conflicts::Int64, restarts::Int64, queue_lbd::AbstractVector, sum_lbd::Int64; unit::Int64=512)
+    return unit * luby_sequence(restarts) == length(queue_lbd);
+end
+
+"""
+    glucose(conflicts, restarts, queue_lbd, sum_lbd; x=100, k=0.7)
+
+Restart when at least x conflicts happened since the last restart and the average literal
+block distance (LBD) of the clauses learnt since then, times k, exceeds the average LBD of
+all the learnt clauses (Audemard and Simon, "Predicting Learnt Clauses Quality in Modern SAT
+Solvers", IJCAI 2009).
+"""
+function glucose(conflicts::Int64, restarts::Int64, queue_lbd::AbstractVector, sum_lbd::Int64; x::Int64=100, k::Float64=0.7)
+    return (length(queue_lbd) >= x && sum(queue_lbd) / length(queue_lbd) * k > sum_lbd / conflicts);
+end
+
+"""
+    ImplicationGraph()
+
+The implication graph of CDCL: every assigned symbol is a node with its value and decision
+level, an edge (u, v) labelled by the clause that forced the value of v, and the conflict
+node "K" has an edge from every symbol of the conflict clause.
+"""
+mutable struct ImplicationGraph
+    nodes::Dict{Any, Tuple{Bool, Int64}}
+    predecessors::Dict{Any, Dict{Any, Expression}}
+    successors::Dict{Any, Set{Any}}
+
+    function ImplicationGraph()
+        return new(Dict{Any, Tuple{Bool, Int64}}(), Dict{Any, Dict{Any, Expression}}(), Dict{Any, Set{Any}}());
+    end
+end
+
+function add_node!(G::ImplicationGraph, node, value::Bool, dl::Int64)
+    G.nodes[node] = (value, dl);
+    get!(G.predecessors, node, Dict{Any, Expression}());
+    get!(G.successors, node, Set{Any}());
+    nothing;
+end
+
+function add_edge!(G::ImplicationGraph, u, v, antecedent::Expression)
+    get!(G.predecessors, v, Dict{Any, Expression}())[u] = antecedent;
+    push!(get!(G.successors, u, Set{Any}()), v);
+    get!(G.predecessors, u, Dict{Any, Expression}());
+    get!(G.successors, v, Set{Any}());
+    nothing;
+end
+
+function remove_node!(G::ImplicationGraph, node)
+    for u in keys(get(G.predecessors, node, Dict()))
+        delete!(G.successors[u], node);
+    end
+    for v in get(G.successors, node, Set())
+        delete!(G.predecessors[v], node);
+    end
+    delete!(G.nodes, node);
+    delete!(G.predecessors, node);
+    delete!(G.successors, node);
+    nothing;
+end
+
+function descendants(G::ImplicationGraph, source)
+    local visited = Set{Any}();
+    local stack = collect(G.successors[source]);
+    while (length(stack) != 0)
+        local node = pop!(stack);
+        if (!(node in visited))
+            push!(visited, node);
+            append!(stack, collect(G.successors[node]));
+        end
+    end
+    return visited;
+end
+
+"""
+    immediate_dominator(G, source, target)
+
+Return the immediate dominator of 'target' in the graph G from 'source', i.e., the closest
+node other than 'target' that lies on every path from 'source' to 'target'.
+"""
+function immediate_dominator(G::ImplicationGraph, source, target)
+    local reachable = push!(descendants(G, source), source);
+    local dominators = Dict{Any, Set{Any}}(node => copy(reachable) for node in reachable);
+    dominators[source] = Set{Any}([source]);
+    local changed::Bool = true;
+    while (changed)
+        changed = false;
+        for node in reachable
+            if (node != source)
+                local new_dominators = copy(reachable);
+                for p in keys(G.predecessors[node])
+                    if (p in reachable)
+                        intersect!(new_dominators, dominators[p]);
+                    end
+                end
+                push!(new_dominators, node);
+                if (new_dominators != dominators[node])
+                    dominators[node] = new_dominators;
+                    changed = true;
+                end
+            end
+        end
+    end
+    # the strict dominators of target form a chain, whose last node has the most dominators
+    local strict_dominators = collect(setdiff(dominators[target], Set{Any}([target])));
+    return argmax(strict_dominators, d -> length(dominators[d]));
+end
+
+"""
+    TwoWLClauseDatabase(clauses)
+
+A clause database with the two watched literals lazy data structure for unit propagation
+(Moskewicz et al., "Chaff: Engineering an Efficient SAT Solver", DAC 2001): every clause
+watches two of its literals, and every symbol keeps the sets of clauses where it is watched
+as a positive and as a negative literal.
+"""
+mutable struct TwoWLClauseDatabase
+    clauses::Vector{Expression}
+    twl::Dict{Expression, Vector{Expression}}
+    watch_list::Dict{Expression, Tuple{Set{Expression}, Set{Expression}}}
+
+    function TwoWLClauseDatabase(clauses::AbstractVector)
+        local db = new(Vector{Expression}(), Dict{Expression, Vector{Expression}}(),
+                        Dict{Expression, Tuple{Set{Expression}, Set{Expression}}}());
+        for c in clauses
+            add_clause!(db, c, Dict());
+        end
+        return db;
+    end
+end
+
+function watch_lists(db::TwoWLClauseDatabase, symbol::Expression)
+    return get!(db.watch_list, symbol, (Set{Expression}(), Set{Expression}()));
+end
+
+get_pos_watched(db::TwoWLClauseDatabase, symbol::Expression) = watch_lists(db, symbol)[1];
+
+get_neg_watched(db::TwoWLClauseDatabase, symbol::Expression) = watch_lists(db, symbol)[2];
+
+function watch!(db::TwoWLClauseDatabase, clause::Expression, literal::Expression)
+    local w, p = inspect_literal(literal);
+    push!(p ? get_pos_watched(db, w) : get_neg_watched(db, w), clause);
+    nothing;
+end
+
+function unwatch!(db::TwoWLClauseDatabase, clause::Expression, literal::Expression)
+    local w, p = inspect_literal(literal);
+    delete!(p ? get_pos_watched(db, w) : get_neg_watched(db, w), clause);
+    nothing;
+end
+
+"""
+    get_first_watched(db, clause)
+    get_second_watched(db, clause)
+
+Return the first (second) watched literal of the clause; a unit clause watches itself twice.
+"""
+function get_first_watched(db::TwoWLClauseDatabase, clause::Expression)
+    local literals = disjuncts(clause);
+    if (length(literals) == 1)
+        return clause;
+    elseif (length(literals) == 2)
+        return literals[1];
+    end
+    return db.twl[clause][1];
+end
+
+function get_second_watched(db::TwoWLClauseDatabase, clause::Expression)
+    local literals = disjuncts(clause);
+    if (length(literals) == 1)
+        return clause;
+    elseif (length(literals) == 2)
+        return literals[2];
+    end
+    return db.twl[clause][2];
+end
+
+"""
+    add_clause!(db, clause, model)
+
+Add the clause to the database: a clause of more than 2 literals watches its first and last
+literals if the model is empty, otherwise a free literal and a false one (as a learnt clause
+does after the backjump).
+"""
+function add_clause!(db::TwoWLClauseDatabase, clause::Expression, model::Dict)
+    local literals = disjuncts(clause);
+    if (!haskey(db.twl, clause))
+        push!(db.clauses, clause);
+    end
+    if (length(literals) > 2)
+        if (length(model) == 0)
+            db.twl[clause] = [literals[1], literals[end]];
+        else
+            db.twl[clause] = [literals[findfirst(l -> pl_true(l, model=model) === nothing, literals)],
+                                literals[findfirst(l -> pl_true(l, model=model) === false, literals)]];
+        end
+    else
+        db.twl[clause] = Expression[];
+    end
+    local w1 = get_first_watched(db, clause);
+    local w2 = get_second_watched(db, clause);
+    watch!(db, clause, w1);
+    if (inspect_literal(w1)[1] != inspect_literal(w2)[1])
+        watch!(db, clause, w2);
+    end
+    nothing;
+end
+
+function find_new_watching_literal(db::TwoWLClauseDatabase, clause::Expression, other_watched::Expression, model::Dict)
+    local literals = disjuncts(clause);
+    if (length(literals) > 2)
+        for l in literals
+            if (l != other_watched && pl_true(l, model=model) !== false)
+                return l;
+            end
+        end
+    end
+    return nothing;
+end
+
+"""
+    update_first_watched!(db, clause, model)
+    update_second_watched!(db, clause, model)
+
+Replace the watched literal that is not the first (second) one by another literal of the
+clause that is not false in the model, if any; return whether a new watch was installed.
+"""
+function update_first_watched!(db::TwoWLClauseDatabase, clause::Expression, model::Dict)
+    local new_watching = find_new_watching_literal(db, clause, get_first_watched(db, clause), model);
+    if (new_watching === nothing)
+        return false;
+    end
+    unwatch!(db, clause, get_second_watched(db, clause));
+    db.twl[clause][2] = new_watching;
+    watch!(db, clause, new_watching);
+    return true;
+end
+
+function update_second_watched!(db::TwoWLClauseDatabase, clause::Expression, model::Dict)
+    local new_watching = find_new_watching_literal(db, clause, get_second_watched(db, clause), model);
+    if (new_watching === nothing)
+        return false;
+    end
+    unwatch!(db, clause, get_first_watched(db, clause));
+    db.twl[clause][1] = new_watching;
+    watch!(db, clause, new_watching);
+    return true;
+end
+
+"""
+    cdcl_satisfiable(s; vsids_decay=0.95, restart_strategy=no_restart)
+
+Check the satisfiability of the propositional sentence 's' by Conflict-Driven Clause Learning
+(Marques-Silva and Sakallah, "GRASP: A Search Algorithm for Propositional Satisfiability",
+IEEE Transactions on Computers 48, 1999), with the first UIP learning scheme, the two watched
+literals, the VSIDS branching heuristic and the given restart strategy. Return a model if
+'s' is satisfiable and false otherwise.
+"""
+function cdcl_satisfiable(s::Expression; vsids_decay::Float64=0.95, restart_strategy::Function=no_restart)
+    # the repeated literals of a clause are merged and the tautologies dropped, since a clause
+    # watching the same symbol twice would never become unit
+    local cnf_clauses = Expression[];
+    for c in conjuncts(to_conjunctive_normal_form(s))
+        local literals = unique(disjuncts(c));
+        if (!any(Expression("~", l) in literals for l in literals))
+            push!(cnf_clauses, associate("|", Tuple(literals)));
+        end
+    end
+    local clauses = TwoWLClauseDatabase(cnf_clauses);
+    local symbols = Set{Expression}(proposition_symbols(s));
+    local scores = Dict{Expression, Float64}();
+    local G = ImplicationGraph();
+    local model = Dict();
+    local dl::Int64 = 0;
+    local conflicts::Int64 = 0;
+    local restarts::Int64 = 1;
+    local sum_lbd::Int64 = 0;
+    local queue_lbd = Int64[];
+    while (true)
+        if (unit_propagation(clauses, symbols, model, G, dl))
+            if (dl == 0)
+                return false;
+            end
+            conflicts = conflicts + 1;
+            local learn, lbd;
+            dl, learn, lbd = conflict_analysis(G, dl);
+            push!(queue_lbd, lbd);
+            sum_lbd = sum_lbd + lbd;
+            backjump(symbols, model, G, dl);
+            add_clause!(clauses, learn, model);
+            for l in disjuncts(learn)
+                scores[l] = get(scores, l, 0.0) + 1;
+            end
+            for l in keys(scores)
+                scores[l] = scores[l] * vsids_decay;
+            end
+            if (restart_strategy(conflicts, restarts, queue_lbd, sum_lbd))
+                backjump(symbols, model, G, 0);
+                dl = 0;
+                empty!(queue_lbd);
+                restarts = restarts + 1;
+            end
+        else
+            if (length(symbols) == 0)
+                return model;
+            end
+            dl = dl + 1;
+            assign_decision_literal(symbols, model, scores, G, dl);
+        end
+    end
+end
+
+"""
+    assign_decision_literal(symbols, model, scores, G, dl)
+
+Assign the unassigned symbol with the highest VSIDS score at the decision level dl, with the
+value of its literal of higher score, as a decision node of the implication graph G.
+"""
+function assign_decision_literal(symbols::Set{Expression}, model::Dict, scores::Dict, G::ImplicationGraph, dl::Int64)
+    local P = argmax(collect(symbols), s -> symbol_score(scores, s) + negated_score(scores, s));
+    local value::Bool = symbol_score(scores, P) >= negated_score(scores, P);
+    delete!(symbols, P);
+    model[P] = value;
+    add_node!(G, P, value, dl);
+    nothing;
+end
+
+"""
+    unit_propagation(clauses, symbols, model, G, dl)
+
+Assign the literals forced by unit clauses of the two watched literals database (extending
+the model and the implication graph G) until a fixpoint; return true if a conflict clause is
+found and false otherwise.
+"""
+function unit_propagation(clauses::TwoWLClauseDatabase, symbols::Set{Expression}, model::Dict, G::ImplicationGraph, dl::Int64)
+    function check(c::Expression)
+        if (length(model) == 0 || get_first_watched(clauses, c) == get_second_watched(clauses, c))
+            return true;
+        end
+        local w1 = inspect_literal(get_first_watched(clauses, c))[1];
+        if (haskey(model, w1))
+            return c in (model[w1] ? get_neg_watched(clauses, w1) : get_pos_watched(clauses, w1));
+        end
+        local w2 = inspect_literal(get_second_watched(clauses, c))[1];
+        if (haskey(model, w2))
+            return c in (model[w2] ? get_neg_watched(clauses, w2) : get_pos_watched(clauses, w2));
+        end
+        return false;
+    end
+    function unit_clause(c::Expression, watching::Expression)
+        local w, p = inspect_literal(watching);
+        add_node!(G, w, p, dl);
+        for symbol in proposition_symbols(c)
+            if (symbol != w)
+                add_edge!(G, symbol, w, c);
+            end
+        end
+        delete!(symbols, w);
+        model[w] = p;
+        nothing;
+    end
+    while (true)
+        local bcp::Bool = false;
+        for c in clauses.clauses
+            if (!check(c))
+                continue;
+            end
+            # a clause needs a visit only when one of its two watched literals is false, since
+            # until then no more than n - 2 of its literals can be false
+            local first_watched = pl_true(get_first_watched(clauses, c), model=model);
+            local second_watched = pl_true(get_second_watched(clauses, c), model=model);
+            if (first_watched === nothing && get_first_watched(clauses, c) == get_second_watched(clauses, c))
+                unit_clause(c, get_first_watched(clauses, c));
+                bcp = true;
+                break;
+            elseif (first_watched === false && second_watched !== true)
+                if (update_second_watched!(clauses, c, model))
+                    bcp = true;
+                elseif (second_watched === nothing)
+                    # the only literal not false is the other watched one, which is free
+                    unit_clause(c, get_second_watched(clauses, c));
+                    bcp = true;
+                    break;
+                else
+                    # all the literals are false: c is a conflict clause
+                    for symbol in proposition_symbols(c)
+                        add_edge!(G, symbol, "K", c);
+                    end
+                    return true;
+                end
+            elseif (second_watched === false && first_watched !== true)
+                if (update_first_watched!(clauses, c, model))
+                    bcp = true;
+                elseif (first_watched === nothing)
+                    unit_clause(c, get_first_watched(clauses, c));
+                    bcp = true;
+                    break;
+                else
+                    for symbol in proposition_symbols(c)
+                        add_edge!(G, symbol, "K", c);
+                    end
+                    return true;
+                end
+            end
+        end
+        if (!bcp)
+            return false;
+        end
+    end
+end
+
+"""
+    conflict_analysis(G, dl)
+
+Analyse the conflict of the implication graph G at the decision level dl with the first UIP
+scheme: resolve the conflict clause with the antecedents of its literals implied after the
+first unique implication point, and return the tuple (backjump_level, learnt_clause, lbd),
+where lbd is the literal block distance (the number of decision levels) of the learnt clause.
+"""
+function conflict_analysis(G::ImplicationGraph, dl::Int64)
+    local conflict_clause = first(values(G.predecessors["K"]));
+    local P = nothing;
+    for (node, (value, level)) in G.nodes
+        if (level == dl && length(G.predecessors[node]) == 0)
+            P = node;
+            break;
+        end
+    end
+    local first_uip = immediate_dominator(G, P, "K");
+    remove_node!(G, "K");
+    local conflict_side = descendants(G, first_uip);
+    while (true)
+        local levels = [G.nodes[l][2] for l in proposition_symbols(conflict_clause)];
+        if (count(==(dl), levels) == 1 && first_uip in proposition_symbols(conflict_clause))
+            return ((length(levels) == 1) ? 0 : sort(levels, rev=true)[2]), conflict_clause, length(Set(levels));
+        end
+        for l in intersect(Set(proposition_symbols(conflict_clause)), conflict_side)
+            local antecedent = first(values(G.predecessors[l]));
+            conflict_clause = pl_binary_resolution(conflict_clause, antecedent);
+            levels = [G.nodes[l][2] for l in proposition_symbols(conflict_clause)];
+            if (count(==(dl), levels) == 1 && first_uip in proposition_symbols(conflict_clause))
+                return ((length(levels) == 1) ? 0 : sort(levels, rev=true)[2]), conflict_clause, length(Set(levels));
+            end
+        end
+    end
+end
+
+"""
+    pl_binary_resolution(c_i, c_j)
+
+Resolve the two clauses on their complementary pairs of literals and return the resolvent.
+"""
+function pl_binary_resolution(c_i::Expression, c_j::Expression)
+    for d_i in disjuncts(c_i)
+        for d_j in disjuncts(c_j)
+            if (d_i == Expression("~", d_j) || Expression("~", d_i) == d_j)
+                return pl_binary_resolution(associate("|", Tuple(removeall(disjuncts(c_i), d_i))),
+                                            associate("|", Tuple(removeall(disjuncts(c_j), d_j))));
+            end
+        end
+    end
+    return associate("|", Tuple(d for d in unique(vcat(disjuncts(c_i), disjuncts(c_j))) if (d != Expression("FALSE"))));
+end
+
+"""
+    backjump(symbols, model, G, dl)
+
+Undo the assignments made above the decision level dl, which become unassigned again.
+"""
+function backjump(symbols::Set{Expression}, model::Dict, G::ImplicationGraph, dl::Int64)
+    local delete = [node for (node, (value, level)) in G.nodes if (level > dl)];
+    for node in delete
+        remove_node!(G, node);
+        delete!(model, node);
+        push!(symbols, node);
+    end
+    nothing;
 end
 
 """
