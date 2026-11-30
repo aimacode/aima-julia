@@ -72,3 +72,29 @@ println("qlearning_agent.Q[((2, 1), (1, 0))] expected (0.1): ", qlearning_agent.
 @test (qlearning_agent.Q[((1, 2), (-1, 0))] <= 0.5);
 println("qlearning_agent.Q[((1, 2), (-1, 0))] expected (-0.1): ", qlearning_agent.Q[((1, 2), (-1, 0))]);
 
+
+# The following tests are ported from the aima-python tests of reinforcement_learning.py
+
+using Random;
+
+# [Section 22.2.1] direct utility estimation
+let rng = MersenneTwister(1), due_agent = PassiveDUEAgentProgram(policy, aima.sequential_decision_environment)
+    for i in 1:200
+        run_single_trial(due_agent, aima.sequential_decision_environment, rng=rng);
+        estimate_U(due_agent);
+    end
+    @test due_agent.U[(1, 1)] > 0.15;
+    @test due_agent.U[(2, 1)] > 0.15;
+    @test due_agent.U[(1, 2)] > 0;
+    @test due_agent.U[(3, 4)] == 1.0;
+end
+
+# [Section 22.3.3] SARSA
+let rng = MersenneTwister(1), sarsa_agent = SARSALearningAgentProgram(aima.sequential_decision_environment, 5, 2,
+                                                                    alpha=(n -> 60 / (59 + n)))
+    for i in 1:200
+        run_single_trial(sarsa_agent, aima.sequential_decision_environment, rng=rng);
+    end
+    @test sarsa_agent.Q[((2, 1), (1, 0))] >= -0.5;
+    @test sarsa_agent.Q[((1, 2), (-1, 0))] <= 0.5;
+end
