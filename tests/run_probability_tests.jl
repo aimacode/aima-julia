@@ -319,3 +319,151 @@ let make_agent = (cost -> InformationGatheringAgentProgram(aima.burglary_network
     # an observation that costs more than it is worth is not requested
     @test execute(make_agent(1000.0), Dict()) == "Ignore";
 end
+
+# The following tests are ported from the aima-python tests of probability.py
+
+let P = JointProbabilityDistribution(["X", "Y"])
+    P[(0, 0)], P[(0, 1)], P[(1, 1)], P[(1, 0)] = 0.25, 0.25, 0.25, 0.25;
+    @test show_approximation(enumerate_joint_ask("X", Dict("Y"=>1), P)) == "0: 0.5, 1: 0.5";
+    @test is_independent(["X", "Y"], P);
+    @test length(gen_possible_events(["X", "Y"], P)) == 4;
+    P[(0, 0)], P[(0, 1)], P[(1, 1)], P[(1, 0)] = 0.25, 0.5, 0.125, 0.125;
+    @test !is_independent(["X", "Y"], P);
+end
+
+@test gaussian_probability(Dict("sigma"=>0.5, "b"=>1, "a"=>Dict("h"=>0.5)), Dict("h"=>0.6), 1) ≈ 0.6664492057835993;
+@test gaussian_probability(Dict("sigma"=>0.5, "b"=>1, "a"=>Dict("h1"=>0.5, "h2"=>1.5)), Dict("h1"=>0.6, "h2"=>0.3), 1) ≈ 0.2590351913317835;
+@test logistic_probability(Dict("mu"=>0.5, "sigma"=>0.1), Dict("h"=>0.6), true) ≈ 0.16857376940725355;
+@test logistic_probability(Dict("mu"=>0.5, "sigma"=>0.1), Dict("h"=>0.6), false) ≈ 0.8314262305927465;
+
+let node = ContinuousBayesianNetworkNode("Cost", "Subsidy", "Harvest",
+                                        Dict(true=>Dict("sigma"=>0.5, "b"=>1, "a"=>Dict("Harvest"=>0.5)),
+                                            false=>Dict("sigma"=>0.6, "b"=>1, "a"=>Dict("Harvest"=>0.1))), "c")
+    @test continuous_probability(node, 1, Dict("Harvest"=>0.6), Dict("Subsidy"=>true)) ≈ 0.6664492057835993;
+    @test node.parents == ["Subsidy", "Harvest"];
+end
+
+# [Equation 14.11] the Viterbi algorithm on the umbrella world
+let umbrella_hmm = HiddenMarkovModel([[0.7, 0.3], [0.3, 0.7]], [[0.9, 0.2], [0.1, 0.8]])
+    local ml_path, ml_probabilities = viterbi(umbrella_hmm, [true, true, false, true, true]);
+    @test ml_path == [true, true, false, true, true];
+    @test round.(ml_probabilities, digits=4) == [0.8182, 0.5155, 0.1237, 0.0334, 0.0210];
+    ml_path, ml_probabilities = viterbi(umbrella_hmm, [true, false, true, false, true]);
+    @test ml_path == [true, false, false, false, true];
+    @test round.(ml_probabilities, digits=4) == [0.8182, 0.1964, 0.0275, 0.0154, 0.0042];
+end
+
+# [Section 20.3.3] the Baum-Welch algorithm never decreases the log likelihood of the observations
+let umbrella_hmm = HiddenMarkovModel([[0.7, 0.3], [0.3, 0.7]], [[0.9, 0.2], [0.1, 0.8]]),
+    observations = [true, true, false, true, true, false, false, false, true, false, true, true]
+    local log_likelihood = function(hmm, obs)
+        local A = permutedims(reduce(hcat, hmm.transition_model));
+        local B = [e ? hmm.sensor_model[1] : hmm.sensor_model[2] for e in obs];
+        local alpha = hmm.prior .* B[1];
+        local ll = log(sum(alpha));
+        alpha = alpha ./ sum(alpha);
+        for t in 2:length(obs)
+            alpha = B[t] .* vec(permutedims(alpha) * A);
+            ll = ll + log(sum(alpha));
+            alpha = alpha ./ sum(alpha);
+        end
+        return ll;
+    end
+    local lls = [log_likelihood(baum_welch(umbrella_hmm, observations, iterations=k), observations) for k in (1, 2, 5, 10, 20)];
+    @test all(lls[i + 1] >= lls[i] - 1e-9 for i in 1:(length(lls) - 1));
+    @test last(lls) >= log_likelihood(umbrella_hmm, observations) - 1e-9;
+    local learned = baum_welch(umbrella_hmm, observations, iterations=20);
+    @test all(isapprox(sum(row), 1.0) for row in learned.transition_model);
+    @test isapprox(sum(learned.prior), 1.0);
+    @test all(isapprox.(learned.sensor_model[1] .+ learned.sensor_model[2], 1.0));
+end
+
+# [Section 14.4] the 1-D random walk: prior N(0, 1), transition variance 2, sensor variance 1, z = 2.5
+let kf = KalmanFilter([1], [1], [2], [1])
+    local (mean, cov), = kalman_filter(kf, [0], [1;;], [2.5]);
+    @test isapprox(mean[1], 1.875) && isapprox(cov[1, 1], 0.75);
+    # the constant-velocity model: from increasing positions the filter infers a positive velocity
+    kf = KalmanFilter([1 1; 0 1], [1 0], [0.01 0; 0 0.01], [1;;]);
+    local estimates = kalman_filter(kf, [0, 0], [1 0; 0 1], [1, 2, 3, 4, 5]);
+    @test length(estimates) == 5 && last(estimates)[1][2] > 0 && size(last(estimates)[2]) == (2, 2);
+    # with unit variances the filtered variance converges to (sqrt(5) - 1) / 2
+    kf = KalmanFilter([1], [1], [1], [1]);
+    @test isapprox(last(kalman_filter(kf, [0], [1;;], zeros(60)))[2][1, 1], (sqrt(5) - 1) / 2, atol=1e-6);
+end
+
+# [Section 14.5] the umbrella world as a dynamic Bayesian network
+let umbrella_dbn = DynamicBayesianNetwork([("Rain", "", 0.5)],
+                                        [("Rain", "Rain_prev", Dict(true=>0.7, false=>0.3))],
+                                        [("Umbrella", "Rain", Dict(true=>0.9, false=>0.2))]),
+    umbrella_hmm = HiddenMarkovModel([[0.7, 0.3], [0.3, 0.7]], [[0.9, 0.2], [0.1, 0.8]])
+    @test unroll(umbrella_dbn, 2).variables == ["Rain_0", "Rain_1", "Umbrella_1", "Rain_2", "Umbrella_2"];
+    @test isapprox(filter(umbrella_dbn, [Dict("Umbrella"=>true)], "Rain")[true], 0.8182, atol=1e-4);
+    @test isapprox(filter(umbrella_dbn, [Dict("Umbrella"=>true), Dict("Umbrella"=>true)], "Rain")[true], 0.8834, atol=1e-4);
+    local fv = umbrella_hmm.prior;
+    for e in [true, true, false, true, true]
+        fv = aima.forward(umbrella_hmm, fv, e);
+    end
+    local belief = filter(umbrella_dbn, [Dict("Umbrella"=>e) for e in [true, true, false, true, true]], "Rain", infer=enumeration_ask);
+    @test isapprox(belief[true], fv[1]) && isapprox(belief[true], 0.8673, atol=1e-4);
+end
+
+# a multi-valued network: both exact inference algorithms give P(Rain | Traffic = high)
+let net = DiscreteBayesianNetwork([("Rain", "", ["none", "light", "heavy"], Dict(()=>[0.6, 0.3, 0.1])),
+                                    ("Traffic", "Rain", ["low", "high"], Dict(("none",)=>[0.9, 0.1], ("light",)=>[0.6, 0.4],
+                                                                            ("heavy",)=>[0.2, 0.8]))])
+    for ask in (enumeration_ask, elimination_ask)
+        local q = ask("Rain", Dict("Traffic"=>"high"), net);
+        @test isapprox(q["none"], 0.06 / 0.26) && isapprox(q["light"], 0.12 / 0.26) && isapprox(q["heavy"], 0.08 / 0.26);
+    end
+end
+
+let net = read_bif("""
+    network n { }
+    variable A { type discrete [ 2 ] { yes, no }; }
+    variable B { type discrete [ 3 ] { lo, mid, hi }; }
+    probability ( A ) { table 0.3, 0.7; }
+    probability ( B | A ) {
+      (yes) 0.2, 0.3, 0.5;
+      (no)  0.1, 0.1, 0.8;
+    }
+    """)
+    @test Set(net.variables) == Set(["A", "B"]);
+    @test variable_values(net, "B") == ["lo", "mid", "hi"];
+    @test variable_node(net, "B").parents == ["A"];
+    @test probability(variable_node(net, "A"), "yes", Dict()) == 0.3;
+    @test probability(variable_node(net, "B"), "hi", Dict("A"=>"no")) == 0.8;
+end
+
+let net = insurance("./aima-data/insurance.bif")
+    @test length(net.variables) == 27;
+    @test variable_values(net, "Age") == ["Adolescent", "Adult", "Senior"];
+    local age = elimination_ask("Age", Dict(), net);
+    @test round.((age["Adolescent"], age["Adult"], age["Senior"]), digits=3) == (0.2, 0.6, 0.2);
+end
+
+# a decision network whose outcome variable is Alarm, with the utility -100 for an alarm
+let dn = DecisionNetwork(aima.burglary_network, "Alarm", enumeration_ask, ((a, s) -> s ? -100.0 : 0.0))
+    @test best_action(dn) == "Alarm";
+    @test isapprox(get_expected_utility(dn, "Alarm", Dict("Burglary"=>true)), -100.0 * enumeration_ask("Alarm", Dict("Burglary"=>true), aima.burglary_network)[true]);
+end
+
+# [Figure 25.10] the Monte Carlo localization on a continuous map with a central obstacle
+let rng = MersenneTwister(7), m = ContinuousMonteCarloLocalizationMap(10, 10, obstacles=[(4, 4, 6, 6)], rng=rng)
+    @test ray_cast(m, 0, (2.0, 2.0, 0.0)) == 8.0;
+    @test ray_cast(m, 1, (2.0, 2.0, 0.0)) == 8.0;
+    @test ray_cast(m, 2, (2.0, 2.0, 0.0)) == 2.0;
+    @test ray_cast(m, 3, (2.0, 2.0, 0.0)) == 2.0;
+    @test ray_cast(m, 0, (1.0, 5.0, 0.0)) == 3.0;
+    @test in_free_space(m, 2, 2) && !in_free_space(m, 5, 5);
+    @test all(in_free_space(m, sample(m)[1:2]...) for _ in 1:100);
+    local z = [ray_cast(m, s, (2.0, 2.0, 0.0)) for s in 0:3];
+    local motion = (k, v, w) -> (k[1] + 0.1 * randn(rng), k[2] + 0.1 * randn(rng), mod(k[3] + 0.05 * randn(rng), 2 * pi));
+    local sensor = (observed, expected) -> (expected == Inf) ? 1e-6 : exp(-((observed - expected)^2) / (2 * 0.5^2)) + 1e-6;
+    local N = 2000;
+    local S = monte_carlo_localization(Dict("v"=>0, "w"=>0), z, N, motion, sensor, m, rng=rng);
+    for _ in 1:5
+        S = monte_carlo_localization(Dict("v"=>0, "w"=>0), z, N, motion, sensor, m, S, rng=rng);
+    end
+    @test length(S) == N;
+    @test count(s -> hypot(s[1] - 2, s[2] - 2) < 1.5, S) > N / 2;
+end
