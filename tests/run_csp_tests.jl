@@ -193,3 +193,14 @@ kakuro = Kakuro(aima.kakuro2);
 @test complete_and_consistent(kakuro, ac_solver(kakuro));
 
 @test complete_and_consistent(Kakuro(aima.kakuro1), ac_solver(Kakuro(aima.kakuro1)));
+
+# The map coloring as a SAT problem, ported from the aima-python tests of logic.py
+let model = dpll_satisfiable(aima.australia_sat)
+    @test !(model === false);
+    local color = Dict(r=>first(c for c in ["R", "G", "B"] if get(model, expr(string(r, "_", c)), false))
+                        for r in ["WA", "NT", "SA", "Q", "NSW", "V", "T"]);
+    @test all(color[a] != color[b] for (a, b) in [("SA", "WA"), ("SA", "NT"), ("SA", "Q"), ("SA", "NSW"), ("SA", "V"),
+                                                    ("NT", "WA"), ("NT", "Q"), ("NSW", "Q"), ("NSW", "V")]);
+    @test !(cdcl_satisfiable(MapColoringSAT(["R", "G", "B", "Y"], aima.parse_neighbors("A: B C D; B: C D; C: D"))) === false);
+    @test cdcl_satisfiable(MapColoringSAT(["R", "G", "B"], aima.parse_neighbors("A: B C D; B: C D; C: D"))) === false;
+end

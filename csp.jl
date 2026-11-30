@@ -18,7 +18,7 @@ export ConstantFunctionDict, CSPDict, CSP, NQueensCSP, SudokuCSP, ZebraCSP,
     sum_constraint, is_constraint, ne_constraint, no_heuristic, sat_up,
     ACSolver, GAC, new_to_do, any_holds, domain_splitting, partition_domain,
     ACSearchSolver, ac_solver, ac_search_solver,
-    Crossword, crossword_cell, Kakuro, kakuro_cell;
+    Crossword, crossword_cell, Kakuro, kakuro_cell, MapColoringSAT;
 
 #Constraint Satisfaction Problems (CSP)
 
@@ -1745,3 +1745,28 @@ send_more_money = NaryCSP(Dict("S" => Set(1:9), "M" => Set(1:9),
                             Constraint(("E", "O", "N", "C2", "C3"), (e, o, n, c2, c3) -> (c2 + e + o == n + 10 * c3)),
                             Constraint(("S", "M", "O", "C3", "C4"), (s, m, o, c3, c4) -> (c3 + s + m == o + 10 * c4)),
                             Constraint(("M", "C4"), ==)]);
+
+"""
+    MapColoringSAT(colors::AbstractVector, neighbors::Union{String, Dict})
+
+Return the propositional sentence (in CNF) of the coloring of the map 'neighbors' (as for
+MapColoringCSP) with 'colors': the symbol <region>_<color> is true when the region has the color,
+each region has one color and no two neighbors have the same color.
+"""
+function MapColoringSAT(colors::AbstractVector, neighbors::Union{String, Dict})
+    local adjacency = (neighbors isa String) ? parse_neighbors(neighbors) : neighbors;
+    local clauses = [];
+    for region in sort(collect(keys(adjacency)))
+        local clause = [expr(string(region, "_", c)) for c in colors];
+        push!(clauses, clause);
+        for i in 1:length(clause), j in (i + 1):length(clause)
+            push!(clauses, [expr(string("~", region, "_", colors[i])), expr(string("~", region, "_", colors[j]))]);
+        end
+        for other in sort(unique(adjacency[region])), c in colors
+            push!(clauses, [expr(string("~", region, "_", c)), expr(string("~", other, "_", c))]);
+        end
+    end
+    return associate("&", Tuple(associate("|", Tuple(c)) for c in clauses));
+end
+
+australia_sat = MapColoringSAT(["R", "G", "B"], "SA: WA NT Q NSW V; NT: WA Q; NSW: Q V; T: ");
