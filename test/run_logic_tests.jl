@@ -468,3 +468,76 @@ let kb = WumpusKnowledgeBase(2)
     add_temporal_sentences(kb, 1);
     @test ask_if_true(kb, facing_east(1)) && ask_if_true(kb, have_arrow(1)) && !ask_if_true(kb, facing_north(1));
 end
+
+# [Figure 7.1] a knowledge-based agent tells its knowledge base the percepts and asks it for the actions
+let kb = FirstOrderLogicKnowledgeBase(map(expr, ["Percept(Dirty, t) ==> ShouldDo(Suck, t)",
+                                                "Percept(Clean, t) ==> ShouldDo(Right, t)"])),
+    program = KnowledgeBaseAgentProgram(kb)
+    @test execute(program, expr("Dirty")) == expr("Suck");
+    @test execute(program, expr("Clean")) == expr("Right");
+    @test program.t == 2 && expr("Did(Suck, 0)") in kb.clauses && expr("Percept(Clean, 1)") in kb.clauses;
+end
+
+# [Figure 7.12] propositional resolution on the wumpus world knowledge base of Fig. 7.4
+@test pl_resolution(kb_wumpus, expr("~P11"));
+@test pl_resolution(kb_wumpus, expr("~P12"));
+@test pl_resolution(kb_wumpus, expr("P22 | P31"));
+@test !pl_resolution(kb_wumpus, expr("P22"));
+@test !pl_resolution(PropositionalKnowledgeBase(expr("A | B")), expr("A"));
+
+# [Figure 9.3] forward chaining derives Criminal(West) (section 9.3.1) and the facts of the rabbits
+fol_fc_ask_query(q::Expression, kb::FirstOrderLogicKnowledgeBase) =
+    sort([Dict(k=>v for (k, v) in answer if (k in variables(q))) for answer in fol_fc_ask(kb, q)], by=repr);
+
+@test fol_fc_ask_query(expr("Criminal(x)"), aima.crime_kb) == [Dict(expr("x")=>expr("West"))];
+@test fol_fc_ask_query(expr("Hostile(x)"), aima.crime_kb) == [Dict(expr("x")=>expr("Nono"))];
+@test fol_fc_ask_query(expr("Farmer(x)"), aima.test_fol_kb) == [Dict(expr("x")=>expr("Mac"))];
+@test fol_fc_ask_query(expr("Human(x)"), aima.test_fol_kb) == [Dict(expr("x")=>expr("Mac")), Dict(expr("x")=>expr("MrsMac"))];
+@test fol_fc_ask_query(expr("Rabbit(x)"), aima.test_fol_kb) == [Dict(expr("x")=>expr("MrsRabbit")), Dict(expr("x")=>expr("Pete"))];
+@test isempty(fol_fc_ask(aima.crime_kb, expr("Criminal(Nono)")));
+# the knowledge base is not changed by forward chaining
+@test length(aima.crime_kb.clauses) == 8;
+
+# [Figure 9.8] append called with a continuation for each solution of Append([1, 2], [3], z)
+let z = LogicVariable(), solutions = []
+    append(prolog_list([1, 2]), prolog_list([3]), z, () -> push!(solutions, resolve_term(z)));
+    @test solutions == [[1, 2, 3]];
+    local x, y, splits = LogicVariable(), LogicVariable(), [];
+    append(x, y, prolog_list([1, 2]), () -> push!(splits, (resolve_term(x), resolve_term(y))));
+    @test splits == [([], [1, 2]), ([1], [2]), ([1, 2], [])];
+end
+
+# [Section 9.5.1] the conversion to CNF of "everyone who loves all animals is loved by someone",
+# where F1 and F2 are the Skolem functions F and G of the book
+let cnf = fol_to_conjunctive_normal_form(expr("All(x, All(y, Animal(y) ==> Loves(x, y)) ==> Exists(y, Loves(y, x)))"))
+    @test Set(canonical_clause(c) for c in conjuncts(cnf)) ==
+            Set(canonical_clause(expr(c)) for c in ["Animal(F1(x)) | Loves(F2(x), x)", "~Loves(x, F1(x)) | Loves(F2(x), x)"]);
+end
+
+@test fol_to_conjunctive_normal_form(expr("Exists(x, P(x))")) == expr("P(F1)");
+@test fol_to_conjunctive_normal_form(expr("~All(x, P(x) | Q(x))")) == expr("~P(F1) & ~Q(F1)");
+
+# [Section 9.5.6] subsumption: P(x) subsumes P(A) and P(A) | Q(B), but not Q(A)
+@test subsumes(expr("P(x)"), expr("P(A)")) && subsumes(expr("P(x)"), expr("P(A) | Q(B)"));
+@test !subsumes(expr("P(A)"), expr("P(x)")) && !subsumes(expr("P(x)"), expr("Q(A)"));
+@test !subsumes(expr("P(x) | Q(x)"), expr("P(A) | Q(B)")) && subsumes(expr("P(x) | Q(y)"), expr("P(A) | Q(B)"));
+@test subsumption(map(expr, ["P(A) | Q(B)", "P(x)", "Q(A)", "P(A)"])) == map(expr, ["P(x)", "Q(A)"]);
+
+# [Figure 7.20] the hybrid wumpus agent: routes, shots and a whole run in a 2x2 cave
+let all_squares = [(1, 1), (2, 1), (1, 2), (2, 2)]
+    @test plan_route((1, 1, "RIGHT"), [(2, 1)], all_squares, 2) == ["Forward"];
+    @test length(plan_route((1, 1, "RIGHT"), [(1, 2)], all_squares, 2)) == 2;
+    @test plan_route((1, 1, "RIGHT"), [(2, 2)], [(1, 1)], 2) == String[];
+    local shot = plan_shot((1, 1, "RIGHT"), [(2, 2)], all_squares, 2);
+    @test last(shot) == "Shoot" && length(shot) == 3;
+    @test plan_shot((1, 1, "RIGHT"), [(2, 1)], all_squares, 2) == ["Shoot"];
+end
+
+# the agent finds the gold in [2, 1], next to the wumpus in [2, 2], takes it home and climbs out
+let env = WumpusEnvironment(dimrow=2, wumpus=(2, 2), gold=(2, 1), pits=[]),
+    explorer = Explorer(HybridWumpusAgentProgram(2))
+    add_object(env, explorer);
+    run(env, steps=10);
+    @test is_done(env) && explorer.alive && any(x -> x isa Gold, explorer.holding);
+    @test explorer.performance == 1000 - 6;
+end
