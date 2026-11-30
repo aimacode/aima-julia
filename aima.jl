@@ -28,6 +28,8 @@ include("mdp.jl");
 
 include("learning.jl");
 
+include("deep_learning.jl");
+
 include("kl.jl");
 
 include("rl.jl");
