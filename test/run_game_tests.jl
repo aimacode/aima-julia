@@ -147,3 +147,30 @@ let bg = BackgammonGame()
     @test checkers_at_home(bg, next.board, "W") == 5;
     @test is_point_open(bg, "W", Dict("W"=>0, "B"=>1)) && !is_point_open(bg, "W", Dict("W"=>0, "B"=>2));
 end
+
+# [Section 5.1] a game is defined by implementing the methods of AbstractGame: here the take-away game,
+# where the players take 1 or 2 of the stones in turn and the one who takes the last stone wins;
+# the state is the string "<stones>,<player to move>"
+struct TakeAwayGame <: AbstractGame
+    initial::String
+end
+
+take_away_stones(state::String) = parse(Int64, split(state, ",")[1]);
+aima.to_move(game::TakeAwayGame, state::String) = String(split(state, ",")[2]);
+aima.actions(game::TakeAwayGame, state::String) = [string(k) for k in 1:min(2, take_away_stones(state))];
+aima.result(game::TakeAwayGame, state::String, move::String) =
+    string(take_away_stones(state) - parse(Int64, move), ",", (aima.to_move(game, state) == "MAX") ? "MIN" : "MAX");
+aima.terminal_test(game::TakeAwayGame, state::String) = (take_away_stones(state) == 0);
+# when no stone is left, the player to move has lost
+aima.utility(game::TakeAwayGame, state::String, player::String) =
+    (take_away_stones(state) == 0) ? ((aima.to_move(game, state) == player) ? -1 : 1) : 0;
+
+let game = TakeAwayGame("4,MAX")
+    @test game isa AbstractGame;
+    # from 4 stones MAX takes 1 and leaves a multiple of 3, a lost position for MIN
+    @test minimax_decision("4,MAX", game) == "1" && alphabeta_full_search("4,MAX", game) == "1";
+    @test minimax_decision("5,MAX", game) == "2";
+    @test play_game(game, alphabeta_player, alphabeta_player) == 1;
+    # from 3 stones every move loses
+    @test play_game(TakeAwayGame("3,MAX"), alphabeta_player, alphabeta_player) == -1;
+end
