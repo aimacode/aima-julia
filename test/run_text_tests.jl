@@ -257,3 +257,17 @@ check_query(uc,
             [(0.1458, "aima-data/MAN/pine.txt"),
             (0.1162, "aima-data/MAN/jar.txt")]);
 
+
+# an information retrieval system on two documents: the score of a word in a document is
+# log(1 + count) / log(1 + length of the document), and "the", "a" and "of" are stop words
+let irs = InformationRetrievalSystem()
+    aima.index_document(irs, "The cat\nthe cat sat on the mat", "d1");
+    aima.index_document(irs, "Dogs\ndogs chase a cat", "d2");
+    @test length(irs.documents) == 2 && irs.documents[1].title == "The cat" && irs.documents[2].number_of_words == 5;
+    @test !haskey(irs.index, "the") && irs.index["cat"] == Dict(1=>2, 2=>1);
+    local results = execute_query(irs, "cat");
+    @test [id for (score, id) in results] == [1, 2];
+    @test results[1][1] ≈ log(3) / log(9) && results[2][1] ≈ log(2) / log(6);
+    @test execute_query(irs, "dogs") == [(log(3) / log(6), 2)];
+    @test execute_query(irs, "cat", n=1) == [(log(3) / log(9), 1)];
+end
