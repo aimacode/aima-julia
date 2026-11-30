@@ -1,6 +1,8 @@
 
 export PassiveADPAgentMDP, PassiveADPAgentProgram,
-        PassiveTDAgentProgram, QLearningAgentProgram;
+        PassiveTDAgentProgram, QLearningAgentProgram,
+        PassiveDUEAgentProgram, estimate_U, SARSALearningAgentProgram,
+        take_single_action, run_single_trial;
 
 #=
 
@@ -332,8 +334,8 @@ end
 Return the next state by choosing a weighted sample of the resulting states for
 taking the action 'action' in state 'state'.
 """
-function take_single_action(mdp::T, state, action) where {T <: AbstractMarkovDecisionProcess}
-    local x::Float64 = rand(RandomDeviceInstance);
+function take_single_action(mdp::T, state, action; rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractMarkovDecisionProcess}
+    local x::Float64 = rand(rng);
     local cumulative_probability::Float64 = 0.0;
     for (p, state_p) in transition_model(mdp, state, action)
         cumulative_probability = cumulative_probability + p;
@@ -350,7 +352,7 @@ end
 
 The agent program 'ap' executes a trial in the environment represented by the MDP 'mdp'.
 """
-function run_single_trial(ap::T1, mdp::T2) where {T1 <: AgentProgram, T2 <: AbstractMarkovDecisionProcess}
+function run_single_trial(ap::T1, mdp::T2; rng::AbstractRNG=RandomDeviceInstance) where {T1 <: AgentProgram, T2 <: AbstractMarkovDecisionProcess}
     current_state = mdp.initial;
     while (true)
         local current_reward::Float64 = reward(mdp, current_state);
@@ -359,8 +361,111 @@ function run_single_trial(ap::T1, mdp::T2) where {T1 <: AgentProgram, T2 <: Abst
         if (typeof(next_action) <: Nothing)
             break;
         end
-        current_state = take_single_action(mdp, current_state, next_action);
+        current_state = take_single_action(mdp, current_state, next_action, rng=rng);
     end
     return nothing;
 end
 
+
+#=
+
+    PassiveDUEAgentProgram is a passive reinforcement learning agent that follows the fixed policy
+
+    'pi' and learns the utilities by direct utility estimation (section 22.2.1): the utility of a
+
+    state is the average of the rewards-to-go observed from it at the end of each trial.
+
+=#
+mutable struct PassiveDUEAgentProgram <: AgentProgram
+    state
+    action
+    U::Dict
+    pi::Dict
+    terminal_states::Set
+    s_history::AbstractVector
+    r_history::AbstractVector
+
+    function PassiveDUEAgentProgram(pi::Dict, mdp::T) where {T <: AbstractMarkovDecisionProcess}
+        return new(nothing, nothing, Dict(), pi, mdp.terminal_states, [], []);
+    end
+end
+
+function execute(pdueap::PassiveDUEAgentProgram, percept::Tuple{Any, Any})
+    s_prime, r_prime = percept;
+    push!(pdueap.s_history, s_prime);
+    push!(pdueap.r_history, r_prime);
+    if (s_prime in pdueap.terminal_states)
+        pdueap.state, pdueap.action = nothing, nothing;
+    else
+        pdueap.state, pdueap.action = s_prime, pdueap.pi[s_prime];
+    end
+    return pdueap.action;
+end
+
+update_state(pdueap::PassiveDUEAgentProgram, percept::Tuple{Any, Any}) = percept;
+
+"""
+    estimate_U(pdueap::PassiveDUEAgentProgram)
+
+Update the utilities with the trial just ended: average the rewards-to-go observed from each
+visited state, then average them with the previous estimates, and clear the history of the trial.
+"""
+function estimate_U(pdueap::PassiveDUEAgentProgram)
+    if (!(pdueap.action === nothing))
+        error("estimate_U(): the trial has not reached a terminal state!");
+    end
+    local rewards_to_go = Dict();
+    for (i, s) in enumerate(pdueap.s_history)
+        push!(get!(rewards_to_go, s, []), sum(pdueap.r_history[i:end]));
+    end
+    pdueap.s_history, pdueap.r_history = [], [];
+    for (s, v) in rewards_to_go
+        local u = sum(v) / length(v);
+        pdueap.U[s] = haskey(pdueap.U, s) ? (pdueap.U[s] + u) / 2 : u;
+    end
+    return pdueap.U;
+end
+
+#=
+
+    SARSALearningAgentProgram is the on-policy temporal-difference control agent SARSA (section 22.3.3):
+
+    it explores as the Q-learning agent, but its update bootstraps on the Q-value of the action that
+
+    it actually takes in the next state instead of the best one.
+
+=#
+mutable struct SARSALearningAgentProgram <: AgentProgram
+    q::QLearningAgentProgram
+
+    function SARSALearningAgentProgram(mdp::T, N_e::Int64, R_plus::Number; alpha::Union{Nothing, Function}=nothing) where {T <: AbstractMarkovDecisionProcess}
+        return new(QLearningAgentProgram(mdp, N_e, R_plus, alpha=alpha));
+    end
+end
+
+function Base.getproperty(sap::SARSALearningAgentProgram, name::Symbol)
+    return (name == :q) ? getfield(sap, :q) : getproperty(getfield(sap, :q), name);
+end
+
+function execute(sap::SARSALearningAgentProgram, percept::Tuple{Any, Any})
+    local q = sap.q;
+    s_prime, r_prime = percept;
+    # choose the next action by the exploration policy of the Q-learning agent
+    local a_prime = argmax(collect(actions(q, s_prime)),
+                            (a -> q.f(q, get!(q.Q, (s_prime, a), 0.0), get!(q.N_sa, (s_prime, a), 0))));
+    if (!(q.state === nothing))
+        if (q.state in q.terminal_states)
+            q.Q[(q.state, nothing)] = q.reward;
+        end
+        q.N_sa[(q.state, q.action)] = get!(q.N_sa, (q.state, q.action), 0) + 1;
+        local current = get!(q.Q, (q.state, q.action), 0.0);
+        q.Q[(q.state, q.action)] = current + q.alpha(q.N_sa[(q.state, q.action)]) *
+                                    (q.reward + q.gamma * get!(q.Q, (s_prime, a_prime), 0.0) - current);
+    end
+    if (!(q.state === nothing) && (q.state in q.terminal_states))
+        q.state, q.action, q.reward = nothing, nothing, nothing;
+    else
+        q.state, q.action, q.reward = s_prime, a_prime, r_prime;
+    end
+    return q.action;
+end
