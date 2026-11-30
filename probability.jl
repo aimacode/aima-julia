@@ -2,7 +2,7 @@
 using Random
 using LinearAlgebra
 
-import Base: getindex, setindex!, values;
+import Base: getindex, setindex!, values, filter;
 import LinearAlgebra: normalize;
 
 export getindex, setindex!, values,
@@ -19,7 +19,15 @@ export getindex, setindex!, values,
         HiddenMarkovModel, sensor_distribution, forward_backward,
         fixed_lag_smoothing, particle_filtering,
         MonteCarloLocalizationMap, ray_cast, monte_carlo_localization,
-        burglary_network, sprinkler_network, weighted_sample;
+        burglary_network, sprinkler_network, weighted_sample,
+        is_independent, gen_possible_events,
+        AbstractBayesianNetwork, DiscreteBayesianNetworkNode, DiscreteBayesianNetwork, read_bif, insurance,
+        gaussian_probability, logistic_probability, ContinuousBayesianNetworkNode, continuous_probability,
+        DecisionNetwork, get_utility, get_expected_utility,
+        forward, backward, viterbi, baum_welch,
+        KalmanFilter, predict, update, filter, kalman_filter,
+        DynamicBayesianNetwork, unroll,
+        ContinuousMonteCarloLocalizationMap, in_free_space;
 
 
 #=
@@ -313,7 +321,9 @@ end
     BayesianNetwork is a Bayesian network that contains only boolean variable nodes.
 
 =#
-struct BayesianNetwork
+abstract type AbstractBayesianNetwork end;
+
+struct BayesianNetwork <: AbstractBayesianNetwork
     variables::AbstractVector
     nodes::Array{BayesianNetworkNode, 1}
 
@@ -365,6 +375,153 @@ function variable_values(bn::BayesianNetwork, variable::String)
     return (true, false);
 end
 
+#=
+
+    DiscreteBayesianNetworkNode is a node of a Bayesian network whose variable takes the values
+
+    in 'values', not only true and false. The conditional probability table 'cpt' maps each tuple
+
+    of the values of the parents (in the order of 'parents', the empty tuple for a root node) to
+
+    the probabilities of the values, either an array in the order of 'values' or a Dict.
+
+=#
+struct DiscreteBayesianNetworkNode
+    variable::String
+    parents::Array{String, 1}
+    values::AbstractVector
+    cpt::Dict
+    children::AbstractVector
+
+    function DiscreteBayesianNetworkNode(X::String, parents::Union{String, AbstractVector}, values::AbstractVector, cpt::Dict)
+        local parents_array::Array{String, 1} = (parents isa String) ? map(String, split(parents)) : map(String, parents);
+        local table::Dict = Dict();
+        for (key, distribution) in cpt
+            local k = (key isa Tuple) ? key : (key,);
+            if (length(k) != length(parents_array))
+                error("DiscreteBayesianNetworkNode(): The length of ", k, " and ", parents_array, " do not match!");
+            end
+            table[k] = (distribution isa Dict) ? distribution : Dict(zip(values, distribution));
+        end
+        return new(X, parents_array, collect(values), table, []);
+    end
+end
+
+function probability(node::DiscreteBayesianNetworkNode, value, event::Dict)
+    return node.cpt[event_values(event, node.parents)][value];
+end
+
+#=
+
+    DiscreteBayesianNetwork is a Bayesian network of DiscreteBayesianNetworkNodes, on which
+
+    enumeration_ask() and elimination_ask() work as on the boolean BayesianNetwork.
+
+=#
+struct DiscreteBayesianNetwork <: AbstractBayesianNetwork
+    variables::AbstractVector
+    nodes::Array{DiscreteBayesianNetworkNode, 1}
+
+    function DiscreteBayesianNetwork(node_specifications::AbstractVector=[])
+        local bn = new([], Array{DiscreteBayesianNetworkNode, 1}());
+        for node_specification in node_specifications
+            add_node(bn, node_specification);
+        end
+        return bn;
+    end
+end
+
+function add_node(bn::DiscreteBayesianNetwork, ns::Union{Tuple, DiscreteBayesianNetworkNode})
+    local node = (ns isa DiscreteBayesianNetworkNode) ? ns : DiscreteBayesianNetworkNode(ns...);
+    if (node.variable in bn.variables)
+        error("add_node(): The node's variable '", node.variable, "' already exists in the Bayesian network!");
+    end
+    if (!all((parent in bn.variables) for parent in node.parents))
+        error("add_node(): Detected a parent node that doesn't exist in the Bayesian network!");
+    end
+    push!(bn.nodes, node);
+    push!(bn.variables, node.variable);
+    for parent in node.parents
+        push!(variable_node(bn, parent).children, node);
+    end
+    nothing;
+end
+
+function variable_node(bn::DiscreteBayesianNetwork, v::String)
+    for node in bn.nodes
+        if (node.variable == v)
+            return node;
+        end
+    end
+    error("variable_node(): Could not find node with variable '", v, "'!");
+end
+
+variable_values(bn::DiscreteBayesianNetwork, variable::String) = variable_node(bn, variable).values;
+
+"""
+    read_bif(text::String)
+
+Parse the Bayesian network written in the BIF (Bayesian Interchange Format) text 'text', the
+format of the Bayesian Network Repository, into a DiscreteBayesianNetwork.
+"""
+function read_bif(text::String)
+    local domains = Dict{String, Vector{String}}();
+    for m in eachmatch(r"variable\s+(\w+)\s*\{[^}]*?\{([^}]*)\}", text)
+        domains[m.captures[1]] = [String(strip(v)) for v in split(m.captures[2], ",") if (!isempty(strip(v)))];
+    end
+    local names = String[];
+    local specs = Dict{String, Tuple}();
+    for m in eachmatch(r"probability\s*\(\s*([^)]*?)\s*\)\s*\{(.*?)\}"s, text)
+        local header, body = m.captures[1], m.captures[2];
+        local var::String, parents::Vector{String};
+        if (occursin("|", header))
+            local var_str, parent_str = split(header, "|");
+            var, parents = String(strip(var_str)), [String(strip(p)) for p in split(parent_str, ",") if (!isempty(strip(p)))];
+        else
+            var, parents = String(strip(header)), String[];
+        end
+        local cpt = Dict();
+        local table = match(r"table\s+([^;]+);", body);
+        if (!(table === nothing))
+            cpt[()] = [parse(Float64, x) for x in split(table.captures[1], ",")];
+        else
+            for row in eachmatch(r"\(([^)]*)\)\s*([^;]+);", body)
+                local key = Tuple(String(strip(v)) for v in split(row.captures[1], ",") if (!isempty(strip(v))));
+                cpt[key] = [parse(Float64, x) for x in split(row.captures[2], ",")];
+            end
+        end
+        push!(names, var);
+        specs[var] = (parents, domains[var], cpt);
+    end
+    # add the parents before their children, as the BIF order need not be topological
+    local bn = DiscreteBayesianNetwork();
+    local add;
+    add = function(name::String)
+        if (name in bn.variables)
+            return;
+        end
+        local parents, values, cpt = specs[name];
+        for parent in parents
+            add(parent);
+        end
+        add_node(bn, (name, parents, values, cpt));
+    end
+    for name in names
+        add(name);
+    end
+    return bn;
+end
+
+"""
+    insurance(filename::String=joinpath(AIMAJULIA_DIRECTORY, "aima-data", "insurance.bif"))
+
+Return the car insurance Bayesian network of Binder, Koller, Russell and Kanazawa (1997), with
+27 discrete variables, read from the BIF file of aima-data.
+"""
+function insurance(filename::String=joinpath(AIMAJULIA_DIRECTORY, "aima-data", "insurance.bif"))
+    return read_bif(read(filename, String));
+end
+
 # A BayesianNetwork representing the burglary network example (Fig. 14.2)
 
 burglary_network = BayesianNetwork([("Burglary", "", 0.001),
@@ -376,13 +533,13 @@ burglary_network = BayesianNetwork([("Burglary", "", 0.001),
                                     ("JohnCalls", "Alarm", Dict([Pair(true, 0.90), Pair(false, 0.05)])),
                                     ("MaryCalls", "Alarm", Dict([Pair(true, 0.70), Pair(false, 0.01)]))]);
 
-function enumerate_all(variables::AbstractVector, event::Dict, bn::BayesianNetwork)
+function enumerate_all(variables::AbstractVector, event::Dict, bn::AbstractBayesianNetwork)
     if (length(variables) == 0)
         return 1.0;
     end
     local Y::String = variables[1];
     local rest::Array{String, 1} = variables[2:end];
-    local Y_node::BayesianNetworkNode = variable_node(bn, Y);
+    local Y_node = variable_node(bn, Y);
     if (haskey(event, Y))
         return (probability(Y_node, event[Y], event) * enumerate_all(rest, event, bn));
     else
@@ -397,7 +554,7 @@ end
 Return the conditional probability distribution by applying the enumeration algorithm (Fig. 14.9)
 to the given variable 'X', observed event 'e', and Bayesian network 'bn'.
 """
-function enumeration_ask(X::String, e::Dict, bn::BayesianNetwork)
+function enumeration_ask(X::String, e::Dict, bn::AbstractBayesianNetwork)
     if (haskey(e, X))
         error("enumeration_ask(): The query variable was not distinct from evidence variables.");
     end
@@ -513,7 +670,7 @@ function execute(igap::InformationGatheringAgentProgram, percept::Dict)
     return first(best_action(igap, igap.observation));
 end
 
-function sum_out(key::String, factors::AbstractVector, bn::BayesianNetwork)
+function sum_out(key::String, factors::AbstractVector, bn::AbstractBayesianNetwork)
     local result::AbstractVector = [];
     local variable_factors::AbstractVector = [];
     for f in factors
@@ -533,7 +690,7 @@ end
 Return the conditional probability distribution by applying the variable elimination algorithm (Fig. 14.11)
 to the given variable 'X', observed event 'e', and Bayesian network 'bn'.
 """
-function elimination_ask(X::String, e::Dict, bn::BayesianNetwork)
+function elimination_ask(X::String, e::Dict, bn::AbstractBayesianNetwork)
     if (haskey(e, X))
         error("enumeration_ask(): The query variable was not distinct from evidence variables.");
     end
@@ -547,20 +704,13 @@ function elimination_ask(X::String, e::Dict, bn::BayesianNetwork)
     return normalize(pointwise_product(factors, bn));
 end
 
-function all_events(variables::AbstractVector, bn::BayesianNetwork, event::Dict)
-    if (length(variables) == 0)
-        return (event,);
-    else
-        local X::String = variables[1];
-        local rest::AbstractVector = variables[2:end];
-        local solution::Tuple = ();
-        for e_1 in all_events(rest, bn, event)
-            for x in variable_values(bn, X)
-                solution = Tuple((solution..., extend(e_1, X, x)));
-            end
-        end
-        return solution;
+function all_events(variables::AbstractVector, bn::AbstractBayesianNetwork, event::Dict)
+    # build the events in an array, extending each partial event by the values of one variable
+    local events = Dict[event];
+    for X in reverse(variables)
+        events = [extend(e_1, X, x) for e_1 in events for x in variable_values(bn, X)];
     end
+    return events;
 end
 
 # Factors are used in variable elimination when evaluating expression
@@ -575,14 +725,14 @@ struct Factor
     end
 end
 
-function pointwise_product(f::Factor, other::Factor, bn::BayesianNetwork)
+function pointwise_product(f::Factor, other::Factor, bn::AbstractBayesianNetwork)
     local variables::AbstractVector = collect(union(Set(f.variables), Set(other.variables)));
     local cpt::Dict = Dict(collect(Pair(event_values(e, variables), probability(f, e) * probability(other, e))
                                     for e in all_events(variables, bn, Dict())));
     return Factor(variables, cpt);
 end
 
-function sum_out(f::Factor, key::String, bn::BayesianNetwork)
+function sum_out(f::Factor, key::String, bn::AbstractBayesianNetwork)
     local variables::AbstractVector = collect(X for X in f.variables if (X != key));
     local cpt::Dict = Dict(collect(Pair(event_values(e, variables), sum(probability(f, extend(e, key, value))
                                                                         for value in variable_values(bn, key)))
@@ -607,15 +757,15 @@ function is_hidden(key::String, X::String, event::Dict)
     return ((key != X) & (!haskey(event, key)));
 end
 
-function make_factor(key::String, e::Dict, bn::BayesianNetwork)
-    local node::BayesianNetworkNode = variable_node(bn, key);
+function make_factor(key::String, e::Dict, bn::AbstractBayesianNetwork)
+    local node = variable_node(bn, key);
     local variables::AbstractVector = collect(X for X in vcat([key], node.parents) if (!haskey(e, X)));
     local cpt::Dict = Dict(Pair(event_values(e_1, variables), probability(node, e_1[key], e_1))
                                     for e_1 in all_events(variables, bn, e));
     return Factor(variables, cpt);
 end
 
-function pointwise_product(factors::AbstractVector, bn::BayesianNetwork)
+function pointwise_product(factors::AbstractVector, bn::AbstractBayesianNetwork)
     return reduce((function(f_1::Factor, f_2::Factor)
                         return pointwise_product(f_1, f_2, bn);
                     end), factors);
@@ -1017,13 +1167,14 @@ the range sensor scans 'z', the number of weights and samples to use in the upda
 If an array of samples for the next time step 'S' is given as an argument, the function skips the initialization process and runs the update
 cycle on the given samples from 'S'.
 """
-function monte_carlo_localization(a::Dict, z::Tuple, N::Int64, motion_model_sample::Function, sensor_model::Function, m::MonteCarloLocalizationMap)
+function monte_carlo_localization(a::Dict, z, N::Int64, motion_model_sample::Function, sensor_model::Function, m; rng::AbstractRNG=RandomDeviceInstance)
     local M::Int64 = length(z);
     local S_prime::AbstractVector = Array{Any, 1}(fill(nothing, N));
     # The local variable 'W' is unused after being defined as a vector of weights of size N.
     local W_prime::AbstractVector = Array{Any, 1}(fill(nothing, N));
-    local v::Tuple = a["v"];
-    local w::Int64 = a["w"];
+    local v = a["v"];
+    # an integral angular velocity stays an integer, as the discrete map needs
+    local w = (a["w"] isa Real && isinteger(a["w"])) ? Int64(a["w"]) : a["w"];
 
     # /* initialization phase */
     local S::AbstractVector = collect(sample(m) for i in 1:N);  # In this method, S is not given as an argument.
@@ -1033,22 +1184,23 @@ function monte_carlo_localization(a::Dict, z::Tuple, N::Int64, motion_model_samp
         S_prime[i] = motion_model_sample(S[i], v, w);
         W_prime[i] = 1.0;
         for j in 1:M
-            local z_prime::Int64 = ray_cast(m, (j - 1), S_prime[i]);
+            local z_prime = ray_cast(m, (j - 1), S_prime[i]);
             W_prime[i] = W_prime[i] * sensor_model(z[j], z_prime);
         end
     end
 
-    S = weighted_sample_with_replacement(S_prime, W_prime, N);
+    S = weighted_sample_with_replacement(S_prime, W_prime, N, rng=rng);
     return S;
 end
 
-function monte_carlo_localization(a::Dict, z::Tuple, N::Int64, motion_model_sample::Function, sensor_model::Function, m::MonteCarloLocalizationMap, S::AbstractVector)
+function monte_carlo_localization(a::Dict, z, N::Int64, motion_model_sample::Function, sensor_model::Function, m, S::AbstractVector; rng::AbstractRNG=RandomDeviceInstance)
     local M::Int64 = length(z);
     local S_prime::AbstractVector = Array{Any, 1}(fill(nothing, N));
     # The local variable 'W' is unused after being defined as a vector of weights of size N.
     local W_prime::AbstractVector = Array{Any, 1}(fill(nothing, N));
-    local v::Tuple = a["v"];
-    local w::Int64 = a["w"];
+    local v = a["v"];
+    # an integral angular velocity stays an integer, as the discrete map needs
+    local w = (a["w"] isa Real && isinteger(a["w"])) ? Int64(a["w"]) : a["w"];
 
     # /* initialization phase */
     # In this method, S is given as an argument.
@@ -1058,12 +1210,432 @@ function monte_carlo_localization(a::Dict, z::Tuple, N::Int64, motion_model_samp
         S_prime[i] = motion_model_sample(S[i], v, w);
         W_prime[i] = 1.0;
         for j in 1:M
-            local z_prime::Int64 = ray_cast(m, (j - 1), S_prime[i]);
+            local z_prime = ray_cast(m, (j - 1), S_prime[i]);
             W_prime[i] = W_prime[i] * sensor_model(z[j], z_prime);
         end
     end
 
-    S = weighted_sample_with_replacement(S_prime, W_prime, N);
+    S = weighted_sample_with_replacement(S_prime, W_prime, N, rng=rng);
     return S;
 end
 
+
+"""
+    gen_possible_events(variables::AbstractVector, P::JointProbabilityDistribution)
+
+Return all the events (Dicts) that assign a value of 'P' to each of the given variables.
+"""
+function gen_possible_events(variables::AbstractVector, P::JointProbabilityDistribution)
+    local events = Dict[];
+    local backtrack;
+    backtrack = function(vars::AbstractVector, event::Dict)
+        if (isempty(vars))
+            push!(events, event);
+            return;
+        end
+        for value in values(P, first(vars))
+            backtrack(vars[2:end], extend(event, first(vars), value));
+        end
+    end
+    backtrack(collect(variables), Dict());
+    return events;
+end
+
+"""
+    is_independent(variables::AbstractVector, P::JointProbabilityDistribution)
+
+Return whether the given variables are mutually independent in the joint distribution 'P'
+(section 12.4), i.e., whether the distribution of each one does not change given any values of the others.
+"""
+function is_independent(variables::AbstractVector, P::JointProbabilityDistribution; epsilon::Float64=1e-09)
+    for var in variables
+        local others = [v for v in variables if (v != var)];
+        local distribution = enumerate_joint_ask(var, Dict(), P);
+        for e in gen_possible_events(others, P)
+            local conditional = enumerate_joint_ask(var, e, P);
+            if (any(abs(conditional[k] - distribution[k]) > epsilon for k in values(P, var)))
+                return false;
+            end
+        end
+    end
+    return true;
+end
+
+"""
+    gaussian_probability(parameters::Dict, event::Dict, value::Real)
+
+Return the density at 'value' of a linear Gaussian node (section 13.2.3) whose continuous parents
+take the values in 'event': the mean is b + sum(a[k] * event[k]) and the deviation is sigma.
+"""
+function gaussian_probability(parameters::Dict, event::Dict, value::Real)
+    local mu = parameters["b"] + sum((parameters["a"][k] * v for (k, v) in event), init=0.0);
+    local sigma = parameters["sigma"];
+    return 1 / (sigma * sqrt(2 * pi)) * exp(-0.5 * ((value - mu) / sigma)^2);
+end
+
+"""
+    logistic_probability(parameters::Dict, event::Dict, value::Bool)
+
+Return the probability that a boolean node with continuous parents takes the value 'value', by
+the logistic (soft threshold) function of the parents' values in 'event' (section 13.2.3).
+"""
+function logistic_probability(parameters::Dict, event::Dict, value::Bool)
+    local buff::Float64 = prod(((v - parameters["mu"]) / parameters["sigma"] for (_, v) in event), init=1.0);
+    local p = 1 - 1 / (1 + exp(-4 / sqrt(2 * pi) * buff));
+    return value ? p : 1 - p;
+end
+
+#=
+
+    ContinuousBayesianNetworkNode is a node of a hybrid Bayesian network (section 13.2.3): its
+
+    discrete parents 'd_parents' select the parameters in 'parameters', with which a continuous
+
+    ("c") node has a linear Gaussian density, and a discrete ("d") node a logistic probability,
+
+    of the values of the continuous parents 'c_parents'.
+
+=#
+struct ContinuousBayesianNetworkNode
+    variable::String
+    d_parents::Array{String, 1}
+    c_parents::Array{String, 1}
+    parents::Array{String, 1}
+    parameters::Dict
+    node_type::String
+    children::AbstractVector
+
+    function ContinuousBayesianNetworkNode(name::String, d_parents::String, c_parents::String, parameters::Dict, node_type::String)
+        local d = map(String, split(d_parents));
+        local c = map(String, split(c_parents));
+        return new(name, d, c, vcat(d, c), parameters, node_type, []);
+    end
+end
+
+"""
+    continuous_probability(node::ContinuousBayesianNetworkNode, value, c_event::Dict, d_event::Dict)
+
+Return the probability (density) of 'value' given the values of the continuous parents in
+'c_event' and of the discrete parents in 'd_event'.
+"""
+function continuous_probability(node::ContinuousBayesianNetworkNode, value, c_event::Dict, d_event::Dict)
+    local d_values = event_values(d_event, node.d_parents);
+    local parameters = node.parameters[(length(d_values) == 1) ? first(d_values) : d_values];
+    if (node.node_type == "c")
+        return gaussian_probability(parameters, c_event, value);
+    else
+        return logistic_probability(parameters, c_event, value);
+    end
+end
+
+#=
+
+    DecisionNetwork is a decision network (section 15.5) wrapping the Bayesian network 'bn' of its
+
+    chance nodes, with the decision 'action', the inference method 'infer' (e.g., enumeration_ask)
+
+    and the utility function 'utility(action, state)'.
+
+=#
+struct DecisionNetwork
+    bn::AbstractBayesianNetwork
+    action::Any
+    infer::Function
+    utility::Function
+end
+
+best_action(dn::DecisionNetwork) = dn.action;
+
+get_utility(dn::DecisionNetwork, action, state) = dn.utility(action, state);
+
+"""
+    get_expected_utility(dn::DecisionNetwork, action, evidence::Dict)
+
+Return the expected utility of the action given the evidence, by inferring the distribution of
+the outcome variable 'action' in the network.
+"""
+function get_expected_utility(dn::DecisionNetwork, action, evidence::Dict)
+    local distribution = dn.infer(action, evidence, dn.bn);
+    return sum((p * get_utility(dn, action, outcome) for (outcome, p) in distribution.probabilities), init=0.0);
+end
+
+"""
+    viterbi(hmm::HiddenMarkovModel, ev::AbstractVector)
+
+Return the most likely sequence of states (true for the first state) given the observations 'ev'
+of the hidden Markov model, and the probabilities m_1:t of the best paths that end in them,
+by the Viterbi algorithm (Equation 14.11).
+"""
+function viterbi(hmm::HiddenMarkovModel, ev::AbstractVector)
+    local t::Int64 = length(ev);
+    local m = Vector{Vector{Float64}}(undef, t);
+    # the recursion starts with m_1 = forward(P(X_0), e_1)
+    m[1] = forward(hmm, hmm.prior, ev[1]);
+    # the maximizing predecessors
+    local backtracking = Vector{Vector{Int64}}();
+    for i in 2:t
+        local candidates = [hmm.transition_model[j] .* m[i - 1] for j in 1:2];
+        m[i] = sensor_distribution(hmm, ev[i]) .* [maximum(c) for c in candidates];
+        push!(backtracking, [argmax(c) for c in candidates]);
+    end
+    local ml_probabilities = zeros(Float64, t);
+    local ml_path = fill(true, t);
+    # the most likely sequence is built backwards from the final state with the largest probability
+    local i_max::Int64 = argmax(m[t]);
+    for i in t:-1:1
+        ml_probabilities[i] = m[i][i_max];
+        ml_path[i] = (i_max == 1);
+        if (i > 1)
+            i_max = backtracking[i - 1][i_max];
+        end
+    end
+    return ml_path, ml_probabilities;
+end
+
+"""
+    baum_welch(hmm::HiddenMarkovModel, observations::AbstractVector; iterations::Int64=100)
+
+Return the hidden Markov model learned from the boolean observations by the Baum-Welch algorithm
+(section 20.3.3), the EM algorithm that starts from the parameters of 'hmm' and alternates a
+scaled forward-backward pass, which computes the smoothed marginals of the states and of the
+transitions (E-step), with the re-estimation of the prior, transition and sensor models from
+the expected counts (M-step).
+"""
+function baum_welch(hmm::HiddenMarkovModel, observations::AbstractVector; iterations::Int64=100)
+    local A::Matrix{Float64} = permutedims(reduce(hcat, hmm.transition_model));
+    local prior::Vector{Float64} = collect(Float64, hmm.prior);
+    # sensor[1, :] = P(e = true | state), sensor[2, :] = P(e = false | state)
+    local sensor::Matrix{Float64} = permutedims(reduce(hcat, hmm.sensor_model));
+    local obs = collect(Bool, observations);
+    local n, t_max = length(prior), length(obs);
+    for _ in 1:iterations
+        local B = permutedims(reduce(hcat, [e ? sensor[1, :] : sensor[2, :] for e in obs]));
+        # E-step: the scaled forward (alpha) and backward (beta) messages
+        local alpha, c = zeros(t_max, n), zeros(t_max);
+        alpha[1, :] = prior .* B[1, :];
+        c[1] = sum(alpha[1, :]);
+        alpha[1, :] ./= c[1];
+        for t in 2:t_max
+            alpha[t, :] = B[t, :] .* vec(permutedims(alpha[t - 1, :]) * A);
+            c[t] = sum(alpha[t, :]);
+            alpha[t, :] ./= c[t];
+        end
+        local beta = zeros(t_max, n);
+        beta[t_max, :] .= 1.0;
+        for t in (t_max - 1):-1:1
+            beta[t, :] = (A * (B[t + 1, :] .* beta[t + 1, :])) ./ c[t + 1];
+        end
+        local gamma = alpha .* beta;
+        gamma ./= sum(gamma, dims=2);
+        local xi = zeros(t_max - 1, n, n);
+        for t in 1:(t_max - 1)
+            xi[t, :, :] = alpha[t, :] .* A .* permutedims(B[t + 1, :] .* beta[t + 1, :]);
+            xi[t, :, :] ./= sum(xi[t, :, :]);
+        end
+        # M-step: re-estimate the parameters from the expected counts
+        prior = gamma[1, :];
+        A = dropdims(sum(xi, dims=1), dims=1) ./ vec(sum(gamma[1:(t_max - 1), :], dims=1));
+        local p_true = vec(sum(gamma[obs, :], dims=1)) ./ vec(sum(gamma, dims=1));
+        sensor = permutedims(hcat(p_true, 1 .- p_true));
+    end
+    return HiddenMarkovModel([A[i, :] for i in 1:n], [sensor[1, :], sensor[2, :]], prior);
+end
+
+#=
+
+    KalmanFilter is the Kalman filter (section 14.4) of the linear Gaussian model
+
+        x_{t+1} = F x_t + noise, with covariance Sigma_x (the transition model),
+
+        z_t = H x_t + noise, with covariance Sigma_z (the sensor model),
+
+    whose forward message stays Gaussian, i.e., a mean vector and a covariance matrix.
+
+=#
+struct KalmanFilter
+    F::Matrix{Float64}
+    H::Matrix{Float64}
+    Sigma_x::Matrix{Float64}
+    Sigma_z::Matrix{Float64}
+
+    function KalmanFilter(transition_model, sensor_model, transition_noise, sensor_noise)
+        # a number is a 1x1 matrix and a vector a row, as numpy.atleast_2d does
+        local as_matrix = (x -> (x isa Number) ? fill(Float64(x), 1, 1) :
+                                (x isa AbstractVector) ? Matrix{Float64}(reshape(x, 1, :)) : Matrix{Float64}(x));
+        return new(as_matrix(transition_model), as_matrix(sensor_model), as_matrix(transition_noise), as_matrix(sensor_noise));
+    end
+end
+
+"""
+    predict(kf::KalmanFilter, mean::AbstractVector, cov::AbstractMatrix)
+
+Return the mean and covariance of the Gaussian estimate projected one step forward.
+"""
+function predict(kf::KalmanFilter, mean::AbstractVector, cov::AbstractMatrix)
+    return kf.F * mean, kf.F * cov * transpose(kf.F) + kf.Sigma_x;
+end
+
+"""
+    update(kf::KalmanFilter, mean::AbstractVector, cov::AbstractMatrix, z)
+
+Return the mean and covariance of the predicted Gaussian estimate conditioned on the observation
+'z', with the Kalman gain of Equation 14.21.
+"""
+function update(kf::KalmanFilter, mean::AbstractVector, cov::AbstractMatrix, z)
+    local K = cov * transpose(kf.H) * inv(kf.H * cov * transpose(kf.H) + kf.Sigma_z);
+    local zv = (z isa Number) ? [Float64(z)] : collect(Float64, z);
+    return mean + K * (zv - kf.H * mean), (Matrix{Float64}(I, size(cov)...) - K * kf.H) * cov;
+end
+
+"""
+    filter(kf::KalmanFilter, mean::AbstractVector, cov::AbstractMatrix, z)
+
+Return the Gaussian estimate after one prediction and the update with the observation 'z'.
+"""
+function filter(kf::KalmanFilter, mean::AbstractVector, cov::AbstractMatrix, z)
+    local m, c = predict(kf, mean, cov);
+    return update(kf, m, c, z);
+end
+
+"""
+    kalman_filter(kf::KalmanFilter, mean0, cov0, observations::AbstractVector)
+
+Run the Kalman filter on the observations from the Gaussian prior N(mean0, cov0) and return the
+array of the filtered (mean, covariance) estimates, one per observation (section 14.4).
+"""
+function kalman_filter(kf::KalmanFilter, mean0, cov0, observations::AbstractVector)
+    local mean = (mean0 isa Number) ? [Float64(mean0)] : collect(Float64, mean0);
+    local cov = (cov0 isa Number) ? fill(Float64(cov0), 1, 1) : Matrix{Float64}(cov0);
+    local estimates = Tuple{Vector{Float64}, Matrix{Float64}}[];
+    for z in observations
+        mean, cov = filter(kf, mean, cov, z);
+        push!(estimates, (mean, cov));
+    end
+    return estimates;
+end
+
+#=
+
+    DynamicBayesianNetwork is a dynamic Bayesian network (section 14.5) of a stationary first-order
+
+    Markov process, given by the node specifications of the state variables at slice 0 ('prior'),
+
+    of the state variables at a slice given the previous one ('transition', where the parent
+
+    '<var>_prev' is the variable <var> at the previous slice) and of the evidence variables at a
+
+    slice ('sensors'). It is unrolled into a BayesianNetwork over the slices 0 to t.
+
+=#
+struct DynamicBayesianNetwork
+    prior::AbstractVector
+    transition::AbstractVector
+    sensors::AbstractVector
+end
+
+function rename_slice_parents(parents::String, t::Int64, t_prev::Int64)
+    return [endswith(p, "_prev") ? string(p[1:(end - 5)], "_", t_prev) : string(p, "_", t) for p in split(parents)];
+end
+
+"""
+    unroll(dbn::DynamicBayesianNetwork, steps::Int64)
+
+Return the BayesianNetwork over the slices 0 to 'steps', with the evidence at the slices 1 to 'steps'.
+"""
+function unroll(dbn::DynamicBayesianNetwork, steps::Int64)
+    local specs = Any[(string(var, "_0"), rename_slice_parents(parents, 0, 0), cpt) for (var, parents, cpt) in dbn.prior];
+    for t in 1:steps
+        for (var, parents, cpt) in vcat(dbn.transition, dbn.sensors)
+            push!(specs, (string(var, "_", t), rename_slice_parents(parents, t, t - 1), cpt));
+        end
+    end
+    return BayesianNetwork(specs);
+end
+
+"""
+    filter(dbn::DynamicBayesianNetwork, evidence::AbstractVector, query::String; infer::Function=elimination_ask)
+
+Return the distribution of the state variable 'query' at the last slice given the evidence, an
+array of Dicts of the observed values at the slices 1, 2, ..., by exact inference on the unrolled network.
+"""
+function filter(dbn::DynamicBayesianNetwork, evidence::AbstractVector, query::String; infer::Function=elimination_ask)
+    local steps = length(evidence);
+    local e = Dict(string(var, "_", t)=>val for (t, obs) in enumerate(evidence) for (var, val) in obs);
+    return infer(string(query, "_", steps), e, unroll(dbn, steps));
+end
+
+#=
+
+    ContinuousMonteCarloLocalizationMap is a continuous 2D map for the Monte Carlo localization
+
+    (Fig. 25.10): the arena [0, width] x [0, height] holds rectangular obstacles (x0, y0, x1, y1),
+
+    a kinematic state is (x, y, heading) and the range sensors at the angles 'sensors' (relative
+
+    to the heading) return the distance to the nearest wall.
+
+=#
+struct ContinuousMonteCarloLocalizationMap
+    width::Float64
+    height::Float64
+    obstacles::Vector{NTuple{4, Float64}}
+    sensors::Vector{Float64}
+    segments::Vector{Tuple{Tuple{Float64, Float64}, Tuple{Float64, Float64}}}
+    rng::AbstractRNG
+
+    function ContinuousMonteCarloLocalizationMap(width::Real, height::Real; obstacles=(),
+                                                sensors=(0, pi / 2, pi, 3 * pi / 2), rng::AbstractRNG=RandomDeviceInstance)
+        local w, h = Float64(width), Float64(height);
+        local obs = [NTuple{4, Float64}(o) for o in obstacles];
+        local segments = [((0.0, 0.0), (w, 0.0)), ((w, 0.0), (w, h)), ((w, h), (0.0, h)), ((0.0, h), (0.0, 0.0))];
+        for (x0, y0, x1, y1) in obs
+            append!(segments, [((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))]);
+        end
+        return new(w, h, obs, collect(Float64, sensors), segments, rng);
+    end
+end
+
+"""
+    in_free_space(m::ContinuousMonteCarloLocalizationMap, x::Real, y::Real)
+
+Return whether (x, y) is inside the arena and outside every obstacle.
+"""
+function in_free_space(m::ContinuousMonteCarloLocalizationMap, x::Real, y::Real)
+    return (0 <= x <= m.width && 0 <= y <= m.height &&
+            !any(x0 <= x <= x1 && y0 <= y <= y1 for (x0, y0, x1, y1) in m.obstacles));
+end
+
+function sample(m::ContinuousMonteCarloLocalizationMap)
+    while (true)
+        local x, y = rand(m.rng) * m.width, rand(m.rng) * m.height;
+        if (in_free_space(m, x, y))
+            return (x, y, rand(m.rng) * 2 * pi);
+        end
+    end
+end
+
+"""
+    ray_cast(m::ContinuousMonteCarloLocalizationMap, sensor_num::Int64, kinematic_state::Tuple)
+
+Return the distance from the robot to the nearest wall along the sensor 'sensor_num' (counted
+from 0, as in monte_carlo_localization()), the smallest positive intersection of the ray with a wall.
+"""
+function ray_cast(m::ContinuousMonteCarloLocalizationMap, sensor_num::Int64, kinematic_state::Tuple)
+    local x, y, heading = kinematic_state;
+    local angle = heading + m.sensors[sensor_num + 1];
+    local dx, dy = cos(angle), sin(angle);
+    local nearest = Inf;
+    for ((ax, ay), (bx, by)) in m.segments
+        local ex, ey = bx - ax, by - ay;
+        local denom = ex * (-dy) + ey * dx;
+        if (abs(denom) < 1e-12)
+            continue;   # the ray is parallel to the wall
+        end
+        local t = (ex * (y - ay) - ey * (x - ax)) / denom;      # the distance along the ray
+        local u = ((x - ax) * (-dy) + (y - ay) * dx) / denom;   # the position along the wall
+        if (t >= 0 && 0 <= u <= 1)
+            nearest = min(nearest, t);
+        end
+    end
+    return nearest;
+end

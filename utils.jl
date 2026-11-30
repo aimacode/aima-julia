@@ -469,8 +469,8 @@ end
 Return an array of 'n' elements that are chosen from 'seq' at random with replacement, with
 the probability of picking each element based on its corresponding weight in 'weights'.
 """
-function weighted_sample_with_replacement(seq::T1, weights::T2, n::Int64) where {T1 <: Vector, T2 <: Vector}
-    local sample = weighted_sampler(seq, weights);
+function weighted_sample_with_replacement(seq::T1, weights::T2, n::Int64; rng::AbstractRNG=RandomDeviceInstance) where {T1 <: Vector, T2 <: Vector}
+    local sample = weighted_sampler(seq, weights, rng=rng);
     return collect(sample() for i in 1:n);
 end
 
@@ -485,7 +485,7 @@ end
 Return a random sample function that chooses an element from 'seq' based on its corresponding
 weight in 'weight'.
 """
-function weighted_sampler(seq::T1, weights::T2) where {T1 <: Vector, T2 <: Vector}
+function weighted_sampler(seq::T1, weights::T2; rng::AbstractRNG=RandomDeviceInstance) where {T1 <: Vector, T2 <: Vector}
     local totals::Array{Float64, 1} = Array{Float64, 1}();
     for w in weights
         if (length(totals) != 0)
@@ -495,7 +495,7 @@ function weighted_sampler(seq::T1, weights::T2) where {T1 <: Vector, T2 <: Vecto
         end
     end
     return (function(;sequence=seq, totals_array=totals)
-                element = rand(RandomDeviceInstance)*totals_array[end];
+                element = rand(rng)*totals_array[end];
                 bsi = searchsorted(totals_array, element);
                 if (bsi.stop == length(seq))  # Prevent indices out of bounds.
                     return seq[bsi.stop];
