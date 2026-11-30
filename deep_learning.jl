@@ -4,15 +4,14 @@ export Activation, Sigmoid, ReLU, ELU, LeakyReLU, Tanh, SoftMax, SoftPlus, Linea
         BatchNormalizationLayer, forward!,
         gaussian_kernel, conv1D, mean_squared_error_loss, init_examples, get_batch,
         back_propagation, stochastic_gradient_descent, adam,
-        DeepNeuralNetworkLearner, DeepPerceptronLearner, train!;
+        DeepNeuralNetworkLearner, DeepPerceptronLearner, train!,
+        SimpleRNNLearner, AutoencoderLearner, encode, reconstruction_error;
 
 #=
 
     Deep learning (Chapter 21 of the 4th edition): networks of layers trained by back-propagation
 
-    with stochastic gradient descent or Adam. The parts of aima-python that rely on Keras (the
-
-    recurrent network and the autoencoder) are not ported.
+    with stochastic gradient descent or Adam, a simple recurrent network and an autoencoder.
 
 =#
 
@@ -339,3 +338,137 @@ function predict(learner::DeepNeuralNetworkLearner, example::AbstractVector)
     end
     return argmax(out);
 end
+
+#=
+
+    SimpleRNNLearner is a simple (Elman) recurrent network (section 21.6) for the binary
+
+    classification of sequences: the hidden state is h_t = tanh(W_x x_t + W_h h_(t-1) + b_h),
+
+    from h_0 = 0, and the output is sigmoid(w_y . h_T + b_y) after the last element of the sequence.
+
+    It is trained by back-propagation through time with stochastic gradient descent on the
+
+    cross-entropy loss.
+
+=#
+mutable struct SimpleRNNLearner
+    W_x::Matrix{Float64}
+    W_h::Matrix{Float64}
+    b_h::Vector{Float64}
+    w_y::Vector{Float64}
+    b_y::Float64
+end
+
+function rnn_hidden_states(rnn::SimpleRNNLearner, sequence::AbstractVector)
+    local hs = [zeros(length(rnn.b_h))];
+    for x in sequence
+        push!(hs, tanh.(rnn.W_x * collect(Float64, x) .+ rnn.W_h * last(hs) .+ rnn.b_h));
+    end
+    return hs;
+end
+
+"""
+    predict(rnn::SimpleRNNLearner, sequence::AbstractVector)
+
+Return the probability that the sequence (of vectors) belongs to the class 1.
+"""
+predict(rnn::SimpleRNNLearner, sequence::AbstractVector) = Sigmoid()(dot(rnn.w_y, last(rnn_hidden_states(rnn, sequence))) + rnn.b_y);
+
+"""
+    SimpleRNNLearner(train_data::Tuple; hidden_size::Int64=8, epochs::Int64=100, l_rate::Float64=0.1, rng::AbstractRNG=RandomDeviceInstance)
+
+Return a recurrent network trained on 'train_data', a tuple of the sequences (each an array of
+input vectors) and of their classes (0 or 1).
+"""
+function SimpleRNNLearner(train_data::Tuple; hidden_size::Int64=8, epochs::Int64=100, l_rate::Float64=0.1,
+                        rng::AbstractRNG=RandomDeviceInstance)
+    local sequences, targets = train_data;
+    local n = length(first(first(sequences)));
+    local rnn = SimpleRNNLearner(0.5 .* randn(rng, hidden_size, n), 0.5 .* randn(rng, hidden_size, hidden_size) ./ sqrt(hidden_size),
+                                zeros(hidden_size), 0.5 .* randn(rng, hidden_size), 0.0);
+    for epoch in 1:epochs
+        for i in randperm(rng, length(sequences))
+            local xs = [collect(Float64, x) for x in sequences[i]];
+            local hs = rnn_hidden_states(rnn, xs);
+            # the derivative of the cross-entropy loss with respect to the input of the output sigmoid
+            local delta_y = Sigmoid()(dot(rnn.w_y, last(hs)) + rnn.b_y) - targets[i];
+            local g_W_x, g_W_h, g_b_h = zeros(size(rnn.W_x)), zeros(size(rnn.W_h)), zeros(hidden_size);
+            local dh = delta_y .* rnn.w_y;
+            for t in length(xs):-1:1
+                local dz = dh .* (1 .- hs[t + 1].^2);
+                g_W_x .+= dz * transpose(xs[t]);
+                g_W_h .+= dz * transpose(hs[t]);
+                g_b_h .+= dz;
+                dh = transpose(rnn.W_h) * dz;
+            end
+            rnn.w_y .-= l_rate .* delta_y .* last(hs);
+            rnn.b_y -= l_rate * delta_y;
+            rnn.W_x .-= l_rate .* g_W_x;
+            rnn.W_h .-= l_rate .* g_W_h;
+            rnn.b_h .-= l_rate .* g_b_h;
+        end
+    end
+    return rnn;
+end
+
+#=
+
+    AutoencoderLearner is an autoencoder (section 21.7.1): a dense network that encodes its input
+
+    in 'encoding_size' units and decodes it back, trained to reproduce its inputs. With linear
+
+    units it learns the subspace of the principal components of the inputs.
+
+=#
+mutable struct AutoencoderLearner
+    net::Vector{AbstractLayer}
+end
+
+"""
+    AutoencoderLearner(inputs::AbstractVector, encoding_size::Int64; epochs::Int64=200, l_rate::Float64=0.01, batch_size::Int64=10, activation::Activation=Linear(), rng::AbstractRNG=RandomDeviceInstance)
+
+Return an autoencoder of the input vectors 'inputs' trained by minibatch stochastic gradient
+descent on the squared error between the inputs and their reconstructions; 'activation' is the
+activation of the encoding units.
+"""
+function AutoencoderLearner(inputs::AbstractVector, encoding_size::Int64; epochs::Int64=200, l_rate::Float64=0.01,
+                            batch_size::Int64=10, activation::Activation=Linear(), rng::AbstractRNG=RandomDeviceInstance)
+    local n = length(first(inputs));
+    local net = AbstractLayer[InputLayer(n), DenseLayer(n, encoding_size, activation=activation, rng=rng),
+                            DenseLayer(encoding_size, n, activation=Linear(), rng=rng)];
+    local xs = [collect(Float64, x) for x in inputs];
+    for epoch in 1:epochs
+        local order = randperm(rng, length(xs));
+        for start in 1:batch_size:length(xs)
+            local batch = xs[order[start:min(start + batch_size - 1, length(xs))]];
+            local gradients, batch_loss = back_propagation(batch, batch, net, mean_squared_error_loss);
+            for (layer, g) in zip(net, gradients)
+                (g === nothing) || (layer.weights .-= l_rate .* g);
+            end
+        end
+    end
+    return AutoencoderLearner(net);
+end
+
+"""
+    encode(al::AutoencoderLearner, x::AbstractVector)
+
+Return the encoding of the input 'x'.
+"""
+encode(al::AutoencoderLearner, x::AbstractVector) = forward!(al.net[2], collect(Float64, x));
+
+"""
+    predict(al::AutoencoderLearner, x::AbstractVector)
+
+Return the reconstruction of the input 'x' from its encoding.
+"""
+predict(al::AutoencoderLearner, x::AbstractVector) = forward!(al.net[3], encode(al, x));
+
+"""
+    reconstruction_error(al::AutoencoderLearner, inputs::AbstractVector)
+
+Return the mean squared error of the reconstructions of the inputs.
+"""
+reconstruction_error(al::AutoencoderLearner, inputs::AbstractVector) =
+    sum(mean_squared_error_loss(collect(Float64, x), predict(al, x)) for x in inputs) / length(inputs);
