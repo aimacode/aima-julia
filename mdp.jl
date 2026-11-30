@@ -3,7 +3,7 @@ export AbstractMarkovDecisionProcess, MarkovDecisionProcess,
         reward, transition_model, actions,
         GridMarkovDecisionProcess, go_to, show_grid, to_arrows,
         value_iteration, expected_utility, optimal_policy,
-        q_value, update_belief, pomdp_lookahead,
+        q_value, update_belief, pomdp_lookahead, MDP2,
         policy_evaluation, policy_iteration,
         POMDP, belief_grid, pomdp_utility, remove_dominated_plans, max_difference,
         pomdp_value_iteration;
@@ -489,4 +489,40 @@ function pomdp_lookahead(pomdp::POMDP, belief::AbstractVector, depth::Int64)
         return r + pomdp.gamma * future;
     end
     return pomdp.actions[argmax([q(belief, a, depth) for a in pomdp.actions])];
+end
+
+#=
+
+    MDP2 is a MarkovDecisionProcess that handles the terminal states better: the action 'nothing'
+
+    of a terminal state stays in place with probability 0, so that the utility of a terminal
+
+    state is its reward. The states are taken from the transitions when they are not given.
+
+=#
+struct MDP2{T} <: AbstractMarkovDecisionProcess
+    initial::T
+    states::Set{T}
+    actions::Set
+    terminal_states::Set{T}
+    transitions::Dict
+    gamma::Float64
+    reward::Dict
+
+    function MDP2(initial::T, actions_list::Set, terminal_states::Set, transitions::Dict;
+                reward::Union{Nothing, Dict}=nothing, states::Union{Nothing, Set}=nothing, gamma::Float64=0.9) where T
+        if (!(0 < gamma <= 1))
+            error("MDP2(): The gamma variable of an MDP must be between 0 and 1, the constructor was given ", gamma, "!");
+        end
+        local all_states = (states === nothing) ?
+            union(Set{T}(keys(transitions)), Set{T}(s for effects in values(transitions) for outcomes in values(effects) for (_, s) in outcomes)) :
+            Set{T}(states);
+        union!(all_states, terminal_states);
+        local rewards = (reward === nothing) ? Dict(s=>0.0 for s in all_states) : reward;
+        return new{T}(initial, all_states, actions_list, Set{T}(terminal_states), transitions, gamma, rewards);
+    end
+end
+
+function transition_model(mdp::MDP2, state, action)
+    return (action === nothing) ? [(0.0, state)] : mdp.transitions[state][action];
 end
