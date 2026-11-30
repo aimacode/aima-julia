@@ -13,7 +13,7 @@ export AgentProgram,
         EnvironmentObject, EnvironmentAgent,
         Agent, Wumpus, Explorer,
         isAlive, setAlive,
-        Obstacle, Wall,
+        Obstacle, Wall, PolygonObstacle, ContinuousWorld, add_obstacle,
         Dirt, Gold, Pit, Arrow,
         execute, rule_match, interpret_input, update_state,
         TableDrivenVacuumAgent,
@@ -914,3 +914,40 @@ function compare_agents(EnvironmentGenerator::DataType, AgentGenerators::Array{F
     return [(string(typeof(A)), test_agent(A, steps, deepcopy(envs))) for A in AgentGenerators];
 end
 
+
+#=
+
+    PolygonObstacle is an obstacle of a ContinuousWorld whose shape is the polygon with the
+
+    vertices 'coordinates'.
+
+=#
+mutable struct PolygonObstacle <: Obstacle
+    coordinates::Vector{Tuple{Float64, Float64}}
+
+    PolygonObstacle(coordinates::AbstractVector) = new([(Float64(x), Float64(y)) for (x, y) in coordinates]);
+end
+
+#=
+
+    ContinuousWorld is an environment of the given width and height whose obstacles are polygons.
+
+=#
+mutable struct ContinuousWorld <: Environment
+    objects::Array{EnvironmentObject, 1}
+    agents::Array{Agent, 1}
+    width::Float64
+    height::Float64
+
+    ContinuousWorld(;width::Real=10, height::Real=10) = new(EnvironmentObject[], Agent[], Float64(width), Float64(height));
+end
+
+"""
+    add_obstacle(e::ContinuousWorld, coordinates::AbstractVector)
+
+Add to the world the polygonal obstacle with the vertices 'coordinates'.
+"""
+function add_obstacle(e::ContinuousWorld, coordinates::AbstractVector)
+    push!(e.objects, PolygonObstacle(coordinates));
+    nothing;
+end

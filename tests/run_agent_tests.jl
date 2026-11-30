@@ -59,3 +59,11 @@ randva_result = test_agent(RandomVacuumAgent, 4, deepcopy(envs));
 colorize_testv_doctest_results(0.5 < randva_result < 3);
 println("Expression: 0.5 < test_agent(RandomVacuumAgent, 4, deepcopy(envs)) < 3");
 println("Evaluated: 0.5 < ", randva_result, " < 3");
+
+# A continuous world with a polygonal obstacle, as in aima-python
+let world = ContinuousWorld(width=20, height=15)
+    add_obstacle(world, [(1, 1), (4, 1), (2, 3)]);
+    @test (world.width, world.height) == (20.0, 15.0);
+    @test length(world.objects) == 1 && world.objects[1] isa PolygonObstacle;
+    @test world.objects[1].coordinates == [(1.0, 1.0), (4.0, 1.0), (2.0, 3.0)];
+end
