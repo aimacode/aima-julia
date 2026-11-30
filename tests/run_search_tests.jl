@@ -2,6 +2,8 @@ include("../aima.jl");
 
 using Test;
 
+using Random;
+
 using Main.aima;
 
 #The following search tests are from the aima-python doctest
@@ -105,3 +107,155 @@ lrtastar_agentprogram = LRTAStarAgentProgram(lrtastar_program);
 
 @test execute(lrtastar_agentprogram, "State_5") == nothing;
 
+
+# The following tests are ported from the aima-python tests of search.py, with 1-based indices
+
+eight_puzzle = EightPuzzle((1, 2, 3, 4, 5, 7, 8, 6, 0));
+eight_puzzle2 = EightPuzzle((1, 0, 6, 8, 7, 5, 4, 2, 3), (0, 1, 2, 3, 4, 5, 6, 7, 8));
+
+@test solution(astar_search(EightPuzzle((1, 2, 3, 4, 5, 6, 0, 7, 8)))) == ["RIGHT", "RIGHT"];
+@test astar_search(eight_puzzle).path_cost == 12.0;
+@test solution(astar_search(NQueensProblem(8))) == solution(astar_tree_search(NQueensProblem(8)));
+@test goal_test(NQueensProblem(8), last(path(astar_search(NQueensProblem(8)))).state);
+
+# tree-search variants: on Romania the cost-bounded tree search still finds the optimal path
+@test solution(uniform_cost_tree_search(ab)) == ["S", "R", "P", "B"];
+@test solution(astar_tree_search(ab)) == ["S", "R", "P", "B"];
+@test astar_tree_search(ab).path_cost == 418.0;
+@test greedy_best_first_tree_search === best_first_tree_search;
+
+# [Section 3.5.3] IDA* is optimal, so it returns a solution of the same cost as A*
+@test solution(iterative_deepening_astar_search(ab)) == ["S", "R", "P", "B"];
+@test iterative_deepening_astar_search(eight_puzzle).path_cost == astar_search(eight_puzzle).path_cost;
+@test solution(iterative_deepening_astar_search(EightPuzzle((1, 2, 3, 4, 5, 6, 0, 7, 8)))) == ["RIGHT", "RIGHT"];
+
+let node = astar_search(ab)
+    @test path_states(node) == [n.state for n in path(node)];
+    @test first(path_states(node)) == "A" && last(path_states(node)) == "B";
+end
+
+@test find_blank_square(eight_puzzle, (0, 1, 2, 3, 4, 5, 6, 7, 8)) == 1;
+@test find_blank_square(eight_puzzle, (6, 3, 5, 1, 8, 4, 2, 0, 7)) == 8;
+@test find_blank_square(eight_puzzle, (3, 4, 1, 7, 6, 0, 2, 8, 5)) == 6;
+@test find_blank_square(eight_puzzle, (1, 2, 3, 4, 5, 6, 7, 8, 0)) == 9;
+
+@test actions(eight_puzzle, (0, 1, 2, 3, 4, 5, 6, 7, 8)) == ["DOWN", "RIGHT"];
+@test actions(eight_puzzle, (6, 3, 5, 1, 8, 4, 2, 0, 7)) == ["UP", "LEFT", "RIGHT"];
+@test actions(eight_puzzle, (3, 4, 1, 7, 6, 0, 2, 8, 5)) == ["UP", "DOWN", "LEFT"];
+@test actions(eight_puzzle, (4, 8, 1, 6, 0, 2, 3, 5, 7)) == ["UP", "DOWN", "LEFT", "RIGHT"];
+@test actions(eight_puzzle, (1, 0, 6, 8, 7, 5, 4, 2, 3)) == ["DOWN", "LEFT", "RIGHT"];
+@test actions(eight_puzzle, (1, 2, 3, 4, 5, 6, 7, 8, 0)) == ["UP", "LEFT"];
+
+@test get_result(eight_puzzle, (0, 1, 2, 3, 4, 5, 6, 7, 8), "DOWN") == (3, 1, 2, 0, 4, 5, 6, 7, 8);
+@test get_result(eight_puzzle, (6, 3, 5, 1, 8, 4, 2, 0, 7), "LEFT") == (6, 3, 5, 1, 8, 4, 0, 2, 7);
+@test get_result(eight_puzzle, (3, 4, 1, 7, 6, 0, 2, 8, 5), "UP") == (3, 4, 0, 7, 6, 1, 2, 8, 5);
+@test get_result(eight_puzzle, (1, 8, 4, 7, 2, 6, 3, 0, 5), "RIGHT") == (1, 8, 4, 7, 2, 6, 3, 5, 0);
+@test get_result(eight_puzzle, (1, 2, 3, 4, 5, 6, 7, 8, 0), "UP") == (1, 2, 3, 4, 5, 0, 7, 8, 6);
+
+@test !goal_test(eight_puzzle, (0, 1, 2, 3, 4, 5, 6, 7, 8));
+@test goal_test(eight_puzzle, (1, 2, 3, 4, 5, 6, 7, 8, 0));
+@test !goal_test(eight_puzzle2, (1, 2, 3, 4, 5, 6, 7, 8, 0));
+@test goal_test(eight_puzzle2, (0, 1, 2, 3, 4, 5, 6, 7, 8));
+
+@test check_solvability(eight_puzzle, (0, 1, 2, 3, 4, 5, 6, 7, 8));
+@test check_solvability(eight_puzzle, (6, 3, 5, 1, 8, 4, 2, 0, 7));
+@test check_solvability(eight_puzzle, (1, 0, 6, 8, 7, 5, 4, 2, 3));
+@test !check_solvability(eight_puzzle, (1, 2, 3, 4, 5, 6, 8, 7, 0));
+@test !check_solvability(eight_puzzle, (1, 0, 3, 2, 4, 5, 6, 7, 8));
+@test !check_solvability(eight_puzzle, (7, 0, 2, 8, 5, 3, 6, 4, 1));
+
+# NPuzzle generalizes EightPuzzle, and a shuffled instance is always solvable
+@test solution(astar_search(NPuzzle(initial=(1, 2, 3, 4, 5, 6, 0, 7, 8), size=3, shuffle=0))) == ["RIGHT", "RIGHT"];
+@test !(astar_search(NPuzzle(size=3, shuffle=15, rng=MersenneTwister(1))) === nothing);
+@test !(astar_search(NPuzzle(size=4, shuffle=10, rng=MersenneTwister(2))) === nothing);
+
+let cities = Dict(0=>(0, 0), 1=>(0, 1), 2=>(1, 1), 3=>(1, 0), 4=>(0.5, 2)),
+    tsp = TravelingSalesman(cities, initial=(0,)),
+    tour = astar_search(tsp).state
+    @test first(tour) == last(tour) == 0;
+    @test Set(tour) == Set(keys(cities));
+    # the MST heuristic is admissible, so A* finds the optimal tour
+    @test isapprox(value(tsp, tour), 3 + sqrt(5));
+end
+
+let ds = DisjointSets{Int64}()
+    for v in 1:4
+        make_set!(ds, v);
+    end
+    union!(ds, 1, 2);
+    union!(ds, 3, 4);
+    @test find(ds, 1) == find(ds, 2) && find(ds, 1) != find(ds, 3);
+end
+
+# the two-jug puzzle: with capacities 3 and 5, measure out 4
+let pour_solution = breadth_first_search(PourProblem((0, 0), [4], (3, 5)))
+    @test 4 in pour_solution.state;
+    @test length(solution(pour_solution)) == 6;
+end
+
+@test hill_climbing(PeakFindingProblem((1, 1), [[0, 5, 10, 20], [-3, 7, 11, 5]])) == (1, 4);
+@test hill_climbing(PeakFindingProblem((1, 1), [[0, 5, 10, 8], [-3, 7, 9, 999], [1, 2, 5, 11]])) == (1, 3);
+@test hill_climbing(PeakFindingProblem((3, 1), [[0, 5, 10, 8], [-3, 7, 9, 999], [1, 2, 5, 11]])) == (2, 4);
+
+let rng = MersenneTwister(1),
+    prob = PeakFindingProblem((1, 1), [[0, 5, 10, 20], [-3, 7, 11, 5]])
+    @test maximum(value(prob, simulated_annealing(prob, rng=rng).state) for _ in 1:100) == 20;
+    prob = PeakFindingProblem((1, 1), [[0, 5, 10, 8], [-3, 7, 9, 999], [1, 2, 5, 11]], directions=directions8);
+    @test maximum(value(prob, simulated_annealing(prob, rng=rng).state) for _ in 1:100) == 999;
+    local states = simulated_annealing_full(prob, rng=rng);
+    @test first(states) == (1, 1) && length(states) == 101;
+end
+
+# a unimodal grid (value x + y - 1, a single peak at (3, 3)): every local search reaches it
+let rng = MersenneTwister(0), grid = [[1, 2, 3], [2, 3, 4], [3, 4, 5]]
+    @test stochastic_hill_climbing(PeakFindingProblem((1, 1), grid), rng=rng) == (3, 3);
+    @test first_choice_hill_climbing(PeakFindingProblem((1, 1), grid), rng=rng) == (3, 3);
+    @test local_beam_search(PeakFindingProblem((1, 1), grid), k=3) == (3, 3);
+    @test random_restart_hill_climbing(PeakFindingProblem((1, 1), grid),
+                                        (() -> (rand(rng, 1:3), rand(rng, 1:3))), restarts=5) == (3, 3);
+end
+
+# a wall at x = 3 blocks the direct route, with a gap at y = 5
+let problem = GridProblem((1, 1), (5, 1), 5, 5, obstacles=[(3, y) for y in 1:4])
+    local astar = astar_search(problem);
+    @test astar.path_cost == breadth_first_search(problem).path_cost;
+    @test all(passable(problem, n.state) for n in path(astar));
+    # a goal walled off on every side is unreachable
+    @test astar_search(GridProblem((1, 1), (5, 5), 5, 5, obstacles=[(4, 5), (5, 4)])) === nothing;
+end
+
+# [Figure 4.11] the conditional plan of the erratic vacuum world reaches a goal from every outcome
+let problem = GraphProblemStochastic("State_1", ["State_7", "State_8"], aima.vacuum_world)
+    local run_plan;
+    run_plan = function(state, plan)
+        if (goal_test(problem, state))
+            return true;
+        end
+        if (length(plan) != 2)
+            return false;
+        end
+        return all(run_plan(r, plan[2][r]) for r in get_result(problem, state, plan[1]));
+    end
+    @test run_plan("State_1", and_or_graph_search(problem));
+end
+
+# [Figure 4.8] the genetic algorithm on graph coloring and on the 8 queens
+let rng = MersenneTwister(3), edges = [(1, 2), (1, 4), (2, 3), (3, 4)]
+    local fitness = (c -> sum(c[n1] != c[n2] for (n1, n2) in edges));
+    @test genetic_algorithm(init_population(8, ["R", "G"], 4, rng=rng), fitness, gene_pool=["R", "G"], rng=rng) in
+            (["R", "G", "R", "G"], ["G", "R", "G", "R"]);
+    @test genetic_algorithm(init_population(8, [0, 1], 4, rng=rng), fitness, rng=rng) in ([0, 1, 0, 1], [1, 0, 1, 0]);
+    local queens_fitness = function(q)
+        return sum(q[r1] != q[r2] && r1 - r2 != q[r1] - q[r2] && r1 - r2 != q[r2] - q[r1]
+                    for r1 in 1:length(q) for r2 in (r1 + 1):length(q));
+    end
+    local fittest = genetic_algorithm(init_population(100, collect(1:8), 8, rng=rng), queens_fitness,
+                                        gene_pool=collect(1:8), f_thres=25, rng=rng);
+    @test queens_fitness(fittest) >= 25;
+    @test length(recombine_uniform([1, 1, 1, 1], [0, 0, 0, 0], rng=rng)) == 4;
+    @test sum(recombine_uniform([1, 1, 1, 1], [0, 0, 0, 0], rng=rng)) == 2;
+    @test mutate([1, 2, 3], [0], 0.0, rng=rng) == [1, 2, 3];
+    @test fitness_threshold(fitness, nothing, [[0, 1, 0, 1]]) === nothing;
+end
+
+@test compare_graph_searchers()[2, :] == ["breadth_first_tree_search", "<  15/  16/  39/B>", "< 755/ 756/2101/N>", "<   9/  10/  32/WA>"];

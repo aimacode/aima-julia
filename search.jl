@@ -1,4 +1,6 @@
-import Base: ==, length, in, eltype;
+import Base: ==, length, in, eltype, union!;
+
+using Random;
 
 export Problem, InstrumentedProblem,
         actions, get_result, goal_test, path_cost, value,
@@ -27,7 +29,17 @@ export Problem, InstrumentedProblem,
         WordList, lookup, length, in,
         BoggleFinder, set_board, find, words, score,
         boggle_hill_climbing, mutate_boggle,
-        execute_searcher, compare_searchers, beautify_node;
+        execute_searcher, compare_searchers, beautify_node,
+        path_states, heuristic, best_first_tree_search, greedy_best_first_tree_search,
+        uniform_cost_tree_search, astar_tree_search, iterative_deepening_astar_search,
+        EightPuzzle, NPuzzle, find_blank_square, check_solvability,
+        DisjointSets, make_set!, union!, TravelingSalesman,
+        PourProblem, directions4, directions8, PeakFindingProblem, GridProblem, passable,
+        GraphProblemStochastic, vacuum_world,
+        stochastic_hill_climbing, first_choice_hill_climbing, random_restart_hill_climbing,
+        local_beam_search, simulated_annealing_full,
+        init_population, select_individuals, recombine, recombine_uniform, fitness_threshold,
+        compare_graph_searchers;
 
 #=
 
@@ -458,7 +470,7 @@ function breadth_first_search(problem::T) where {T <: AbstractProblem}
     end
     local frontier = FIFOQueue();
     push!(frontier, node);
-    local explored = Set{String}();
+    local explored = Set{Any}();
     while (length(frontier) != 0)
         node = pop!(frontier);
         push!(explored, node.state);
@@ -517,7 +529,7 @@ function best_first_graph_search(problem::T, f::Function) where {T <: AbstractPr
     end
     local frontier = PQueue();
     push!(frontier, node, f);
-    local explored = Set{typeof(problem.initial)}();
+    local explored = Set{Any}();
     while (length(frontier) != 0)
         node = pop!(frontier);
         if (goal_test(problem, node.state))
@@ -939,11 +951,11 @@ function astar_search(problem::GraphProblem; h::Union{Nothing, Function}=nothing
 end
 
 """
-    astar_search(problem::T; h::Function) where {T <: AbstractProblem}
+    astar_search(problem::T; h::Function=heuristic) where {T <: AbstractProblem}
 
 Apply the A* search (Fig. 3.14 with f = g + h) to any problem, with the heuristic h(problem, node).
 """
-function astar_search(problem::T; h::Function) where {T <: AbstractProblem}
+function astar_search(problem::T; h::Function=heuristic) where {T <: AbstractProblem}
     return best_first_graph_search(problem, (function(node::Node)
                                                 return node.path_cost + h(problem, node);
                                             end));
@@ -1181,7 +1193,7 @@ Return the solution node by applying the simulated annealing algorithm (Fig. 4.5
 problem 'problem' and schedule function 'schedule'. If a solution node can't be found,
 this function returns 'nothing' on failure.
 """
-function simulated_annealing(problem::T; schedule::Function=exp_schedule()) where {T <: AbstractProblem}
+function simulated_annealing(problem::T; schedule::Function=exp_schedule(), rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractProblem}
     local current_node = Node{typeof(problem.initial)}(problem.initial);
     for t in 0:(typemax(Int64) - 1)
         local temperature::Float64 = schedule(t);
@@ -1192,9 +1204,9 @@ function simulated_annealing(problem::T; schedule::Function=exp_schedule()) wher
         if (length(neighbors) == 0)
             return current_node;
         end
-        local next_node = rand(RandomDeviceInstance, neighbors);
+        local next_node = rand(rng, neighbors);
         delta_e = value(problem, next_node.state) - value(problem, current_node.state);
-        if ((delta_e > 0) || (exp(delta_e/temperature) > rand(RandomDeviceInstance)))
+        if ((delta_e > 0) || (exp(delta_e/temperature) > rand(rng)))
             current_node = next_node;
         end
     end
@@ -1214,7 +1226,7 @@ function or_search(problem::T, state::AbstractVector, path::AbstractVector) wher
         return nothing;
     end
     for action in actions(problem, state)
-        local plan = and_search(get_result(problem, state, action), vcat(path, [state,]));
+        local plan = and_search(problem, get_result(problem, state, action), vcat(path, [state,]));
         if (plan != nothing)
             return [action, plan];
         end
@@ -1238,7 +1250,7 @@ function or_search(problem::T, state::String, path::AbstractVector) where {T <: 
     return nothing;
 end
 
-function and_search(problem::T, states::AbstractVector, path::AbstractVector) where {T <: AbstractVector}
+function and_search(problem::T, states::AbstractVector, path::AbstractVector) where {T <: AbstractProblem}
     local plan = Dict{Any, Any}();
     for state in states
         plan[state] = or_search(problem, state, path);
@@ -1843,3 +1855,759 @@ function beautify_node(n::Node)
     return @sprintf("%s%s%s", "<Node ", string(n.state), ">");
 end
 
+
+"""
+    path_states(n::Node)
+
+Return the states along the path from the root node of node 'n' to 'n'.
+"""
+function path_states(n::Node)
+    return [node.state for node in path(n)];
+end
+
+"""
+    heuristic(problem::T, node::Node) where {T <: AbstractProblem}
+
+Return the heuristic estimate h(n) of the cost from the given node 'node' to a goal of
+the problem 'problem'. It is the default 'h' of astar_search(), astar_tree_search() and
+iterative_deepening_astar_search(), and each problem with a heuristic defines its own method.
+"""
+function heuristic(gp::GraphProblem, node::Node)
+    return initial_to_goal_distance(gp, node);
+end
+
+function heuristic(ip::InstrumentedProblem, node::Node)
+    return heuristic(ip.problem, node);
+end
+
+"""
+    heuristic(problem::NQueensProblem, node::Node)
+
+Return the number of ordered pairs of queens that attack each other in the state of 'node'.
+"""
+function heuristic(problem::NQueensProblem, node::Node)
+    local state = node.state;
+    local num_conflicts::Int64 = 0;
+    for c1 in 1:length(state), c2 in 1:length(state)
+        if (c1 != c2 && !(state[c1] === nothing) && !(state[c2] === nothing))
+            num_conflicts = num_conflicts + Int64(conflict(problem, state[c1], c1, state[c2], c2));
+        end
+    end
+    return Float64(num_conflicts);
+end
+
+"""
+    best_first_tree_search(problem::T, f::Function) where {T <: AbstractProblem}
+
+Search the nodes with the lowest f scores first, without remembering the states already
+reached. This is the tree-search counterpart of best_first_graph_search(): it is faster when
+the state space is a tree, but it does not terminate on a graph with cycles unless f grows
+along every path (as the path cost does).
+"""
+function best_first_tree_search(problem::T, f::Function) where {T <: AbstractProblem}
+    local node = Node{typeof(problem.initial)}(problem.initial);
+    local frontier = PQueue();
+    push!(frontier, node, f);
+    while (length(frontier) != 0)
+        node = pop!(frontier);
+        if (goal_test(problem, node.state))
+            return node;
+        end
+        for child in expand(node, problem)
+            push!(frontier, child, f);
+        end
+    end
+    return nothing;
+end
+
+const greedy_best_first_tree_search = best_first_tree_search;
+
+"""
+    uniform_cost_tree_search(problem::T) where {T <: AbstractProblem}
+
+Tree-search version of the uniform-cost search (Fig. 3.14).
+"""
+function uniform_cost_tree_search(problem::T) where {T <: AbstractProblem}
+    return best_first_tree_search(problem, (n::Node -> n.path_cost));
+end
+
+"""
+    astar_tree_search(problem::T; h::Function=heuristic) where {T <: AbstractProblem}
+
+Tree-search version of the A* search (best-first tree search with f(n) = g(n) + h(n)),
+with the heuristic h(problem, node).
+"""
+function astar_tree_search(problem::T; h::Function=heuristic) where {T <: AbstractProblem}
+    return best_first_tree_search(problem, (n::Node -> n.path_cost + h(problem, n)));
+end
+
+"""
+    iterative_deepening_astar_search(problem::T; h::Function=heuristic) where {T <: AbstractProblem}
+
+Apply the iterative-deepening A* search (Section 3.5.3) to the given problem: repeatedly run a
+depth-first search bounded by an f = g + h contour, raising the bound to the smallest f that
+exceeded it, until a goal within the bound is found. Return the goal node, or 'nothing'.
+"""
+function iterative_deepening_astar_search(problem::T; h::Function=heuristic) where {T <: AbstractProblem}
+    local f = (n::Node -> n.path_cost + h(problem, n));
+    local contour;
+    contour = function(node::Node, bound::Float64)
+        local fn::Float64 = f(node);
+        if (fn > bound)
+            return fn;
+        end
+        if (goal_test(problem, node.state))
+            return node;
+        end
+        local minimum::Float64 = Inf;
+        local ancestors = path_states(node);
+        for child in expand(node, problem)
+            # avoid the cycles along the current path
+            if (!(child.state in ancestors))
+                local result = contour(child, bound);
+                if (result isa Node)
+                    return result;
+                end
+                minimum = min(minimum, result);
+            end
+        end
+        return minimum;
+    end
+    local root = Node{typeof(problem.initial)}(problem.initial);
+    local bound::Float64 = f(root);
+    while (true)
+        local result = contour(root, bound);
+        if (result isa Node)
+            return result;
+        elseif (result == Inf)
+            return nothing;
+        end
+        bound = result;
+    end
+end
+
+#=
+
+    EightPuzzle is the problem of sliding the tiles numbered from 1 to 8 on a 3x3 board where
+
+    one of the squares is blank (Fig. 3.3). A state is a tuple of 9 integers, whose i-th element
+
+    is the tile at the i-th square in row-major order (0 for the blank).
+
+=#
+abstract type AbstractSlidingPuzzle <: AbstractProblem end;
+
+struct EightPuzzle <: AbstractSlidingPuzzle
+    initial::NTuple{9, Int64}
+    goal::NTuple{9, Int64}
+
+    function EightPuzzle(initial::NTuple{9, Int64}; goal::NTuple{9, Int64}=(1, 2, 3, 4, 5, 6, 7, 8, 0))
+        return new(initial, goal);
+    end
+end
+
+EightPuzzle(initial::NTuple{9, Int64}, goal::NTuple{9, Int64}) = EightPuzzle(initial, goal=goal);
+
+"""
+    find_blank_square(problem, state::Tuple)
+
+Return the index of the blank square in the given state.
+"""
+find_blank_square(problem::AbstractSlidingPuzzle, state::Tuple) = findfirst(isequal(0), state);
+
+sliding_puzzle_size(problem::EightPuzzle) = 3;
+
+function actions(problem::AbstractSlidingPuzzle, state::NTuple{N, Int64}) where N
+    local n::Int64 = sliding_puzzle_size(problem);
+    local i::Int64 = find_blank_square(problem, state) - 1;
+    local possible_actions = ["UP", "DOWN", "LEFT", "RIGHT"];
+    (i % n == 0) && filter!(a -> a != "LEFT", possible_actions);
+    (i < n) && filter!(a -> a != "UP", possible_actions);
+    (i % n == n - 1) && filter!(a -> a != "RIGHT", possible_actions);
+    (i >= n * n - n) && filter!(a -> a != "DOWN", possible_actions);
+    return possible_actions;
+end
+
+function get_result(problem::AbstractSlidingPuzzle, state::NTuple{N, Int64}, action::String) where N
+    local n::Int64 = sliding_puzzle_size(problem);
+    local blank::Int64 = find_blank_square(problem, state);
+    local neighbor::Int64 = blank + Dict("UP"=>-n, "DOWN"=>n, "LEFT"=>-1, "RIGHT"=>1)[action];
+    local new_state = collect(state);
+    new_state[blank], new_state[neighbor] = new_state[neighbor], new_state[blank];
+    return Tuple(new_state);
+end
+
+goal_test(problem::EightPuzzle, state::Tuple) = (state == problem.goal);
+
+path_cost(problem::AbstractProblem, cost::Float64, state1::Tuple, action, state2::Tuple) = cost + 1.0;
+
+function count_inversions(state::Tuple)
+    local inversions::Int64 = 0;
+    for i in 1:length(state), j in (i + 1):length(state)
+        if (state[i] != 0 && state[j] != 0 && state[i] > state[j])
+            inversions = inversions + 1;
+        end
+    end
+    return inversions;
+end
+
+"""
+    check_solvability(problem::EightPuzzle, state::Tuple)
+
+Return whether the goal (1, ..., 8, 0) can be reached from the given state, i.e., whether the
+number of inversions is even.
+"""
+check_solvability(problem::EightPuzzle, state::Tuple) = iseven(count_inversions(state));
+
+"""
+    heuristic(problem::EightPuzzle, node::Node)
+
+Return the number of misplaced tiles (h1 of section 3.6.1).
+"""
+heuristic(problem::EightPuzzle, node::Node) = Float64(sum(s != g for (s, g) in zip(node.state, problem.goal)));
+
+#=
+
+    NPuzzle generalizes the EightPuzzle to the tiles numbered from 1 to n^2 - 1 on a nxn board.
+
+    Without an initial state the puzzle starts from the goal shuffled by 'shuffle' random moves.
+
+=#
+struct NPuzzle{N} <: AbstractSlidingPuzzle
+    initial::NTuple{N, Int64}
+    goal::NTuple{N, Int64}
+    size::Int64
+
+    function NPuzzle(;initial::Union{Nothing, Tuple}=nothing, goal::Union{Nothing, Tuple}=nothing,
+                    size::Int64=3, shuffle::Int64=10, rng::AbstractRNG=RandomDeviceInstance)
+        local N = size * size;
+        local g = (goal === nothing) ? (Tuple(1:(N - 1))..., 0) : goal;
+        local s = (initial === nothing) ? g : initial;
+        local np = new{N}(s, g, size);
+        for _ in 1:shuffle
+            s = get_result(np, s, rand(rng, actions(np, s)));
+        end
+        np = new{N}(s, g, size);
+        if (length(g) != N || length(s) != N)
+            error("NPuzzle(): the states must have ", N, " squares!");
+        end
+        if (!check_solvability(np, s))
+            error("NPuzzle(): the puzzle is not solvable from the given initial state!");
+        end
+        return np;
+    end
+end
+
+sliding_puzzle_size(problem::NPuzzle) = problem.size;
+
+goal_test(problem::NPuzzle, state::Tuple) = (state == problem.goal);
+
+"""
+    check_solvability(problem::NPuzzle, state::Tuple)
+
+Return whether the puzzle is solvable from the given state: for an odd size the number of
+inversions must be even, for an even size its parity must differ from the parity of the row
+of the blank, counted from the top.
+"""
+function check_solvability(problem::NPuzzle, state::Tuple)
+    local inversions = count_inversions(state);
+    if (isodd(problem.size))
+        return iseven(inversions);
+    end
+    local row = div(find_blank_square(problem, state) - 1, problem.size);
+    return isodd(row + inversions);
+end
+
+heuristic(problem::NPuzzle, node::Node) = Float64(sum(s != g for (s, g) in zip(node.state, problem.goal)));
+
+#=
+
+    DisjointSets is a union-find structure with union by rank, used to build the minimum
+
+    spanning tree of the TravelingSalesman heuristic.
+
+=#
+struct DisjointSets{T}
+    parent::Dict{T, T}
+    rank::Dict{T, Int64}
+
+    DisjointSets{T}() where T = new(Dict{T, T}(), Dict{T, Int64}());
+end
+
+function make_set!(ds::DisjointSets, vertex)
+    ds.parent[vertex] = vertex;
+    ds.rank[vertex] = 0;
+    nothing;
+end
+
+function find(ds::DisjointSets, vertex)
+    return (ds.parent[vertex] == vertex) ? vertex : find(ds, ds.parent[vertex]);
+end
+
+function union!(ds::DisjointSets, u, v)
+    local ru = find(ds, u);
+    local rv = find(ds, v);
+    if (ds.rank[ru] > ds.rank[rv])
+        ds.parent[rv] = ru;
+    elseif (ds.rank[ru] < ds.rank[rv])
+        ds.parent[ru] = rv;
+    else
+        ds.parent[ru] = rv;
+        ds.rank[rv] = ds.rank[rv] + 1;
+    end
+    return ds;
+end
+
+#=
+
+    TravelingSalesman is the problem of finding the shortest tour that visits every city once
+
+    and returns to the start (section 4.1). A state is the tuple of the cities visited so far.
+
+=#
+struct TravelingSalesman <: AbstractProblem
+    initial::Tuple
+    cities::Vector{Int64}
+    distances::Dict{Tuple{Int64, Int64}, Float64}
+
+    function TravelingSalesman(all_cities::Dict{Int64, <:Tuple}; initial::Tuple=(first(sort(collect(keys(all_cities)))),))
+        local cities = sort(collect(keys(all_cities)));
+        local d = Dict{Tuple{Int64, Int64}, Float64}((i, j)=>distance(Tuple(all_cities[i]), Tuple(all_cities[j]))
+                                                    for i in cities for j in cities);
+        return new(initial, cities, d);
+    end
+end
+
+unvisited_cities(problem::TravelingSalesman, state::Tuple) = [c for c in problem.cities if !(c in state)];
+
+function actions(problem::TravelingSalesman, state::Tuple)
+    return (length(state) == length(problem.cities)) ? [first(state)] : unvisited_cities(problem, state);
+end
+
+get_result(problem::TravelingSalesman, state::Tuple, action::Int64) = (state..., action);
+
+function goal_test(problem::TravelingSalesman, state::Tuple)
+    return length(state) == length(problem.cities) + 1 && first(state) == last(state);
+end
+
+function path_cost(problem::TravelingSalesman, cost::Float64, state1::Tuple, action::Int64, state2::Tuple)
+    return cost + problem.distances[(last(state1), last(state2))];
+end
+
+"""
+    value(problem::TravelingSalesman, state::Tuple)
+
+Return the length of the (possibly partial) tour 'state'.
+"""
+function value(problem::TravelingSalesman, state::Tuple)
+    return sum((problem.distances[(state[i], state[i + 1])] for i in 1:(length(state) - 1)), init=0.0);
+end
+
+"""
+    heuristic(problem::TravelingSalesman, node::Node)
+
+Return the total edge weight of the minimum spanning tree (Kruskal) over the cities that
+have not been visited yet, an admissible heuristic.
+"""
+function heuristic(problem::TravelingSalesman, node::Node)
+    local unvisited = unvisited_cities(problem, node.state);
+    local ds = DisjointSets{Int64}();
+    for v in unvisited
+        make_set!(ds, v);
+    end
+    local edges = [(u, v) for u in unvisited for v in unvisited if (u < v)];
+    sort!(edges, by=(e -> problem.distances[e]));
+    local forest::Float64 = 0.0;
+    for (u, v) in edges
+        if (find(ds, u) != find(ds, v))
+            forest = forest + problem.distances[(u, v)];
+            union!(ds, u, v);
+        end
+    end
+    return forest;
+end
+
+#=
+
+    PourProblem is the problem of pouring water between jugs to obtain some water level
+
+    in one of them. A state is the tuple of the levels, 'capacities' the tuple of the capacities
+
+    and 'goals' the levels to reach, e.g., PourProblem((0, 0), [4], (3, 5)).
+
+=#
+struct PourProblem <: AbstractProblem
+    initial::Tuple
+    goals::Vector{Int64}
+    capacities::Tuple
+end
+
+function actions(problem::PourProblem, state::Tuple)
+    local jugs = 1:length(state);
+    return vcat(Any[("Fill", i) for i in jugs if (state[i] != problem.capacities[i])],
+                Any[("Dump", i) for i in jugs if (state[i] != 0)],
+                Any[("Pour", i, j) for i in jugs for j in jugs if (i != j)]);
+end
+
+function get_result(problem::PourProblem, state::Tuple, action::Tuple)
+    local result = collect(state);
+    local act, i, j = action[1], action[2], action[end];
+    if (act == "Fill")
+        result[i] = problem.capacities[i];
+    elseif (act == "Dump")
+        result[i] = 0;
+    elseif (act == "Pour")
+        local a, b = state[i], state[j];
+        result[i], result[j] = (a + b <= problem.capacities[j]) ? (0, a + b) :
+                                (a + b - problem.capacities[j], problem.capacities[j]);
+    else
+        error("get_result(): unknown action ", action, "!");
+    end
+    return Tuple(result);
+end
+
+goal_test(problem::PourProblem, state::Tuple) = any(level in problem.goals for level in state);
+
+# The moves of PeakFindingProblem and GridProblem, in a fixed order.
+const directions4 = [Pair("W", (-1, 0)), Pair("N", (0, 1)), Pair("E", (1, 0)), Pair("S", (0, -1))];
+const directions8 = vcat(directions4, [Pair("NW", (-1, 1)), Pair("NE", (1, 1)), Pair("SE", (1, -1)), Pair("SW", (-1, -1))]);
+
+direction_vector(directions::AbstractVector, action::String) = last(directions[findfirst(p -> first(p) == action, directions)]);
+
+#=
+
+    PeakFindingProblem is the problem of finding the highest peak in a grid of values, the state
+
+    being the (row, column) index of a cell, for the local search algorithms of section 4.1.
+
+=#
+mutable struct PeakFindingProblem <: AbstractProblem
+    initial::Tuple{Int64, Int64}
+    grid::Matrix
+    directions::Vector{Pair{String, Tuple{Int64, Int64}}}
+
+    function PeakFindingProblem(initial::Tuple{Int64, Int64}, grid::AbstractMatrix; directions::AbstractVector=directions4)
+        return new(initial, Matrix(grid), directions);
+    end
+end
+
+PeakFindingProblem(initial::Tuple{Int64, Int64}, grid::AbstractVector; directions::AbstractVector=directions4) =
+    PeakFindingProblem(initial, permutedims(reduce(hcat, grid)), directions=directions);
+
+function actions(problem::PeakFindingProblem, state::Tuple{Int64, Int64})
+    local n, m = size(problem.grid);
+    return [a for (a, d) in problem.directions
+            if (1 <= state[1] + d[1] <= n && 1 <= state[2] + d[2] <= m)];
+end
+
+get_result(problem::PeakFindingProblem, state::Tuple{Int64, Int64}, action::String) =
+    state .+ direction_vector(problem.directions, action);
+
+value(problem::PeakFindingProblem, state::Tuple{Int64, Int64}) = problem.grid[state[1], state[2]];
+
+goal_test(problem::PeakFindingProblem, state::Tuple{Int64, Int64}) = false;
+
+#=
+
+    GridProblem is the shortest-path problem on a 'width'x'height' grid of (x, y) cells, with
+
+    1 <= x <= width and 1 <= y <= height, moving by unit steps between the cells that are not
+
+    obstacles, 4-connected by default (directions8 for the 8-connected grid).
+
+=#
+struct GridProblem <: AbstractProblem
+    initial::Tuple{Int64, Int64}
+    goal::Tuple{Int64, Int64}
+    width::Int64
+    height::Int64
+    obstacles::Set{Tuple{Int64, Int64}}
+    directions::Vector{Pair{String, Tuple{Int64, Int64}}}
+
+    function GridProblem(initial::Tuple{Int64, Int64}, goal::Tuple{Int64, Int64}, width::Int64, height::Int64;
+                        obstacles=(), directions::AbstractVector=directions4)
+        return new(initial, goal, width, height, Set{Tuple{Int64, Int64}}(obstacles), directions);
+    end
+end
+
+"""
+    passable(problem::GridProblem, cell::Tuple)
+
+Return whether the cell is on the grid and is not an obstacle.
+"""
+function passable(problem::GridProblem, cell::Tuple)
+    return 1 <= cell[1] <= problem.width && 1 <= cell[2] <= problem.height && !(cell in problem.obstacles);
+end
+
+actions(problem::GridProblem, state::Tuple{Int64, Int64}) =
+    [a for (a, d) in problem.directions if passable(problem, state .+ d)];
+
+get_result(problem::GridProblem, state::Tuple{Int64, Int64}, action::String) =
+    state .+ direction_vector(problem.directions, action);
+
+goal_test(problem::GridProblem, state::Tuple{Int64, Int64}) = (state == problem.goal);
+
+heuristic(problem::GridProblem, node::Node) = Float64(sum(abs.(node.state .- problem.goal)));
+
+#=
+
+    GraphProblemStochastic is a GraphProblem whose actions are nondeterministic: the graph maps
+
+    each state and action to the array of the states the action can lead to, e.g., the erratic
+
+    vacuum world of Fig. 4.9 (vacuum_world).
+
+=#
+struct GraphProblemStochastic <: AbstractProblem
+    initial::String
+    goal::Vector{String}
+    graph::Graph
+end
+
+actions(problem::GraphProblemStochastic, state::String) = sort(collect(keys(get_linked_nodes(problem.graph, state))));
+
+get_result(problem::GraphProblemStochastic, state::String, action::String) = get_linked_nodes(problem.graph, state, b=action);
+
+goal_test(problem::GraphProblemStochastic, state::String) = (state in problem.goal);
+
+# The erratic vacuum world (Fig. 4.9)
+vacuum_world = Graph{String}(dict=Dict{String, Any}(
+                        "State_1"=>Dict("Suck"=>["State_7", "State_5"], "Right"=>["State_2"]),
+                        "State_2"=>Dict("Suck"=>["State_8", "State_4"], "Left"=>["State_2"]),
+                        "State_3"=>Dict("Suck"=>["State_7"], "Right"=>["State_4"]),
+                        "State_4"=>Dict("Suck"=>["State_4", "State_2"], "Left"=>["State_3"]),
+                        "State_5"=>Dict("Suck"=>["State_5", "State_1"], "Right"=>["State_6"]),
+                        "State_6"=>Dict("Suck"=>["State_8"], "Left"=>["State_5"]),
+                        "State_7"=>Dict("Suck"=>["State_7", "State_3"], "Right"=>["State_8"]),
+                        "State_8"=>Dict("Suck"=>["State_8", "State_6"], "Left"=>["State_7"])));
+
+#=
+
+    The following hill-climbing variants and the local beam search are described in section 4.1
+
+    without pseudocode: they take the random number generator 'rng' to be reproducible.
+
+=#
+
+"""
+    stochastic_hill_climbing(problem::T; rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractProblem}
+
+Hill climbing that moves to a random uphill neighbor instead of the steepest one (section 4.1.1).
+"""
+function stochastic_hill_climbing(problem::T; rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractProblem}
+    local current = Node{typeof(problem.initial)}(problem.initial);
+    while (true)
+        local uphill = [n for n in expand(current, problem) if (value(problem, n.state) > value(problem, current.state))];
+        if (isempty(uphill))
+            break;
+        end
+        current = rand(rng, uphill);
+    end
+    return current.state;
+end
+
+"""
+    first_choice_hill_climbing(problem::T; tries::Int64=100, rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractProblem}
+
+Hill climbing that generates random successors until one is better than the current state,
+giving up after 'tries' successors (section 4.1.1).
+"""
+function first_choice_hill_climbing(problem::T; tries::Int64=100, rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractProblem}
+    local current = Node{typeof(problem.initial)}(problem.initial);
+    while (true)
+        local neighbors = expand(current, problem);
+        if (isempty(neighbors))
+            break;
+        end
+        local better = nothing;
+        for _ in 1:tries
+            local candidate = rand(rng, neighbors);
+            if (value(problem, candidate.state) > value(problem, current.state))
+                better = candidate;
+                break;
+            end
+        end
+        if (better === nothing)
+            break;
+        end
+        current = better;
+    end
+    return current.state;
+end
+
+"""
+    random_restart_hill_climbing(problem::T, new_state::Function; restarts::Int64=10) where {T <: AbstractProblem}
+
+Run hill_climbing() from 'restarts' initial states given by the 0-argument function 'new_state'
+and return the best state found (section 4.1.1). It sets problem.initial, so 'problem' must be mutable.
+"""
+function random_restart_hill_climbing(problem::T, new_state::Function; restarts::Int64=10) where {T <: AbstractProblem}
+    local best = nothing;
+    for _ in 1:restarts
+        problem.initial = new_state();
+        local state = hill_climbing(problem);
+        if (best === nothing || value(problem, state) > value(problem, best))
+            best = state;
+        end
+    end
+    return best;
+end
+
+"""
+    local_beam_search(problem::T; k::Int64=4, new_state::Union{Nothing, Function}=nothing, iterations::Int64=1000) where {T <: AbstractProblem}
+
+Keep 'k' states and at each step replace them with the 'k' best successors of all of them, stopping
+when none improves on the best current state (section 4.1.3). The initial states are given by the
+0-argument function 'new_state', or are the initial state of the problem.
+"""
+function local_beam_search(problem::T; k::Int64=4, new_state::Union{Nothing, Function}=nothing, iterations::Int64=1000) where {T <: AbstractProblem}
+    local current = [Node{typeof(problem.initial)}((new_state === nothing) ? problem.initial : new_state()) for _ in 1:k];
+    for _ in 1:iterations
+        local neighbors = reduce(vcat, [expand(n, problem) for n in current]);
+        if (isempty(neighbors))
+            break;
+        end
+        local best = sort(neighbors, by=(n -> value(problem, n.state)), rev=true)[1:min(k, length(neighbors))];
+        if (value(problem, first(best).state) <= maximum(value(problem, n.state) for n in current))
+            break;
+        end
+        current = best;
+    end
+    return argmax(current, (n -> value(problem, n.state))).state;
+end
+
+"""
+    simulated_annealing_full(problem::T; schedule::Function=exp_schedule(), rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractProblem}
+
+Apply simulated_annealing() (Fig. 4.5) and return all the states it visits.
+"""
+function simulated_annealing_full(problem::T; schedule::Function=exp_schedule(), rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractProblem}
+    local states = [];
+    local current = Node{typeof(problem.initial)}(problem.initial);
+    for t in 0:(typemax(Int64) - 1)
+        push!(states, current.state);
+        local temperature::Float64 = schedule(t);
+        if (temperature == 0)
+            return states;
+        end
+        local neighbors = expand(current, problem);
+        if (isempty(neighbors))
+            return states;
+        end
+        local next_node = rand(rng, neighbors);
+        local delta_e = value(problem, next_node.state) - value(problem, current.state);
+        if (delta_e > 0 || exp(delta_e / temperature) > rand(rng))
+            current = next_node;
+        end
+    end
+    return states;
+end
+
+#=
+
+    The genetic algorithm (Fig. 4.8) on individuals that are arrays of genes from 'gene_pool'.
+
+=#
+
+"""
+    init_population(pop_number::Int64, gene_pool::AbstractVector, state_length::Int64; rng::AbstractRNG=RandomDeviceInstance)
+
+Return 'pop_number' random individuals of 'state_length' genes from 'gene_pool'.
+"""
+function init_population(pop_number::Int64, gene_pool::AbstractVector, state_length::Int64; rng::AbstractRNG=RandomDeviceInstance)
+    return [[rand(rng, gene_pool) for _ in 1:state_length] for _ in 1:pop_number];
+end
+
+"""
+    select_individuals(r::Int64, population::AbstractVector, fitness::Function; rng::AbstractRNG=RandomDeviceInstance)
+
+Select 'r' individuals of the population, each with probability proportional to its fitness.
+"""
+function select_individuals(r::Int64, population::AbstractVector, fitness::Function; rng::AbstractRNG=RandomDeviceInstance)
+    local totals = cumsum([Float64(fitness(x)) for x in population]);
+    if (last(totals) <= 0)
+        return [rand(rng, population) for _ in 1:r];
+    end
+    return [population[min(searchsortedfirst(totals, rand(rng) * last(totals)), length(population))] for _ in 1:r];
+end
+
+"""
+    recombine(x::AbstractVector, y::AbstractVector; rng::AbstractRNG=RandomDeviceInstance)
+
+Single-point crossover: a random-length prefix of 'x' followed by the rest of 'y'.
+"""
+function recombine(x::AbstractVector, y::AbstractVector; rng::AbstractRNG=RandomDeviceInstance)
+    local c = rand(rng, 0:(length(x) - 1));
+    return vcat(x[1:c], y[(c + 1):end]);
+end
+
+"""
+    recombine_uniform(x::AbstractVector, y::AbstractVector; rng::AbstractRNG=RandomDeviceInstance)
+
+Uniform crossover: half of the genes, at random positions, from 'x' and the others from 'y'.
+"""
+function recombine_uniform(x::AbstractVector, y::AbstractVector; rng::AbstractRNG=RandomDeviceInstance)
+    local n = length(x);
+    local result = copy(x);
+    for (i, ix) in enumerate(randperm(rng, n))
+        result[ix] = (i - 1 < n / 2) ? x[ix] : y[ix];
+    end
+    return result;
+end
+
+"""
+    mutate(x::AbstractVector, gene_pool::AbstractVector, pmut::Float64; rng::AbstractRNG=RandomDeviceInstance)
+
+With probability 'pmut', replace a random gene of 'x' with a random gene of 'gene_pool'.
+"""
+function mutate(x::AbstractVector, gene_pool::AbstractVector, pmut::Float64; rng::AbstractRNG=RandomDeviceInstance)
+    if (rand(rng) >= pmut)
+        return x;
+    end
+    local result = copy(x);
+    result[rand(rng, 1:length(x))] = rand(rng, gene_pool);
+    return result;
+end
+
+"""
+    fitness_threshold(fitness::Function, f_thres, population::AbstractVector)
+
+Return the fittest individual if its fitness reaches 'f_thres', otherwise 'nothing'.
+"""
+function fitness_threshold(fitness::Function, f_thres, population::AbstractVector)
+    if (f_thres === nothing)
+        return nothing;
+    end
+    local fittest = argmax(population, fitness);
+    return (fitness(fittest) >= f_thres) ? fittest : nothing;
+end
+
+"""
+    genetic_algorithm(population::AbstractVector{<:AbstractVector}, fitness::Function; gene_pool::AbstractVector=[0, 1], f_thres=nothing, ngen::Int64=1000, pmut::Float64=0.1, rng::AbstractRNG=RandomDeviceInstance)
+
+Apply the genetic algorithm (Fig. 4.8) to a population of arrays of genes, stopping when an
+individual reaches the fitness 'f_thres' or after 'ngen' generations, and return the fittest individual.
+"""
+function genetic_algorithm(population::AbstractVector{<:AbstractVector}, fitness::Function; gene_pool::AbstractVector=[0, 1],
+                            f_thres=nothing, ngen::Int64=1000, pmut::Float64=0.1, rng::AbstractRNG=RandomDeviceInstance)
+    for _ in 1:ngen
+        population = [mutate(recombine(select_individuals(2, population, fitness, rng=rng)..., rng=rng), gene_pool, pmut, rng=rng)
+                        for _ in 1:length(population)];
+        local fittest = fitness_threshold(fitness, f_thres, population);
+        if (!(fittest === nothing))
+            return fittest;
+        end
+    end
+    return argmax(population, fitness);
+end
+
+"""
+    compare_graph_searchers()
+
+Return the table of compare_searchers() on the Romania and Australia graph problems.
+"""
+function compare_graph_searchers()
+    return compare_searchers([GraphProblem("A", "B", romania), GraphProblem("O", "N", romania),
+                            GraphProblem("Q", "WA", australia)],
+                            ["Searcher", "Romania(A, B)", "Romania(O, N)", "Australia"]);
+end
