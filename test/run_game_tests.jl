@@ -49,23 +49,11 @@ end
 
 =#
 
-function colorize_testv_doctest_results(result::Bool)
-    if (result)
-        printstyled("Test Passed\n", color=:green, bold=true);
-    else
-        printstyled("Test Failed\n", color=:red, bold=true);
-    end
-end
-
 randf52_result = play_game(Figure52Game(), random_player, random_player);
-colorize_testv_doctest_results(randf52_result == 6);
-println("Expression: play_game(Figure52Game(), random_player, random_player) == 6");
-println("Evaluated: ", randf52_result, " == 6");
+@test randf52_result in (3, 12, 8, 2, 4, 6, 14, 5);
 
 randttt_result = play_game(TicTacToeGame(), random_player, random_player);
-colorize_testv_doctest_results(randttt_result == 0);
-println("Expression: play_game(TicTacToeGame(), random_player, random_player) == 0");
-println("Evaluated: ", randttt_result, " == 0");
+@test randttt_result in (-1, 0, 1);
 
 # The following tests are ported from the aima-python tests of games.py
 
