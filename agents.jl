@@ -122,10 +122,10 @@ struct RandomAgentProgram <: AgentProgram
 end
 
 struct Rule   # condition-action rules
-    condition::String
+    condition::Any
     action::String
 
-    function Rule(cond::String, action::String)
+    function Rule(cond, action::String)
         return new(cond, action);
     end
 end
@@ -134,17 +134,18 @@ end
 
     SimpleReflexAgentProgram is an agent program implementation that contains
 
-    a set of condition-action rules.
+    a set of condition-action rules and the function 'interpret_input' that maps
+
+    a percept to the state the rules are matched against.
 
 =#
 struct SimpleReflexAgentProgram <: AgentProgram
     isTracing::Bool
     rules::Array{Rule, 1}
+    interpret_input::Function
 
-    function SimpleReflexAgentProgram(rules_array::Array{Rule, 1};trace::Bool=false)
-        srap = new(Bool(trace));
-        srap.rules = deepcopy(rules_array);
-        return rules_array;
+    function SimpleReflexAgentProgram(rules_array::Array{Rule, 1}; interpret_input::Function=identity, trace::Bool=false)
+        return new(Bool(trace), deepcopy(rules_array), interpret_input);
     end
 end
 
@@ -152,22 +153,21 @@ end
 
     ModelBasedReflexAgentProgram is an agent program implementation that contains
 
-    a set of condition-action rules and the model of the environment.
+    a set of condition-action rules, the model of the environment and the function
+
+    'update_state(state, action, percept, model)' that returns the new state.
 
 =#
 mutable struct ModelBasedReflexAgentProgram <: AgentProgram
     isTracing::Bool
-    state::Dict{Any, Any}
-    model::Dict{Any, Any}
+    state::Any
+    model::Any
     rules::Array{Rule, 1}
+    update_state::Function
     action::String          # most recent action, initialized to empty string ""
 
-    function ModelBasedReflexAgentProgram(state::Dict{Any, Any}, model::Dict{Any, Any}, rules::Array{Rule, 1}; trace::Bool=false)
-        mbrap = new(Bool(trace));
-        mbrap.state = deepcopy(state);
-        mbrap.model = deepcopy(model);
-        mbrap.rules = deepcopy(rules);
-        return mbrap;
+    function ModelBasedReflexAgentProgram(state, model, rules::Array{Rule, 1}, update_state::Function; trace::Bool=false)
+        return new(Bool(trace), deepcopy(state), deepcopy(model), deepcopy(rules), update_state, "");
     end
 end
 
@@ -319,7 +319,7 @@ end
 mutable struct Arrow <: EnvironmentObject
     location::Tuple{Any, Any}
 
-    function Array()
+    function Arrow()
         return new();
     end
 end
@@ -345,7 +345,7 @@ function execute(ap::TableDrivenAgentProgram, percept::Tuple{Any, Any})
     if (haskey(ap.table, Tuple((ap.percepts...,))))
         action = ap.table[Tuple((ap.percepts...,))]  # convert percept sequence to tuple
         if (ap.isTracing)
-            @printf("%s perceives %s and does %s\n", string(typeof(ap)), string(percept), action.name);
+            @printf("%s perceives %s and does %s\n", string(typeof(ap)), string(percept), action);
         end
     else
         # The table is not complete with all possible percept sequences.
@@ -428,7 +428,9 @@ function execute(ap::RandomAgentProgram, percept::Tuple{Any, Any})
     return rand(RandomDeviceInstance, ap.actions);
 end
 
-function rule_match(state::String, rules::Array{Rule, 1})
+execute(ap::RandomAgentProgram, percept::AbstractVector) = rand(RandomDeviceInstance, ap.actions);
+
+function rule_match(state, rules::Array{Rule, 1})
     for element in rules
         if (state == element.condition)
             return element;
@@ -456,6 +458,10 @@ function update_state(ap::T, percept::Tuple{Any, Any}) where {T <: AgentProgram}
     println("update_state() is not implemented yet for ", typeof(ap), "!");
     nothing;
 end
+
+interpret_input(ap::SimpleReflexAgentProgram, percept::Tuple{Any, Any}) = ap.interpret_input(percept);
+
+update_state(ap::ModelBasedReflexAgentProgram, percept::Tuple{Any, Any}) = ap.update_state(ap.state, ap.action, percept, ap.model);
 
 """
     execute(ap::SimpleReflexAgentProgram, percept::Tuple{Any, Any})
@@ -626,19 +632,37 @@ end
 
 #=
 
-    WumpusEnvironment is a 2-dimensional Environment implementation of the Wumpus World.
+    WumpusEnvironment is the wumpus world (section 7.2) of 'dimrow' x 'dimrow' squares, from
+
+    [1, 1] to [dimrow, dimrow] inside a border of walls; by default it is the world of Fig. 7.2,
+
+    with the wumpus in [1, 3], the gold in [2, 3] and the pits in [3, 1], [3, 3] and [4, 4].
+
+    The Explorer starts in [1, 1] facing east with one arrow, and perceives a vector of the names
+
+    of its percepts among "Stench", "Breeze", "Glitter", "Bump" and "Scream".
 
 =#
 mutable struct WumpusEnvironment <: TwoDimensionalEnvironment
     objects::Array{EnvironmentObject, 1}
-    agents::Array{Array, 1}
+    agents::Array{EnvironmentAgent, 1}
     width::Float64
     height::Float64
     perceptible_distance::Float64
+    scream::Bool                            # the wumpus was killed by the last action
 
-    function WumpusEnvironment()
-        local we = new(Array{EnvironmentObject, 1}(), Array{Agent, 1}(), Float64(10), Float64(10), Float64(1));
+    function WumpusEnvironment(;dimrow::Int64=4, wumpus::Tuple{Any, Any}=(1, 3), gold::Tuple{Any, Any}=(2, 3),
+                                pits::AbstractVector=[(3, 1), (3, 3), (4, 4)])
+        local we = new(Array{EnvironmentObject, 1}(), Array{EnvironmentAgent, 1}(), Float64(dimrow + 2), Float64(dimrow + 2), Float64(1), false);
         add_walls(we);
+        for location in pits
+            add_object(we, Pit(), location=location);
+        end
+        add_object(we, Gold(), location=gold);
+        # the wumpus does not act, so it is an object of the world but not one of its agents
+        local w = Wumpus();
+        w.location = wumpus;
+        push!(we.objects, w);
         return we;
     end
 end
@@ -654,8 +678,8 @@ function percept(e::T1, a::T2, act::T3) where {T1 <: Environment, T2 <: Environm
 end
 
 function percept(e::VacuumEnvironment, a::Agent)
-    local status = if_(some_objects_at(a.location, Dirt), "Dirty", "Clean");
-    local bump = if_(a.bump, "Bump", "None");
+    local status = some_objects_at(e, a.location, Dirt) ? "Dirty" : "Clean";
+    local bump = a.bump ? "Bump" : "None";
     return (status, bump)
 end
 
@@ -675,7 +699,7 @@ end
 
 function percept(e::XYEnvironment, a::Agent)
     # this percept might not consist of exactly 2 elements
-    return Tuple(([string(typeof(obj)) for obj in objects_near(a.location)]...,));
+    return Tuple(([string(typeof(obj)) for obj in objects_near(e, a.location)]...,));
 end
 
 function percept(e::TrivialVacuumEnvironment, a::Agent)
@@ -767,6 +791,87 @@ function environment_objects(e::WumpusEnvironment)
     return [Wall, Gold, Pit, Arrow, Wumpus, Explorer];
 end
 
+default_location(e::WumpusEnvironment, obj::T) where {T <: EnvironmentObject} = (1, 1);
+
+"""
+    add_object(e::WumpusEnvironment, explorer::Explorer; location=(1, 1))
+
+Add the Explorer to the wumpus world, facing east and holding an arrow.
+"""
+function add_object(e::WumpusEnvironment, explorer::Explorer; location::Union{Nothing, Tuple{Any, Any}}=(1, 1))
+    explorer.heading = (1, 0);
+    push!(explorer.holding, Arrow());
+    invoke(add_object, Tuple{Environment, EnvironmentObject}, e, explorer; location=location);
+end
+
+wumpus_neighbors(loc::Tuple{Any, Any}) = [loc, (loc[1] + 1, loc[2]), (loc[1] - 1, loc[2]), (loc[1], loc[2] + 1), (loc[1], loc[2] - 1)];
+
+function percept(e::WumpusEnvironment, a::EnvironmentAgent)
+    local percepts = String[];
+    any(some_objects_at(e, l, Wumpus) for l in wumpus_neighbors(a.location)) && push!(percepts, "Stench");
+    any(some_objects_at(e, l, Pit) for l in wumpus_neighbors(a.location)) && push!(percepts, "Breeze");
+    some_objects_at(e, a.location, Gold) && push!(percepts, "Glitter");
+    a.bump && push!(percepts, "Bump");
+    e.scream && push!(percepts, "Scream");
+    return percepts;
+end
+
+"""
+    is_done(e::WumpusEnvironment)
+
+Return true when no Explorer is alive in the cave, i.e., it died or climbed out.
+"""
+function is_done(e::WumpusEnvironment)
+    return !any((a isa Explorer) && a.alive for a in e.agents);
+end
+
+function execute_action(e::WumpusEnvironment, a::EnvironmentAgent, act::String)
+    a.bump = false;
+    e.scream = false;
+    a.performance = a.performance - 1;
+    if (act == "TurnRight")
+        a.heading = utils.turn_heading(a.heading, -1);
+    elseif (act == "TurnLeft")
+        a.heading = utils.turn_heading(a.heading, 1);
+    elseif (act == "Forward")
+        move_to(e, a, utils.vector_add_tuples(a.heading, a.location));
+        if (some_objects_at(e, a.location, Pit) || any(w.alive for w in get_objects_at(e, a.location, Wumpus)))
+            a.alive = false;
+            a.performance = a.performance - 1000;
+        end
+    elseif (act == "Grab")
+        for gold in get_objects_at(e, a.location, Gold)
+            delete_object(e, gold);
+            push!(a.holding, gold);
+        end
+    elseif (act == "Shoot")
+        local i = findfirst(x -> x isa Arrow, a.holding);
+        if (!(i === nothing))
+            deleteat!(a.holding, i);
+            a.performance = a.performance - 9;
+            # the arrow flies straight ahead until it hits a wall or kills the wumpus
+            local loc = utils.vector_add_tuples(a.heading, a.location);
+            while (!some_objects_at(e, loc, Wall))
+                for w in get_objects_at(e, loc, Wumpus)
+                    if (w.alive)
+                        w.alive = false;
+                        e.scream = true;
+                    end
+                end
+                loc = utils.vector_add_tuples(a.heading, loc);
+            end
+        end
+    elseif (act == "Climb")
+        if (a.location == (1, 1))
+            if (any(x isa Gold for x in a.holding))
+                a.performance = a.performance + 1000;
+            end
+            delete_object(e, a);
+        end
+    end
+    nothing;
+end
+
 function execute_action(e::T1, a::T2, act::String) where {T1 <: Environment, T2 <: EnvironmentAgent}   #implement this later
     println("execute_action() is not implemented yet for ", string(typeof(e)), "!");
     nothing;
@@ -778,7 +883,7 @@ function execute_action(e::XYEnvironment, a::EnvironmentAgent, act::String)
         a.heading = utils.turn_heading(a.heading, -1);
     elseif (act == "TurnLeft")
         a.heading = utils.turn_heading(a.heading, 1);
-    elseif (act == "Foward")
+    elseif (act == "Forward")
         move_to(e, a, utils.vector_add_tuples(a.heading, a.location));
     elseif (act == "Release")
         if (length(a.holding) > 0)
@@ -792,7 +897,7 @@ function execute_action(e::VacuumEnvironment, a::EnvironmentAgent, act::String)
     if (act == "Suck")
         local dirt_array = get_objects_at(e, a.location, Dirt);
         if (length(dirt_array) > 0)
-            local dirt = pop!(dirt);
+            local dirt = pop!(dirt_array);
             delete_object(e, dirt);
             a.performance = a.performance + 100;
         end
@@ -802,7 +907,7 @@ function execute_action(e::VacuumEnvironment, a::EnvironmentAgent, act::String)
             a.heading = utils.turn_heading(a.heading, -1);
         elseif (act == "TurnLeft")
             a.heading = utils.turn_heading(a.heading, 1);
-        elseif (act == "Foward")
+        elseif (act == "Forward")
             move_to(e, a, utils.vector_add_tuples(a.heading, a.location));
         elseif (act == "Release")
             if (length(a.holding) > 0)
@@ -851,25 +956,19 @@ function add_object(e::T1, obj::T2; location::Union{Nothing, Tuple{Any, Any}}=no
 end
 
 function delete_object(e::T1, obj::T2) where {T1 <: Environment, T2 <: EnvironmentObject}
-    local i = utils.index(e.objects, obj);
-    if (i > -1)
-        deleteat!(e.objects, i);
-    end
-    i = utils.index(e.agents, obj);
-    if (i > -1)
-        deleteat!(e.agents, i);
-    end
+    filter!(x -> x !== obj, e.objects);
+    filter!(x -> x !== obj, e.agents);
     nothing;
 end
 
 function add_walls(e::T) where {T <: TwoDimensionalEnvironment}
     for x in range(0, stop=(e.width - 1))
-        add_object(Wall(), location=(x, 0));
-        add_object(Wall(), location=(x, e.height - 1));
+        add_object(e, Wall(), location=(x, 0));
+        add_object(e, Wall(), location=(x, e.height - 1));
     end
-    for y in range(0, stop=(e.height - 1))
-        add_object(Wall(), location=(0, y));
-        add_object(Wall(), location=(e.width - 1, 0));
+    for y in range(1, stop=(e.height - 2))
+        add_object(e, Wall(), location=(0, y));
+        add_object(e, Wall(), location=(e.width - 1, y));
     end
     nothing;
 end
