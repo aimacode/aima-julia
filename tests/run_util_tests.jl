@@ -70,3 +70,5 @@ mabs = MemoizedFunction(abs);		#memoize abs()
 
 @test normalize_probability_distribution([1, 2, 1]) == [0.25, 0.5, 0.25];
 
+
+@test collect(Iterators.take(powers_of_2(), 6)) == [1, 2, 4, 8, 16, 32];
