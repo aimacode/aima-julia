@@ -6,6 +6,8 @@ using aima.utils;
 
 using LinearAlgebra;
 
+using DelimitedFiles;
+
 #The following learning tests are from the aima-python doctests
 
 @test (repr(euclidean_distance([1, 2], [3, 4])) == "2.8284271247461903");
@@ -379,4 +381,95 @@ let rng = MersenneTwister(42)
     local components = sort([model["probabilities"][i, :] for i in 1:2], by=sum);
     @test all(isapprox.(components[1], 0.3, atol=0.1)) && all(isapprox.(components[2], 0.8, atol=0.1));
     @test isapprox(sum(model["weights"]), 1.0) && all(isapprox.(model["weights"], 0.5, atol=0.1));
+end
+
+# [Figure 19.3] the restaurant data: 12 examples of 10 attributes and the target Wait
+let restaurant = RestaurantDataSet()
+    @test size(restaurant.examples) == (12, 11) && restaurant.target == 11 && length(restaurant.inputs) == 10;
+    @test Set(restaurant.values[attribute_index(restaurant, "Patrons")]) == Set(["None", "Some", "Full"]);
+    @test count(==("Yes"), restaurant.examples[:, restaurant.target]) == 6;
+end
+
+# [Figure 19.5] the decision tree learned from the restaurant data tests Patrons first (Fig. 19.6)
+# and classifies all the examples correctly
+let restaurant = RestaurantDataSet()
+    local tree = decision_tree_learning(restaurant, restaurant.examples, restaurant.inputs);
+    @test tree isa aima.DecisionForkNode && tree.attribute == attribute_index(restaurant, "Patrons");
+    @test all(classify(tree, restaurant.examples[i, :]) == restaurant.examples[i, restaurant.target] for i in 1:12);
+    # a tree of depth 1 is the single test on Patrons, with a plurality value for the full restaurants
+    local stump = decision_tree_learning(restaurant, restaurant.examples, restaurant.inputs, max_depth=1);
+    @test all(b isa aima.DecisionLeafNode for b in values(stump.branches));
+end
+
+# [Figure 19.11] a decision list consistent with the restaurant data
+let restaurant = RestaurantDataSet()
+    local decision_list = decision_list_learning(restaurant, Set(restaurant.examples[i, :] for i in 1:12));
+    @test length(decision_list) > 1 && decision_list[end][2] == false;
+    local learner = DecisionListLearner(restaurant);
+    @test all(predict(learner, restaurant.examples[i, :]) == restaurant.examples[i, restaurant.target] for i in 1:12);
+end
+
+# the zoo data without the column of the names of the animals
+zoo_without_names() = DataSet(name="zoo", examples=readdlm("./aima-data/zoo.csv", ',')[:, 2:end]);
+
+# [Figure 19.8] model selection: the depth of the decision tree for the zoo data by cross-validation
+let zoo = zoo_without_names()
+    local errT_1, errV_1 = cross_validation(DecisionTreeLearner, 1, 5, zoo, 1);
+    local errT_4, errV_4 = cross_validation(DecisionTreeLearner, 4, 5, zoo, 1);
+    @test errT_4 < errT_1;
+    local learner = cross_validation_wrapper(DecisionTreeLearner, zoo, k=5);
+    @test learner isa DecisionTreeLearner && error_ratio(learner, zoo) < 0.1;
+end
+
+# [Section 19.8] ensemble learning: the majority vote of three learners on the restaurant data
+let restaurant = RestaurantDataSet()
+    local ensemble = EnsembleLearner(restaurant, [DecisionTreeLearner, DecisionListLearner, NearestNeighborLearner]);
+    @test length(ensemble.predictors) == 3;
+    @test all(predict(ensemble, restaurant.examples[i, 1:10]) == restaurant.examples[i, 11] for i in 1:12);
+    @test error_ratio(ensemble, restaurant) == 0;
+end
+
+# the weighted majority of the votes of three predictors that always give the same answer
+struct ConstantLearner <: aima.AbstractLearner
+    answer::String
+end
+
+aima.predict(l::ConstantLearner, example::AbstractVector) = l.answer;
+
+let predictors = [ConstantLearner("A"), ConstantLearner("B"), ConstantLearner("B")]
+    @test weighted_majority(predictors, [0.6, 0.3, 0.2])([1, 2]) == "A";
+    @test weighted_majority(predictors, [0.4, 0.3, 0.2])([1, 2]) == "B";
+end
+
+# [Figure 19.25] AdaBoost of 5 naive Bayes hypotheses on the iris data
+let iris = DataSet(name="iris", examples="./aima-data/iris.csv")
+    local ab = AdaBoostLearner(iris, NaiveBayesLearner, 5);
+    @test length(ab.h) == 5 && length(ab.z) == 5 && all(z > 0 for z in ab.z);
+    @test predict(ab, [5.0, 3.1, 0.9, 0.1]) == "setosa";
+    @test error_ratio(ab, iris) < 0.1;
+end
+
+# the learning curve of the decision tree on the zoo data rises with the training set
+let zoo = zoo_without_names()
+    local curve = learning_curve(DecisionTreeLearner, zoo, trials=5, sizes=[5, 80]);
+    @test [n for (n, accuracy) in curve] == [5, 80] && all(0 <= accuracy <= 1 for (n, accuracy) in curve);
+    @test curve[2][2] > curve[1][2];
+    @test size(zoo.examples, 1) == 101;
+end
+
+# the Gaussian naive Bayes model of the iris data
+let model = NaiveBayesContinuousModel(DataSet(name="iris", examples="./aima-data/iris.csv"))
+    @test model.means["setosa"][1] ≈ 5.006 && model.deviations["setosa"][1] ≈ 0.3524896872134513;
+    @test predict(model, [5, 3, 1, 0.1]) == "setosa";
+    @test predict(model, [6, 3, 4, 1.1]) == "versicolor";
+    @test predict(model, [7.7, 3, 6, 2]) == "virginica";
+end
+
+# back-propagation trains a network with one hidden layer of 5 units on the iris data
+let iris = DataSet(name="iris", examples="./aima-data/iris.csv")
+    classes_to_numbers(iris, map(SubString{String}, ["setosa", "versicolor", "virginica"]));
+    local learner = NeuralNetworkLearner(iris, hidden_layers_sizes=[5], epochs=0);
+    local untrained_error = error_ratio(learner, iris);
+    learner.network = back_propagation_learning!(iris, neural_network(4, [5], 3), 0.15, 75);
+    @test error_ratio(learner, iris) < 0.4 && error_ratio(learner, iris) < untrained_error;
 end

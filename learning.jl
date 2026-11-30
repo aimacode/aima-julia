@@ -17,13 +17,13 @@ export euclidean_distance, mean_square_error, root_mean_square_error,
         NaiveBayesDiscreteModel, NaiveBayesContinuousModel, NearestNeighborLearner,
         truncated_svd,
         AbstractDecisionTreeNode, DecisionLeafNode, DecisionForkNode, classify,
-        DecisionTreeLearner, plurality_value,
+        DecisionTreeLearner, plurality_value, decision_tree_learning,
         RandomForest, data_bagging, feature_bagging,
         DecisionListLearner, decision_list_learning,
         NeuralNetworkUnit, NeuralNetworkLearner, neural_network,
-        back_propagation_learning, random_weights,
+        back_propagation_learning!, random_weights,
         PerceptronLearner, EnsembleLearner,
-        weighted_mode, AdaBoostLearner, adaboost!, weighted_replicate,
+        weighted_mode, weighted_majority, AdaBoostLearner, adaboost!, weighted_replicate, learning_curve,
         partition_dataset, cross_validation, cross_validation_wrapper,
         RestaurantDataSet, SyntheticRestaurantDataSet,
         MajorityDataSet, ParityDataSet, XorDataSet, ContinuousXorDataSet,
@@ -832,7 +832,7 @@ function classify(df::DecisionForkNode, example::AbstractVector)
     end
 end
 
-function add(dfn::DecisionForkNode, key::Real, subtree)
+function add(dfn::DecisionForkNode, key, subtree)
     dfn.branches[key] = subtree;
     nothing;
 end
@@ -923,7 +923,8 @@ Return a decision tree as a DecisionLeafNode or a DecisionForkNode by applying t
 learning algorithm (Fig. 18.5) on the given dataset 'dataset', example matrix 'example', attributes
 vector 'attributes', and parent examples 'parent_examples'.
 """
-function decision_tree_learning(dataset::DataSet, examples::AbstractMatrix, attributes::AbstractVector; parent_examples::AbstractMatrix=Array{Any, 2}(undef, 0, 0))
+function decision_tree_learning(dataset::DataSet, examples::AbstractMatrix, attributes::AbstractVector; parent_examples::AbstractMatrix=Array{Any, 2}(undef, 0, 0),
+                                max_depth::Union{Nothing, Int64}=nothing)
     # examples is empty
     if (size(examples)[1] == 0)
         return plurality_value(dataset, parent_examples);
@@ -931,9 +932,9 @@ function decision_tree_learning(dataset::DataSet, examples::AbstractMatrix, attr
     elseif (all((example[dataset.target] == examples[1, dataset.target])
                 for example in (examples[i, :] for i in 1:size(examples)[1])))
         return DecisionLeafNode(examples[1, dataset.target]);
-    # attributes is empty
-    elseif (length(attributes) == 0)
-        return plurality_value(dataset, parent_examples);
+    # attributes is empty, or the tree reached its maximum depth
+    elseif (length(attributes) == 0 || max_depth == 0)
+        return plurality_value(dataset, examples);
     else
         local A::Int64 = argmax_random_tie(attributes,
                                             (function(attribute)
@@ -943,7 +944,8 @@ function decision_tree_learning(dataset::DataSet, examples::AbstractMatrix, attr
                                                     attribute_name=dataset.attributes_names[A],
                                                     default_child=plurality_value(dataset, examples));
         for (v_k, exs) in filter_examples_by_attribute(dataset, A, examples)
-            local subtree::AbstractDecisionTreeNode = decision_tree_learning(dataset, exs, removeall(attributes, A), parent_examples=examples);
+            local subtree::AbstractDecisionTreeNode = decision_tree_learning(dataset, exs, removeall(attributes, A), parent_examples=examples,
+                                                                            max_depth=((max_depth === nothing) ? nothing : max_depth - 1));
             add(tree, v_k, subtree);
         end
         return tree;
@@ -957,12 +959,10 @@ struct DecisionTreeLearner <: AbstractLearner
         return new(decision_tree_learning(dataset, dataset.examples, dataset.inputs));
     end
 
-    # The following constructor method for DecisionTreeLearner is to be used with
-    # cross_validation() for a decision tree constructed in a breadth-first fashion.
-    #
-    # The breadth-first decision_tree_learning() method is not implemented yet.
-    function DecisionTreeLearner(dataset::DataSet, node_count::Int64)
-        return new(decision_tree_learning(dataset, dataset.examples, dataset.inputs, node_count));
+    # The decision tree of at most 'max_depth' levels of tests, the size of the model that
+    # cross_validation_wrapper() selects (section 19.4.1).
+    function DecisionTreeLearner(dataset::DataSet, max_depth::Int64)
+        return new(decision_tree_learning(dataset, dataset.examples, dataset.inputs, max_depth=max_depth));
     end
 end
 
@@ -1013,9 +1013,35 @@ function predict(rf::RandomForest, example::AbstractVector)
     return mode(predict(predictor, example) for predictor in rf.predictors);
 end
 
-function find_test_outcomes_from_examples(ds::DataSet, examples::Set)
-    println("find_test_outcomes_from_examples() is not yet implemented!");
-    nothing;
+"""
+    find_test_outcomes_from_examples(ds::DataSet, examples::Set; max_literals::Int64=3)
+
+Return a test (a conjunction of at most 'max_literals' literals attribute = value), the outcome
+shared by all the examples that pass it, and the set of these examples, choosing among the
+shortest tests the one that matches the most examples; return (nothing, nothing, nothing) if
+there is no such test.
+"""
+function find_test_outcomes_from_examples(ds::DataSet, examples::Set; max_literals::Int64=3)
+    local literals = unique([(a, e[a]) for e in examples for a in ds.inputs]);
+    local subsets(items, k) = (k == 0) ? [[]] : [vcat([items[i]], rest) for i in 1:length(items)
+                                                                        for rest in subsets(items[(i + 1):end], k - 1)];
+    for k in 1:max_literals
+        local best = nothing;
+        for conjunction in subsets(literals, k)
+            # a conjunction with two literals on the same attribute matches nothing
+            length(Set(a for (a, v) in conjunction)) == k || continue;
+            local matched = Set(e for e in examples if all(e[a] == v for (a, v) in conjunction));
+            if (!isempty(matched) && length(Set(e[ds.target] for e in matched)) == 1 &&
+                (best === nothing || length(matched) > length(best[3])))
+                best = (conjunction, first(matched)[ds.target], matched);
+            end
+        end
+        if (!(best === nothing))
+            local conjunction = best[1];
+            return (example -> all(example[a] == v for (a, v) in conjunction)), best[2], best[3];
+        end
+    end
+    return nothing, nothing, nothing;
 end
 
 """
@@ -1030,13 +1056,11 @@ function decision_list_learning(ds::DataSet, examples::Set)
                         return true;
                     end), false)];
     end
-    local t::Function;
-    local examples_t::Set;
     t, output, examples_t = find_test_outcomes_from_examples(ds, examples);
     if (typeof(t) <: Nothing)
         error("decision_list_learning(): Could not find valid test 't'!");
     end
-    return append!([(t, output)], decision_list_learning(ds, setdiff(examples, examples_t)));
+    return vcat(Any[(t, output)], decision_list_learning(ds, setdiff(examples, examples_t)));
 end
 
 struct DecisionListLearner <: AbstractLearner
@@ -1379,7 +1403,7 @@ struct EnsembleLearner <: AbstractLearner
 end
 
 function predict(el::EnsembleLearner, example::AbstractVector)
-    return mode(predict(predictor, example) for predictor in predictors);
+    return mode(predict(predictor, example) for predictor in el.predictors);
 end
 
 """
@@ -1434,7 +1458,7 @@ Return a function that returns the highest weighted vote based on the
 weights and predict() methods for the given learners 'predictors'.
 """
 function weighted_majority(predictors::AbstractVector, weights::AbstractVector)
-    return (function(examples::AbstractVector)
+    return (function(example::AbstractVector)
                 return weighted_mode(collect(predict(predictor, example)
                                             for predictor in predictors),
                                     weights);
@@ -1470,29 +1494,9 @@ function weighted_replicate(seq::AbstractMatrix, weights::AbstractVector, n::Int
     if (size(seq)[1] != length(weights))
         error("weighted_replicate(): The length of 'seq' and 'weights' must match!");
     end
-
-    local normalized_weights::Array{Float64, 1} = normalize(weights, 1);
-    local integer_multiples::Array{Int64, 1} = collect(Int64(floor(weight * n))
-                                                        for weight in normalized_weights);
-    local fractions::Array{Float64, 1} = collect(((weight * n) % 1) for weight in normalized_weights);
-
-    local integer_weighted::AbstractMatrix = vcat(collect(vcat((reshape(x, 1, length(x))
-                                                                for i in 1:num_x)...,)
-                                                for (x, num_x) in zip((seq[i, :]
-                                                                        for i in 1:size(seq)[1]),
-                                                                        integer_multiples)
-                                                if (num_x > 0))...,);
-    if ((n - sum(integer_multiples)) > 0)
-        local fraction_weighted::AbstractMatrix = vcat(collect(reshape(sample, 1, length(sample))
-                                                                for sample in weighted_sample_with_replacement(
-                                                                    collect(seq[i, :] for i in 1:size(seq)[1]),
-                                                                    fractions,
-                                                                    (n - sum(integer_multiples))))...,);
-
-        return vcat(integer_weighted, fraction_weighted);
-    else
-        return integer_weighted;
-    end
+    # replicate the indices of the rows, then take the rows
+    local rows::AbstractVector = weighted_replicate(collect(1:size(seq)[1]), weights, n);
+    return seq[Int64.(rows), :];
 end
 
 function reweighted_dataset(dataset::DataSet, weights::AbstractVector, n::Int64)
@@ -1514,7 +1518,7 @@ end
     AdaBoostLearner contains the weights and hypotheses generated by adaboost!().
 
 =#
-struct AdaBoostLearner <: AbstractLearner
+mutable struct AdaBoostLearner <: AbstractLearner
     h::AbstractVector
     z::AbstractVector
     hypothesis::Function
@@ -1523,7 +1527,7 @@ struct AdaBoostLearner <: AbstractLearner
         if (!(L <: AbstractLearner))
             error("AdaBoostLearner(): The learner ", L, " is not a subtype of AbstractLearner!");
         end
-        local abl::AdaBoostLearner = new(Array{Float64, 1}(), Array{Float64, 1}());
+        local abl::AdaBoostLearner = new(Array{AbstractLearner, 1}(), Array{Float64, 1}());
         abl.hypothesis = adaboost!(abl, dataset, L, K);
         return abl;
     end
@@ -1544,23 +1548,25 @@ This function sets abl.h to the vector of 'K' hypotheses and abl.z to the vector
 of 'K' hypothesis weights.
 """
 function adaboost!(abl::AdaBoostLearner, dataset::DataSet, L::DataType, K::Int64)
-    local w::AbstractVector = fill((1/size(dataset.examples)[1]), size(dataset.examples)[1]);
+    local examples = [dataset.examples[i, :] for i in 1:size(dataset.examples)[1]];
+    local w::AbstractVector = fill((1/length(examples)), length(examples));
+    local epsilon::Float64 = 1.0 / (2 * length(examples));
     for k in 1:K
         local h_k::AbstractLearner = L(reweighted_dataset(dataset, w));
         push!(abl.h, h_k);
-        local error::Float64 = sum(weight
-                                    for (example, weight) in zip((dataset.examples[i, :]
-                                                                for i in 1:size(dataset.examples)[1]),
-                                                                w));
-        for (j, example) in enumerate(dataset.examples[i, :] for i in 1:size(dataset.examples)[1])
+        local error::Float64 = sum((weight for (example, weight) in zip(examples, w)
+                                    if (example[dataset.target] != predict(h_k, example))), init=0.0);
+        # avoid the division by 0 for the error rates of 0 and 1
+        error = clamp(error, epsilon, 1 - epsilon);
+        for (j, example) in enumerate(examples)
             if (example[dataset.target] == predict(h_k, example))
-                w[j] = w[j] * error;
+                w[j] = w[j] * error / (1 - error);
             end
         end
         w = normalize(w, 1);
         push!(abl.z, log((1.0 - error)/error));
     end
-    return weighted_majority(abl.h, abl.k);
+    return weighted_majority(abl.h, abl.z);
 end
 
 """
@@ -1622,40 +1628,37 @@ function partition_dataset(dataset::DataSet, start_index::Real, end_index::Real)
     return training_set, validation_set;
 end
 
-function cross_validation(learner::DataType, size::Int64, k::Int64, dataset::DataSet, trials::Int64)
+function cross_validation(learner::DataType, model_size::Int64, k::Int64, dataset::DataSet, trials::Int64)
     local error_T::AbstractVector = [];
     local error_V::AbstractVector = [];
     for i in 1:trials
-        new_error_T, new_error_V = cross_validation(learner, size, k, dataset);
+        new_error_T, new_error_V = cross_validation(learner, model_size, k, dataset);
         push!(error_T, new_error_T);
         push!(error_V, new_error_V);
     end
     return mean(error_T), mean(error_V);
 end
 
-function cross_validation(learner::DataType, size::Int64, k::Int64, dataset::DataSet)
+function cross_validation(learner::DataType, model_size::Int64, k::Int64, dataset::DataSet)
     local fold_errT::Float64 = 0.0;
     local fold_errV::Float64 = 0.0;
-    local num_examples::Int64 = size(dataset.examples)[1];
+    local original_set::AbstractMatrix = dataset.examples;
+    local n::Int64 = size(original_set)[1];
+    # the folds are taken from the examples shuffled
+    dataset.examples = original_set[shuffle(RandomDeviceInstance, 1:n), :];
+    local shuffled_set::AbstractMatrix = dataset.examples;
     for fold in 1:k
-        local original_set::AbstractMatrix = dataset.examples;
         local training_set::AbstractMatrix;
         local validation_set::AbstractMatrix;
-        training_set, validation_set = partition_dataset(dataset,
-                                                        ((fold * n)/k),
-                                                        (((fold * n) + n)/k));
+        training_set, validation_set = partition_dataset(dataset, ((fold - 1) * n / k) + 1, (fold * n / k) + 1);
         dataset.examples = training_set;
-
-        # Section 18.4.1 (Model selection: Complexity vs goodness of fit) suggests using
-        # 'size' as the number of nodes to use in a breadth-first decision tree created
-        # by a decision-tree learning algorithm.
-        #
-        # Currently, decision_tree_learning() traverses the decision tree depth-first.
-        local h::AbstractLearner = learner(dataset, size);
+        # 'model_size' is the size of the model, e.g., the depth of a decision tree (section 19.4.1)
+        local h::AbstractLearner = learner(dataset, model_size);
         fold_errT = fold_errT + error_ratio(h, dataset, training_set);
         fold_errV = fold_errV + error_ratio(h, dataset, validation_set);
-        dataset.examples = original_set;
+        dataset.examples = shuffled_set;
     end
+    dataset.examples = original_set;
     return (fold_errT/k), (fold_errV/k);
 end
 
@@ -1670,33 +1673,27 @@ Return a trained learner if the errors from the training sets converge, otherwis
 for reaching the max Int64 value before integer overflow.
 """
 function cross_validation_wrapper(learner::DataType, dataset::DataSet; trials::Int64=1, k::Int64=10)
-    local error_training::Array{Float64, 1} = Array{Float64}();
-    local error_validation::Array{Float64, 1} = Array{Float64}();
-    local size::Int64 = 1;
+    local error_training::Array{Float64, 1} = Array{Float64, 1}();
+    local error_validation::Array{Float64, 1} = Array{Float64, 1}();
+    local model_size::Int64 = 1;
     while (true)
         local errT::Float64;
         local errV::Float64;
 
-        errT, errV = cross_validation(learner, size, k, dataset, trials);
+        errT, errV = cross_validation(learner, model_size, k, dataset, trials);
+        push!(error_training, errT);
+        push!(error_validation, errV);
 
-        if (length(error_training) != 0)
-            if (abs(error_training[end] - errT) <= (0.000001 * max(abs(error_training[end]), abs(errT))))
-                local best_size::Int64 = -1;
-                local minimum_error::Float64 = Inf64;
-                for i in 1:size
-                    if (error_validation[i] < minimum_error)
-                        minimum_error = error_validation[i];
-                        best_size = i;
-                    end
-                end
-                return learner(dataset, best_size);
-            end
+        # when the training error has converged, return the learner of the size with the lowest validation error
+        if (length(error_training) > 1 &&
+            abs(error_training[end - 1] - errT) <= (0.000001 * max(abs(error_training[end - 1]), abs(errT))))
+            return learner(dataset, argmin(error_validation));
         end
 
-        if (size == typemax(Int64))
+        if (model_size == typemax(Int64))
             error("cross_validation(): The 'size' variable will integer overflow!");
         end
-        size = size + 1;
+        model_size = model_size + 1;
     end
 end
 
@@ -1717,24 +1714,21 @@ end
 Return an array of (size, score) tuples which represent the data points of our learning curve.
 """
 function learning_curve(learner::DataType, dataset::DataSet; trials::Int64=10, sizes::AbstractVector=[])
+    local n::Int64 = size(dataset.examples)[1];
     if (length(sizes) == 0)
-        sizes = collect(2:2:(size(dataset.examples)[1] - 2));
+        sizes = collect(2:2:(n - 2));
     end
-
     local original_set::AbstractMatrix = dataset.examples;
-
-    # Randomly shuffle the examples between trials.
-    local learning_curve_score::Function = (function(size::Int64)
-                                                dataset.examples = reduce(vcat, shuffle!(RandomDeviceInstance,
-                                                                                        collect(dataset.examples[i, :]
-                                                                                                for i in 1:size(dataset.examples)[1])));
-                                                local training_set::AbstractMatrix = getindex(partition_dataset(dataset, 0, size), 1);
-                                                return (1.0 - error_ratio(learner(dataset), dataset, training_set));
+    # the accuracy on the other examples of the learner trained on 'n_train' examples drawn at random
+    local learning_curve_score::Function = (function(n_train::Int64)
+                                                local shuffled::AbstractMatrix = original_set[shuffle(RandomDeviceInstance, 1:n), :];
+                                                dataset.examples = shuffled[1:n_train, :];
+                                                local h::AbstractLearner = learner(dataset);
+                                                dataset.examples = original_set;
+                                                return (1.0 - error_ratio(h, dataset, shuffled[(n_train + 1):end, :]));
                                             end);
-
-
-    local data_points::AbstractVector = collect((size, mean(learning_curve_score(size) for i in 1:trials))
-                                                for size in sizes);
+    local data_points::AbstractVector = collect((n_train, mean(learning_curve_score(n_train) for i in 1:trials))
+                                                for n_train in sizes);
     dataset.examples = original_set;
     return data_points;
 end
