@@ -115,3 +115,24 @@ let mdp = MDP2("A", Set(["go", "stay"]), Set(["T"]),
     @test U["T"] == 1.0;
     @test isapprox(U["A"], 0.62 / 0.82, atol=1e-4);
 end
+
+# [Figure 17.1] the sequential decision environment: 11 states of a 4x3 grid with an obstacle,
+# where the intended move succeeds with probability 0.8 and goes at right angles with probability 0.1 each
+let env = aima.sequential_decision_environment
+    @test env isa GridMarkovDecisionProcess && length(env.states) == 11 && !((2, 2) in env.states);
+    @test env.terminal_states == Set([(2, 4), (3, 4)]) && env.reward[(3, 4)] == 1 && env.reward[(1, 1)] == -0.04;
+    # moving towards the obstacle leaves the agent where it is
+    @test transition_model(env, (2, 1), (0, 1)) == [(0.8, (2, 1)), (0.1, (3, 1)), (0.1, (1, 1))];
+    @test all(sum(p for (p, s) in transition_model(env, state, action)) ≈ 1 for state in env.states for action in env.actions);
+end
+
+# [Section 17.2.2] policy evaluation of the optimal policy converges to the utilities of value iteration
+let env = aima.sequential_decision_environment
+    local U = value_iteration(env, epsilon=0.0001);
+    local pi = optimal_policy(env, U);
+    local U_pi = policy_evaluation(pi, Dict(s=>0.0 for s in env.states), env, k=100);
+    @test all(isapprox(U_pi[s], U[s], atol=0.001) for s in env.states);
+    # the utility of a terminal state is its reward
+    local U_1 = policy_evaluation(pi, Dict(s=>0.0 for s in env.states), env, k=1);
+    @test U_1[(3, 4)] == 1 && U_1[(2, 4)] == -1;
+end
