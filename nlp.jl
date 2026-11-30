@@ -4,6 +4,7 @@ export Rules, Lexicon, Grammar,
         ProbabilityRules, ProbabilityLexicon, ProbabilityGrammar,
         Chart, parse_sentence, cyk_parse,
         ParseTree, parse_treebank, tree_words, tree_traces, sentence_tree,
+        subspan, TextParsingProblem, astar_search_parsing, beam_search_parsing,
         Page, load_page_html, determine_inlinks, find_outlinks, init_pages, only_wikipedia_urls,
         expand_pages, relevant_pages, normalize_pages,
         ConvergenceDetector, detect_convergence, get_inlinks, get_outlinks, HITS;
@@ -260,6 +261,119 @@ end
 
 function generate_random_sentence(pg::ProbabilityGrammar)
     return generate_random_sentence(pg, "S");
+end
+
+"""
+    subspan(N::Int64)
+
+Return the tuples (i, j, k) of the spans (i, k) of a sentence of N words with i <= j < k, by
+increasing length, as the CYK algorithm visits them.
+"""
+function subspan(N::Int64)
+    return [(i, j, i + len - 1) for len in 2:N for i in 1:(N + 1 - len) for j in i:(i + len - 2)];
+end
+
+#=
+
+    TextParsingProblem is the bottom-up parsing of the words 'initial' into the goal symbol by the
+
+    grammar: an action replaces a word with one of its categories or, once only categories are
+
+    left, a span of categories with the left-hand side of a rule that produces it.
+
+=#
+struct TextParsingProblem <: AbstractProblem
+    initial::Vector{String}
+    grammar::Grammar
+    goal::String
+    combinations::Dict{String, Vector{String}}
+
+    function TextParsingProblem(initial::AbstractVector, grammar::Grammar; goal::String="S")
+        local combinations = Dict{String, Vector{String}}();
+        for lhs in sort(collect(keys(grammar.rules)))
+            for rhs in grammar.rules[lhs]
+                push!(get!(combinations, join(rhs, " "), String[]), lhs);
+            end
+        end
+        return new(map(String, initial), grammar, goal, combinations);
+    end
+end
+
+function actions(problem::TextParsingProblem, state::Vector{String})
+    local successors = Vector{String}[];
+    for (i, word) in enumerate(state)
+        for X in get(problem.grammar.categories, word, String[])
+            local s = copy(state);
+            s[i] = X;
+            push!(successors, s);
+        end
+    end
+    if (isempty(successors))
+        for first_index in 1:length(state), last_index in first_index:length(state)
+            for c in get(problem.combinations, join(state[first_index:last_index], " "), String[])
+                push!(successors, vcat(state[1:(first_index - 1)], [c], state[(last_index + 1):end]));
+            end
+        end
+    end
+    return successors;
+end
+
+get_result(problem::TextParsingProblem, state::Vector{String}, action::Vector{String}) = action;
+
+goal_test(problem::TextParsingProblem, state::Vector{String}) = (state == [problem.goal]);
+
+heuristic(problem::TextParsingProblem, node::Node) = Float64(length(node.state));
+
+"""
+    astar_search_parsing(words::AbstractVector, grammar::Grammar)
+
+Return the goal symbol "S" if the A* search parses the words bottom-up into a sentence of the
+grammar, with f = g + h both measured by the number of symbols left, or 'false'.
+"""
+function astar_search_parsing(words::AbstractVector, grammar::Grammar)
+    local problem = TextParsingProblem(words, grammar);
+    local frontier = PQueue();
+    push!(frontier, (2 * length(problem.initial), problem.initial));
+    local explored = Set{Vector{String}}([problem.initial]);
+    while (length(frontier) != 0)
+        local state = pop!(frontier);
+        for new_state in actions(problem, state)
+            if (goal_test(problem, new_state))
+                return problem.goal;
+            end
+            if (!(new_state in explored))
+                push!(explored, new_state);
+                push!(frontier, (2 * length(new_state), new_state));
+            end
+        end
+    end
+    return false;
+end
+
+"""
+    beam_search_parsing(words::AbstractVector, grammar::Grammar; b::Int64=3)
+
+Return the goal symbol "S" if the beam search, which keeps the 'b' shortest states at each
+step, parses the words bottom-up into a sentence of the grammar, or 'false'.
+"""
+function beam_search_parsing(words::AbstractVector, grammar::Grammar; b::Int64=3)
+    local problem = TextParsingProblem(words, grammar);
+    local frontier = [problem.initial];
+    while (!isempty(frontier))
+        local new_frontier = Vector{String}[];
+        for state in frontier
+            if (goal_test(problem, state))
+                return problem.goal;
+            end
+            for new_state in actions(problem, state)
+                if (new_state != state && !(new_state in new_frontier))
+                    push!(new_frontier, new_state);
+                end
+            end
+        end
+        frontier = sort(new_frontier, by=(s -> (length(s), s)))[1:min(b, length(new_frontier))];
+    end
+    return false;
 end
 
 # Create a submodule to contain the following example grammars.

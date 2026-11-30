@@ -242,3 +242,12 @@ let t = parse_treebank("(S (NP I) (VP saw (NP it)))")
     @test tree_words(t) == ["I", "saw", "it"];
     @test isempty(tree_traces(t));
 end
+
+# The following tests are ported from the aima-python tests of nlp.py
+
+@test subspan(3)[1:4] == [(1, 1, 2), (2, 2, 3), (1, 1, 3), (1, 2, 3)];
+
+@test astar_search_parsing(["the", "wumpus", "is", "smelly"], aima.nlp.epsilon_0) == "S";
+@test beam_search_parsing(["the", "wumpus", "is", "smelly"], aima.nlp.epsilon_0) == "S";
+@test astar_search_parsing(["the", "is", "wupus", "smelly"], aima.nlp.epsilon_0) === false;
+@test beam_search_parsing(["the", "is", "wupus", "smelly"], aima.nlp.epsilon_0) === false;
