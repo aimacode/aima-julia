@@ -6,7 +6,7 @@ export Problem, InstrumentedProblem,
         actions, get_result, goal_test, path_cost, value,
         format_instrumented_results,
         Node, expand, child_node, solution, path, ==,
-        search,
+        SimpleProblemSolvingAgentProgram,
         GAState, mate, mutate,
         tree_search, graph_search,
         breadth_first_tree_search, depth_first_tree_search, depth_first_graph_search,
@@ -21,7 +21,7 @@ export Problem, InstrumentedProblem,
         hill_climbing, exp_schedule, simulated_annealing,
         or_search, and_search, and_or_graph_search,
         OnlineDFSAgentProgram, update_state, execute,
-        OnlineSearchProblem, LRTAStarAgentProgram,
+        OnlineSearchProblem, LRTAStarAgentProgram, PlanRoute,
         learning_realtime_astar_cost,
         genetic_search, genetic_algorithm,
         NQueensProblem, conflict, conflicted,
@@ -283,53 +283,61 @@ end
 
 #=
 
-    SimpleProblemSolvingAgentProgram is a abstract problem solving agent (Fig. 3.1).
+    SimpleProblemSolvingAgentProgram is a simple problem-solving agent (Fig. 3.1): when its
+
+    action sequence is empty, it formulates a goal and a problem from its state, and searches
+
+    for a new sequence. The steps of the agent are the functions 'update_state(state, percept)',
+
+    'formulate_goal(state)', 'formulate_problem(state, goal)' and 'search(problem)', the last
+
+    returning an array of actions (empty on failure).
 
 =#
 mutable struct SimpleProblemSolvingAgentProgram <: AgentProgram
-    state::Union{Nothing, String}
-    goal::Union{Nothing, String}
-    seq::Array{String, 1}
-    problem::Union{Nothing, Problem}
+    state::Any
+    goal::Any
+    seq::Array{Any, 1}
+    problem::Any
+    update_state::Function
+    formulate_goal::Function
+    formulate_problem::Function
+    search::Function
 
-    function SimpleProblemSolvingAgentProgram(;initial_state::Union{Nothing, String}=nothing)
-        return new(initial_state, nothing, Array{String, 1}(), nothing);
+    function SimpleProblemSolvingAgentProgram(;initial_state=nothing,
+                                            update_state::Function=((state, percept) -> percept),
+                                            formulate_goal::Function=(state -> nothing),
+                                            formulate_problem::Function=((state, goal) -> GraphProblem(state, goal, romania)),
+                                            search::Function=breadth_first_search_solution)
+        return new(initial_state, nothing, Array{Any, 1}(), nothing, update_state, formulate_goal, formulate_problem, search);
     end
 end
 
-function execute(spsap::SimpleProblemSolvingAgentProgram, percept::Tuple{Any, Any})
-    spsap.state = update_state(spsap, spsap.state, percept);
+"""
+    breadth_first_search_solution(problem)
+
+Return the actions of the solution of the problem found by breadth-first search, or an empty
+array if there is none.
+"""
+function breadth_first_search_solution(problem::T) where {T <: AbstractProblem}
+    local node = breadth_first_search(problem);
+    return (node === nothing) ? [] : solution(node);
+end
+
+function execute(spsap::SimpleProblemSolvingAgentProgram, percept)
+    spsap.state = spsap.update_state(spsap.state, percept);
     if (length(spsap.seq) == 0)
-        spsap.goal = formulate_problem(spsap, spsap.state);
-        spsap.problem = forumate_problem(spsap, spsap.state, spsap.goal);
-        spsap.seq = search(spsap, spsap.problem);
+        spsap.goal = spsap.formulate_goal(spsap.state);
+        spsap.problem = spsap.formulate_problem(spsap.state, spsap.goal);
+        spsap.seq = collect(Any, spsap.search(spsap.problem));
         if (length(spsap.seq) == 0)
-            return Nothing;
+            return nothing;
         end
     end
-    local action = popfirst!(spsap.seq);
-    return action;
+    return popfirst!(spsap.seq);
 end
 
-function update_state(spsap::SimpleProblemSolvingAgentProgram, state::String, percept::Tuple{Any, Any})
-    println("update_state() is not implemented yet for ", typeof(spsap), "!");
-    nothing;
-end
-
-function formulate_goal(spsap::SimpleProblemSolvingAgentProgram, state::String)
-    println("formulate_goal() is not implemented yet for ", typeof(spsap), "!");
-    nothing;
-end
-
-function formulate_problem(spsap::SimpleProblemSolvingAgentProgram, state::String, goal::String)
-    println("formulate_problem() is not implemented yet for ", typeof(spsap), "!");
-    nothing;
-end
-
-function search(spsap::SimpleProblemSolvingAgentProgram, problem::T) where {T <: AbstractProblem}
-    println("search() is not implemented yet for ", typeof(spsap), "!");
-    nothing;
-end
+execute(spsap::SimpleProblemSolvingAgentProgram, percept::Tuple{Any, Any}) = invoke(execute, Tuple{SimpleProblemSolvingAgentProgram, Any}, spsap, percept);
 
 struct GAState
     genes::Array{Any, 1}
@@ -1307,22 +1315,21 @@ function execute(odfsap::OnlineDFSAgentProgram, percept::String)
             if (haskey(odfsap.result, (odfsap.state, odfsap.action)))
                 if (s_prime != odfsap.result[(odfsap.state, odfsap.action)])
                     odfsap.result[(odfsap.state, odfsap.action)] = s_prime;
-                    pushfirst!(odfsap.unbacktracked[s_prime], odfsap.state);
+                    pushfirst!(get!(odfsap.unbacktracked, s_prime, []), odfsap.state);
                 end
             else
-                if (s_prime != [])
-                    odfsap.result[(odfsap.state, odfsap.action)] = s_prime;
-                    pushfirst!(odfsap.unbacktracked[s_prime], odfsap.state);
-                end
+                odfsap.result[(odfsap.state, odfsap.action)] = s_prime;
+                pushfirst!(get!(odfsap.unbacktracked, s_prime, []), odfsap.state);
             end
         end
         if (length(odfsap.untried[s_prime]) == 0)
-            if (length(odfsap.unbacktracked[s_prime]) == 0)
+            if (length(get(odfsap.unbacktracked, s_prime, [])) == 0)
                 odfsap.action = nothing;
             else
+                # the action b such that result[s', b] = POP(unbacktracked[s'])
                 first_item = popfirst!(odfsap.unbacktracked[s_prime]);
                 for (state, b) in keys(odfsap.result)
-                    if (odfsap.result[(state, b)] == first_item)
+                    if (state == s_prime && odfsap.result[(state, b)] == first_item)
                         odfsap.action = b;
                         break;
                     end
@@ -1377,6 +1384,53 @@ function goal_test(osp::OnlineSearchProblem, state::String)
     else
         return false;
     end
+end
+
+#=
+
+    PlanRoute is the problem of moving the hybrid wumpus agent (Fig. 7.20) in a 'dimrow' x 'dimrow'
+
+    wumpus world from the position 'initial', a tuple (x, y, orientation), to one of the 'goals'
+
+    ((x, y) squares or (x, y, orientation) positions) through the 'allowed' squares only.
+
+=#
+struct PlanRoute <: AbstractProblem
+    initial::Tuple{Int64, Int64, String}
+    goals::AbstractVector
+    allowed::AbstractVector
+    dimrow::Int64
+end
+
+function actions(problem::PlanRoute, state::Tuple{Int64, Int64, String})
+    local x, y, orientation = state;
+    # moving forward into a wall only bumps
+    local bump = ((x == 1 && orientation == "LEFT") || (y == 1 && orientation == "DOWN") ||
+                (x == problem.dimrow && orientation == "RIGHT") || (y == problem.dimrow && orientation == "UP"));
+    return bump ? ["TurnLeft", "TurnRight"] : ["Forward", "TurnLeft", "TurnRight"];
+end
+
+function get_result(problem::PlanRoute, state::Tuple{Int64, Int64, String}, action::String)
+    local x, y, orientation = state;
+    if (action == "TurnLeft")
+        return (x, y, Dict("UP"=>"LEFT", "LEFT"=>"DOWN", "DOWN"=>"RIGHT", "RIGHT"=>"UP")[orientation]);
+    elseif (action == "TurnRight")
+        return (x, y, Dict("UP"=>"RIGHT", "RIGHT"=>"DOWN", "DOWN"=>"LEFT", "LEFT"=>"UP")[orientation]);
+    end
+    local dx, dy = Dict("UP"=>(0, 1), "DOWN"=>(0, -1), "LEFT"=>(-1, 0), "RIGHT"=>(1, 0))[orientation];
+    # the agent moves only into an allowed square
+    return ((x + dx, y + dy) in problem.allowed) ? (x + dx, y + dy, orientation) : state;
+end
+
+function goal_test(problem::PlanRoute, state::Tuple{Int64, Int64, String})
+    return any((length(g) == 3) ? (state == Tuple(g)) : ((state[1], state[2]) == Tuple(g)) for g in problem.goals);
+end
+
+path_cost(problem::PlanRoute, cost::Float64, state1::Tuple, action::String, state2::Tuple) = cost + 1;
+
+# the Manhattan distance to the nearest goal
+function heuristic(problem::PlanRoute, node::Node)
+    return minimum(abs(g[1] - node.state[1]) + abs(g[2] - node.state[2]) for g in problem.goals);
 end
 
 #=
