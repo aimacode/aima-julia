@@ -86,3 +86,23 @@ let pomdp = POMDP(["stay", "switch"], [[[1.0, 0.0], [0.0, 1.0]], [[0.0, 1.0], [1
 end
 
 @test length(belief_grid(3, 10)) == 66 && all(isapprox(sum(b), 1.0) for b in belief_grid(3, 10));
+
+# The following tests are ported from the aima-python tests of mdp.py
+
+let pomdp = POMDP(["0", "1", "2"],
+                    [[[0.65, 0.35], [0.65, 0.35]], [[0.65, 0.35], [0.65, 0.35]], [[1.0, 0.0], [0.0, 1.0]]],
+                    [[[0.5, 0.5], [0.5, 0.5]], [[0.5, 0.5], [0.5, 0.5]], [[0.8, 0.2], [0.3, 0.7]]],
+                    [[5, -10], [-20, 5], [-1, -1]], ["0", "1"], gamma=0.95)
+    # the sensing action 2 with the first observation moves the belief towards state 0
+    @test update_belief(pomdp, [0.5, 0.5], "2", 1) ≈ [0.8 / 1.1, 0.3 / 1.1];
+    @test pomdp_lookahead(pomdp, [0.9, 0.1], 1) == "0";
+    @test pomdp_lookahead(pomdp, [0.1, 0.9], 1) == "1";
+    # when the state is unknown, the look-ahead senses first
+    @test pomdp_lookahead(pomdp, [0.5, 0.5], 2) == "2";
+end
+
+let mdp = aima.sequential_decision_environment
+    local U = value_iteration(mdp, epsilon=0.001);
+    @test q_value(mdp, (1, 1), nothing, U) == reward(mdp, (1, 1));
+    @test isapprox(maximum(q_value(mdp, (1, 1), a, U) for a in actions(mdp, (1, 1))), U[(1, 1)], atol=0.01);
+end

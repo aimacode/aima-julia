@@ -3,6 +3,7 @@ export AbstractMarkovDecisionProcess, MarkovDecisionProcess,
         reward, transition_model, actions,
         GridMarkovDecisionProcess, go_to, show_grid, to_arrows,
         value_iteration, expected_utility, optimal_policy,
+        q_value, update_belief, pomdp_lookahead,
         policy_evaluation, policy_iteration,
         POMDP, belief_grid, pomdp_utility, remove_dominated_plans, max_difference,
         pomdp_value_iteration;
@@ -434,4 +435,58 @@ function pomdp_value_iteration(pomdp::POMDP; epsilon::Float64=0.1, resolution::I
             return U_prime;
         end
     end
+end
+
+"""
+    q_value(mdp::AbstractMarkovDecisionProcess, state, action, U::Dict)
+
+Return the Q-value of the action in the state given the utilities U, the expected sum of the
+reward of the state and of the discounted utility of the next state (Equation 16.8); without an
+action it is the reward of the state.
+"""
+function q_value(mdp::AbstractMarkovDecisionProcess, state, action, U::Dict)
+    if (action === nothing)
+        return reward(mdp, state);
+    end
+    return sum((p * (reward(mdp, state) + mdp.gamma * U[s_prime]) for (p, s_prime) in transition_model(mdp, state, action)), init=0.0);
+end
+
+"""
+    update_belief(pomdp::POMDP, belief::AbstractVector, action, observation::Int64)
+
+Return the belief state after the action and the observation (the index of the evidence) by the
+filtering of the POMDP (Equation 16.17), b'(s') = alpha P(o | s') sum_s P(s' | s, a) b(s).
+"""
+function update_belief(pomdp::POMDP, belief::AbstractVector, action, observation::Int64)
+    local i = findfirst(isequal(action), pomdp.actions);
+    local predicted = transpose(pomdp.transitions[i]) * collect(Float64, belief);
+    local updated = pomdp.evidences[i][:, observation] .* predicted;
+    local total = sum(updated);
+    return (total > 0) ? updated ./ total : predicted;
+end
+
+"""
+    pomdp_lookahead(pomdp::POMDP, belief::AbstractVector, depth::Int64)
+
+Return the best action in the belief state by the look-ahead search of 'depth' steps in the dynamic
+decision network of the POMDP (section 16.5.2): the decision nodes range over the actions, the chance
+nodes over the observations, and the belief is updated by update_belief() along each branch.
+"""
+function pomdp_lookahead(pomdp::POMDP, belief::AbstractVector, depth::Int64)
+    local utility, q;
+    utility = (b, d) -> (d == 0) ? 0.0 : maximum(q(b, a, d) for a in pomdp.actions);
+    q = function(b, action, d)
+        local i = findfirst(isequal(action), pomdp.actions);
+        local r = sum(b .* pomdp.rewards[i]);
+        local predicted = transpose(pomdp.transitions[i]) * collect(Float64, b);
+        local future = 0.0;
+        for o in 1:size(pomdp.evidences[i], 2)
+            local p_o = sum(predicted .* pomdp.evidences[i][:, o]);
+            if (p_o > 0)
+                future = future + p_o * utility(update_belief(pomdp, b, action, o), d - 1);
+            end
+        end
+        return r + pomdp.gamma * future;
+    end
+    return pomdp.actions[argmax([q(belief, a, depth) for a in pomdp.actions])];
 end
