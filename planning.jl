@@ -18,7 +18,9 @@ export AbstractPDDL,
         HighLevelPDDL, refinements, hierarchical_search,
         AngelicHighLevelAction, angelic_action, AngelicPlanningProblem, angelic_reach,
         is_primitive, angelic_refinements, making_progress, angelic_search, decompose,
-        job_shop_scheduling_pddl, job_shop_scheduling_pddl_goal_test;
+        job_shop_scheduling_pddl, job_shop_scheduling_pddl_goal_test,
+        expand_actions, expand_fluents, ignore_delete_lists_heuristic,
+        ForwardPlan, BackwardPlan, CSPlan, SATPlan;
 
 abstract type AbstractPDDL end;
 
@@ -102,16 +104,22 @@ end
 
     by 'actions' (an array of action schemas). The 'goal_test' is a function that checks
 
-    if the current state of the problem is at the goal state.
+    if the current state of the problem is at the goal state. The optional 'goals' are
+
+    the goal literals (an atom or its negation '~'), which the state-space, CSP and SAT
+
+    planners need.
 
 =#
 struct PDDL <: AbstractPDDL
     kb::FirstOrderLogicKnowledgeBase
     actions::Array{PlanningAction, 1}
     goal_test::Function
+    goals::Array{Expression, 1}
 
-    function PDDL(initial_state::Array{Expression, 1}, actions::Array{PlanningAction, 1}, goal_test::Function)
-        return new(FirstOrderLogicKnowledgeBase(initial_state), actions, goal_test);
+    function PDDL(initial_state::Array{Expression, 1}, actions::Array{PlanningAction, 1}, goal_test::Function;
+                goals::Array{Expression, 1}=Array{Expression, 1}())
+        return new(FirstOrderLogicKnowledgeBase(initial_state), actions, goal_test, goals);
     end
 end
 
@@ -201,7 +209,8 @@ function air_cargo_pddl()
     local fly::PlanningAction = PlanningAction(expr("Fly(p, f, to)"),
                                                 (precondition_positive, precondition_negated),
                                                 (effect_add_list, effect_delete_list));
-    return PDDL(initial, [load, unload, fly], air_cargo_pddl_goal_test);
+    return PDDL(initial, [load, unload, fly], air_cargo_pddl_goal_test,
+                goals=map(expr, ["At(C1, JFK)", "At(C2, SFO)"]));
 end
 
 function spare_tire_pddl_goal_test(kb::FirstOrderLogicKnowledgeBase)
@@ -254,7 +263,8 @@ function spare_tire_pddl()
     local leave_overnight::PlanningAction = PlanningAction(expr("LeaveOvernight"),
                                                             (precondition_positive, precondition_negated),
                                                             (effect_add_list, effect_delete_list));
-    return PDDL(initial, [remove, put_on, leave_overnight], spare_tire_pddl_goal_test);
+    return PDDL(initial, [remove, put_on, leave_overnight], spare_tire_pddl_goal_test,
+                goals=[expr("At(Spare, Axle)")]);
 end
 
 function three_block_tower_pddl_goal_test(kb::FirstOrderLogicKnowledgeBase)
@@ -302,7 +312,8 @@ function three_block_tower_pddl()
     local move_to_table::PlanningAction = PlanningAction(expr("MoveToTable(b, x)"),
                                                         (precondition_positive, precondition_negated),
                                                         (effect_add_list, effect_delete_list));
-    return PDDL(initial, [move, move_to_table], three_block_tower_pddl_goal_test);
+    return PDDL(initial, [move, move_to_table], three_block_tower_pddl_goal_test,
+                goals=map(expr, ["On(A, B)", "On(B, C)"]));
 end
 
 function have_cake_and_eat_cake_too_pddl_goal_test(kb::FirstOrderLogicKnowledgeBase)
@@ -343,7 +354,8 @@ function have_cake_and_eat_cake_too_pddl()
     local bake_cake::PlanningAction = PlanningAction(expr("Bake(Cake)"),
                                                     (precondition_positive, precondition_negated),
                                                     (effect_add_list, effect_delete_list));
-    return PDDL(initial, [eat_cake, bake_cake], have_cake_and_eat_cake_too_pddl_goal_test);
+    return PDDL(initial, [eat_cake, bake_cake], have_cake_and_eat_cake_too_pddl_goal_test,
+                goals=map(expr, ["Have(Cake)", "Eaten(Cake)"]));
 end
 
 mutable struct PlanningLevel
@@ -1310,4 +1322,360 @@ function job_shop_scheduling_pddl()
     local job_group_1::Array{PlanningHighLevelAction, 1} = [add_engine_1, add_wheels_1, inspect_1];
     local job_group_2::Array{PlanningHighLevelAction, 1} = [add_engine_2, add_wheels_2, inspect_2];
     return HighLevelPDDL(initial, [add_engine_1, add_engine_2, add_wheels_1, add_wheels_2, inspect_1, inspect_2], job_shop_scheduling_pddl_goal_test, jobs=[job_group_1, job_group_2], resources=resources);
+end
+
+#=
+
+    Planning as state-space search (Section 10.2), as a constraint satisfaction problem
+
+    (Section 10.4.3) and as Boolean satisfiability (Section 10.4.1). A state is the set of
+
+    the ground atoms that hold (closed world assumption) and a ground action is a
+
+    PlanningAction whose arguments are objects of the initial state.
+
+=#
+
+function planning_objects(problem::PDDL)
+    local objects = Array{Expression, 1}();
+    for clause in problem.kb.clauses
+        for argument in clause.arguments
+            if (!(argument in objects))
+                push!(objects, argument);
+            end
+        end
+    end
+    return objects;
+end
+
+function planning_permutations(objects::AbstractVector, n::Int64)
+    if (n == 0)
+        return [()];
+    end
+    return [(o, rest...) for o in objects for rest in planning_permutations(objects, n - 1) if (!(o in rest))];
+end
+
+"""
+    expand_actions(problem)
+
+Return the ground actions of the planning problem, binding the arguments of every action
+schema to the distinct objects of the initial state in every possible way (the bindings are
+found by unify_mm, so that the constants of a schema are kept). The ground actions with a
+precondition on a static atom (of a predicate that no effect changes) that does not hold in
+the initial state are left out, since they can never be applied.
+"""
+function expand_actions(problem::PDDL)
+    local objects = planning_objects(problem);
+    local expansions = Array{PlanningAction, 1}();
+    local initial = Set{Expression}(problem.kb.clauses);
+    local fluent_predicates = Set{String}(e.operator for action in problem.actions
+                                        for e in vcat(action.effect_add_list, action.effect_delete_list));
+    local static_fails(p::Expression, value::Bool) = (!(p.operator in fluent_predicates) && ((p in initial) != value));
+    for action in problem.actions
+        local schema = Expression(action.name, action.arguments);
+        for permutation in planning_permutations(objects, length(action.arguments))
+            local bindings = unify_mm(schema, Expression(action.name, permutation));
+            if (bindings !== nothing)
+                local ground(e::Expression) = substitute(bindings, e);
+                local positive = map(ground, action.precondition_positive);
+                local negated = map(ground, action.precondition_negated);
+                if (!any(static_fails(p, true) for p in positive) && !any(static_fails(p, false) for p in negated))
+                    push!(expansions, PlanningAction(ground(schema), (positive, negated),
+                                                    (map(ground, action.effect_add_list), map(ground, action.effect_delete_list))));
+                end
+            end
+        end
+    end
+    return expansions;
+end
+
+"""
+    expand_fluents(problem)
+
+Return the ground atoms of the predicates of the initial state, of the goals and of the
+action effects, over the distinct objects of the initial state, of the goals and the
+constants of the action schemas.
+"""
+function expand_fluents(problem::PDDL)
+    local objects = planning_objects(problem);
+    for clause in vcat(map(literal_atom, problem.goals),
+                        [e for action in problem.actions
+                        for e in vcat(action.precondition_positive, action.precondition_negated,
+                                    action.effect_add_list, action.effect_delete_list)])
+        for argument in clause.arguments
+            if (!is_logic_variable(argument) && !(argument in objects))
+                push!(objects, argument);
+            end
+        end
+    end
+    local predicates = Dict{String, Int64}();
+    for clause in vcat(problem.kb.clauses, map(literal_atom, problem.goals),
+                        [e for action in problem.actions for e in vcat(action.effect_add_list, action.effect_delete_list)])
+        predicates[clause.operator] = length(clause.arguments);
+    end
+    return [Expression(name, permutation) for name in sort(collect(keys(predicates)))
+            for permutation in planning_permutations(objects, predicates[name])];
+end
+
+ground_action_expression(action::PlanningAction) = Expression(action.name, action.arguments);
+
+function is_applicable(action::PlanningAction, state::Set{Expression})
+    return (all(p in state for p in action.precondition_positive) &&
+            !any(p in state for p in action.precondition_negated));
+end
+
+function apply_action(action::PlanningAction, state::Set{Expression})
+    return union(setdiff(state, action.effect_delete_list), action.effect_add_list);
+end
+
+function holds_literal(literal::Expression, state::Set{Expression})
+    return (literal.operator == "~") ? !(literal.arguments[1] in state) : (literal in state);
+end
+
+"""
+    ignore_delete_lists_heuristic(problem, node)
+
+Return the number of steps of the relaxed problem without delete lists (and negated
+preconditions) needed to reach the goals of the node from the initial state of a ForwardPlan
+or BackwardPlan, i.e., the level where every positive goal literal appears in the relaxed
+planning graph, or Inf when some goal is unreachable.
+"""
+function ignore_delete_lists_heuristic(problem::AbstractProblem, node::Node)
+    local start::Set{Expression}, goals;
+    if (problem isa ForwardPlan)
+        start, goals = node.state, problem.goals;
+    else
+        start, goals = problem.goal, collect(node.state);
+    end
+    local targets = [g for g in goals if (g.operator != "~")];
+    local reached = copy(start);
+    local level::Int64 = 0;
+    while (!all(t in reached for t in targets))
+        local new_reached = copy(reached);
+        for action in problem.expanded_actions
+            if (all(p in reached for p in action.precondition_positive))
+                union!(new_reached, action.effect_add_list);
+            end
+        end
+        if (new_reached == reached)
+            return Inf;
+        end
+        reached = new_reached;
+        level = level + 1;
+    end
+    return Float64(level);
+end
+
+"""
+    ForwardPlan(problem)
+
+The forward (progression) state-space search problem of the planning problem (Section
+10.2.1): a state is the set of the ground atoms that hold and an action is the expression of
+an applicable ground action, so that a solution is the list of the ground actions to execute.
+"""
+struct ForwardPlan <: AbstractProblem
+    initial::Set{Expression}
+    goals::Array{Expression, 1}
+    expanded_actions::Array{PlanningAction, 1}
+    action_dict::Dict{Expression, PlanningAction}
+
+    function ForwardPlan(problem::PDDL)
+        local expanded_actions = expand_actions(problem);
+        return new(Set{Expression}(problem.kb.clauses), problem.goals, expanded_actions,
+                    Dict(ground_action_expression(a) => a for a in expanded_actions));
+    end
+end
+
+function actions(problem::ForwardPlan, state::Set{Expression})
+    return [ground_action_expression(a) for a in problem.expanded_actions if (is_applicable(a, state))];
+end
+
+function get_result(problem::ForwardPlan, state::Set{Expression}, action::Expression)
+    return apply_action(problem.action_dict[action], state);
+end
+
+function goal_test(problem::ForwardPlan, state::Set{Expression})
+    return all(holds_literal(g, state) for g in problem.goals);
+end
+
+function path_cost(problem::ForwardPlan, cost::Float64, state1::Set{Expression}, action::Expression, state2::Set{Expression})
+    return cost + 1;
+end
+
+"""
+    BackwardPlan(problem)
+
+The backward (regression) relevant-states search problem of the planning problem (Section
+10.2.2): a state is a set of literals to achieve, starting from the goals, and the search
+ends at a set of literals that hold in the initial state; a solution is the list of the
+ground actions in the order of regression, i.e., from the last one to execute.
+"""
+struct BackwardPlan <: AbstractProblem
+    initial::Set{Expression}
+    goal::Set{Expression}
+    expanded_actions::Array{PlanningAction, 1}
+    action_dict::Dict{Expression, PlanningAction}
+
+    function BackwardPlan(problem::PDDL)
+        local expanded_actions = expand_actions(problem);
+        return new(Set{Expression}(problem.goals), Set{Expression}(problem.kb.clauses), expanded_actions,
+                    Dict(ground_action_expression(a) => a for a in expanded_actions));
+    end
+end
+
+function action_literals(action::PlanningAction)
+    return (vcat(action.precondition_positive, map(e -> Expression("~", e), action.precondition_negated)),
+            vcat(action.effect_add_list, map(e -> Expression("~", e), action.effect_delete_list)));
+end
+
+"""
+    actions(problem::BackwardPlan, subgoal)
+
+Return the relevant actions of the subgoal: those that achieve one of its literals, do not
+undo any of them, and whose preconditions are consistent with the other subgoals.
+"""
+function actions(problem::BackwardPlan, subgoal::Set{Expression})
+    local relevant = Expression[];
+    for action in problem.expanded_actions
+        local preconditions, effects = action_literals(action);
+        if (any(e in subgoal for e in effects) &&
+            !any(negate_literal(e) in subgoal for e in effects) &&
+            !any((negate_literal(p) in subgoal && !(negate_literal(p) in effects)) for p in preconditions))
+            push!(relevant, ground_action_expression(action));
+        end
+    end
+    return relevant;
+end
+
+"""
+    get_result(problem::BackwardPlan, subgoal, action)
+
+Regress the subgoal through the action: g' = (g - effects(a)) + preconditions(a).
+"""
+function get_result(problem::BackwardPlan, subgoal::Set{Expression}, action::Expression)
+    local preconditions, effects = action_literals(problem.action_dict[action]);
+    return union(setdiff(subgoal, effects), preconditions);
+end
+
+function goal_test(problem::BackwardPlan, subgoal::Set{Expression})
+    return all(holds_literal(g, problem.goal) for g in subgoal);
+end
+
+function path_cost(problem::BackwardPlan, cost::Float64, state1::Set{Expression}, action::Expression, state2::Set{Expression})
+    return cost + 1;
+end
+
+function fluent_variable(fluent, stage::Int64)
+    return string(fluent) * "_" * string(stage);
+end
+
+"""
+    CSPlan(problem, solution_length; csp_solver=ac_search_solver, arc_heuristic=sat_up)
+
+Planning as a constraint satisfaction problem (Section 10.4.3): for every horizon up to
+solution_length, a variable per stage holds the action taken and a Boolean variable per
+stage and ground fluent holds its value, under the constraints of the initial state, of the
+goals, of the preconditions and effects of the actions and of the frame axioms. Return the
+list of the actions of the first horizon whose n-ary CSP is solved, or nothing.
+"""
+function CSPlan(problem::PDDL, solution_length::Int64; csp_solver::Function=ac_search_solver, arc_heuristic::Function=sat_up)
+    local expanded_actions = expand_actions(problem);
+    local fluents = expand_fluents(problem);
+    local fluent_set = Set{Expression}(fluents);
+    local initial = Set{Expression}(problem.kb.clauses);
+    for horizon in 0:(solution_length - 1)
+        local act_vars = [fluent_variable("action", stage) for stage in 0:horizon];
+        local domains = Dict{Any, Set}();
+        for av in act_vars
+            domains[av] = Set{Any}(map(ground_action_expression, expanded_actions));
+        end
+        for fluent in fluents
+            for stage in 0:(horizon + 1)
+                domains[fluent_variable(fluent, stage)] = Set{Any}([true, false]);
+            end
+        end
+        local constraints = Constraint[];
+        # initial state constraints
+        for fluent in fluents
+            push!(constraints, Constraint((fluent_variable(fluent, 0),), is_constraint(fluent in initial)));
+        end
+        # goal state constraints
+        for goal in problem.goals
+            push!(constraints, Constraint((fluent_variable(literal_atom(goal), horizon + 1),),
+                                        is_constraint(goal.operator != "~")));
+        end
+        for action in expanded_actions
+            local act = ground_action_expression(action);
+            for stage in 0:horizon
+                local av = fluent_variable("action", stage);
+                # precondition constraints: the fluent has the value if the action is taken
+                for (literals, value) in ((action.precondition_positive, true), (action.precondition_negated, false))
+                    for p in literals
+                        if (p in fluent_set)
+                            push!(constraints, Constraint((fluent_variable(p, stage), av),
+                                                        (x, a) -> ((a == act) ? (x == value) : true)));
+                        elseif (value)
+                            # a precondition on an atom that is never true
+                            push!(constraints, Constraint((av,), a -> (a != act)));
+                        end
+                    end
+                end
+                # effect constraints: the fluent has the value at the next stage if the action is taken
+                for (literals, value) in ((action.effect_add_list, true), (action.effect_delete_list, false))
+                    for e in literals
+                        push!(constraints, Constraint((fluent_variable(e, stage + 1), av),
+                                                    (x, a) -> ((a == act) ? (x == value) : true)));
+                    end
+                end
+            end
+        end
+        # frame constraints: a fluent keeps its value if the action taken does not change it
+        for fluent in fluents
+            local changers = Set{Expression}(ground_action_expression(a) for a in expanded_actions
+                                            if (fluent in a.effect_add_list || fluent in a.effect_delete_list));
+            for stage in 0:horizon
+                push!(constraints, Constraint((fluent_variable(fluent, stage), fluent_variable("action", stage),
+                                            fluent_variable(fluent, stage + 1)),
+                                            (x1, a, x2) -> ((a in changers) ? true : (x1 == x2))));
+            end
+        end
+        local solution = csp_solver(NaryCSP(domains, constraints), arc_heuristic=arc_heuristic);
+        if (solution !== nothing)
+            return [solution[av] for av in act_vars];
+        end
+    end
+    return nothing;
+end
+
+"""
+    SATPlan(problem, solution_length; sat_solver=cdcl_satisfiable)
+
+Planning as Boolean satisfiability (Section 10.4.1): the transitions of the states reachable
+from the initial state are given to sat_plan (Fig. 7.22), with every reachable state where
+the goals hold as a goal state. Return the list of the actions of a plan of at most
+solution_length steps, or nothing.
+"""
+function SATPlan(problem::PDDL, solution_length::Int64; sat_solver::Function=cdcl_satisfiable)
+    local expanded_actions = expand_actions(problem);
+    local initial = Set{Expression}(problem.kb.clauses);
+    local transition = Dict();
+    local frontier = [initial];
+    while (length(frontier) != 0)
+        local state = pop!(frontier);
+        if (haskey(transition, state))
+            continue;
+        end
+        transition[state] = Dict();
+        for action in expanded_actions
+            if (is_applicable(action, state))
+                local next_state = apply_action(action, state);
+                transition[state][ground_action_expression(action)] = next_state;
+                if (!haskey(transition, next_state))
+                    push!(frontier, next_state);
+                end
+            end
+        end
+    end
+    return sat_plan(initial, transition, state -> all(holds_literal(g, state) for g in problem.goals),
+                    solution_length + 1, sat_solver=sat_solver);
 end
