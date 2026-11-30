@@ -26,7 +26,13 @@ export euclidean_distance, mean_square_error, root_mean_square_error,
         weighted_mode, AdaBoostLearner, adaboost!, weighted_replicate,
         partition_dataset, cross_validation, cross_validation_wrapper,
         RestaurantDataSet, SyntheticRestaurantDataSet,
-        MajorityDataSet, ParityDataSet, XorDataSet, ContinuousXorDataSet;
+        MajorityDataSet, ParityDataSet, XorDataSet, ContinuousXorDataSet,
+        LinearRegressionLearner, LogisticLinearLearner, WeightedLearner,
+        parse_csv, train_test_split, accuracy_score, r2_score, error_ratio, grade_learner,
+        leave_one_out_cross_validation,
+        linear_kernel, polynomial_kernel, rbf_kernel, svm_dual_smo,
+        SVC, SVR, fit!, predict_score, MultiClassLearner,
+        gaussian_mixture_em, naive_bayes_em;
 
 function euclidean_distance(X::AbstractVector, Y::AbstractVector)
     return sqrt(sum(((x - y)^2) for (x, y) in zip(X, Y)));
@@ -1334,36 +1340,23 @@ struct LinearRegressionLearner <: AbstractLearner
 
     function LinearRegressionLearner(dataset::DataSet;
                                     learning_rate::Float64=0.01,
-                                    epochs::Int64=100)
-        # Initialize random weights
-        local lrl::LinearRegressionLearner = new(dataset, random_weights(-0.5, 0.5, length(dataset.inputs) + 1));
-
-        # Initialize an array of x_i (vectors) such that the first component of each vector is 1.0.
-        local X::AbstractVector = collect(vcat(1.0, dataset.values[i]) for i in dataset.inputs);
-
-        for i in 1:epochs
-            local error::AbstractVector = Array{Float64, 1}();
-            for example in (dataset.examples[i, :] for i in 1:size(dataset.examples)[1])
-                # The target attribute will be ignored in the evaluation of h_w(x).
-                local x::AbstractVector = vcat(1, sanitize(dataset, example));
-                local h_x::Float64 = dot(lrl.weights, x);
-                # The error component is the square of the difference between the regressand y and h_w(x).
-                local y::Float64 = examples[dataset.target];
-                push!(error, t - y);
-            end
-
-            # Use the least mean squares algorithm for stochastic gradient descent.
-            for i in 1:length(lrl.weights)
-                lrl.weights[i] = lrl.weights[i] + ((learning_rate * dot(error, X))/size(dataset.examples)[1]);
-            end
+                                    epochs::Int64=100,
+                                    rng::AbstractRNG=RandomDeviceInstance)
+        # the inputs of each example, with the dummy input x_0 = 1.0 of the intercept
+        local examples = [Float64.(vcat(1.0, dataset.examples[r, dataset.inputs])) for r in 1:size(dataset.examples, 1)];
+        local targets = [Float64(dataset.examples[r, dataset.target]) for r in 1:size(dataset.examples, 1)];
+        local w = [-0.5 + rand(rng) for _ in 1:(length(dataset.inputs) + 1)];
+        for _ in 1:epochs
+            # batch gradient descent on the squared error loss (section 19.6.3)
+            local error = [t - dot(w, x) for (x, t) in zip(examples, targets)];
+            w = w .+ learning_rate .* (sum(error[r] .* examples[r] for r in 1:length(examples)) ./ length(examples));
         end
-
-        return lrl;
+        return new(dataset, w);
     end
 end
 
 function predict(lrl::LinearRegressionLearner, example::AbstractVector)
-    return dot(lrl.weights, vcat(1.0, sanitize(lrl.dataset, example)));
+    return dot(lrl.weights, vcat(1.0, Float64.(example[lrl.dataset.inputs])));
 end
 
 #=
@@ -1912,3 +1905,382 @@ function ContinuousXorDataSet(n::Int64)
     return DataSet(name="continuous xor", examples=Array{Any, 2}(matrix_vcat(examples_array...,)));
 end
 
+
+"""
+    parse_csv(input::String; delim::Char=',')
+
+Return the array of the rows of the comma-separated text 'input', skipping the blank lines,
+with the fields that look like numbers converted to numbers.
+"""
+function parse_csv(input::String; delim::Char=',')
+    local num_or_str = function(s)
+        local t = strip(s);
+        local n = tryparse(Int64, t);
+        n === nothing && (n = tryparse(Float64, t));
+        return (n === nothing) ? String(t) : n;
+    end
+    return [Any[num_or_str(f) for f in split(line, delim)] for line in split(input, '\n') if (!isempty(strip(line)))];
+end
+
+"""
+    train_test_split(dataset::DataSet, test_split::Float64)
+
+Return the first examples of the dataset for training and the last fraction 'test_split' of them for testing.
+"""
+function train_test_split(dataset::DataSet, test_split::Float64)
+    local n = size(dataset.examples, 1);
+    local train_size = n - Int64(floor(n * test_split));
+    return dataset.examples[1:train_size, :], dataset.examples[(train_size + 1):n, :];
+end
+
+"""
+    accuracy_score(y_pred::AbstractArray, y_true::AbstractArray)
+
+Return the fraction of the predictions that match the true values.
+"""
+function accuracy_score(y_pred::AbstractArray, y_true::AbstractArray)
+    size(y_pred) == size(y_true) || error("accuracy_score(): the arrays must have the same size!");
+    return mean(y_pred .== y_true);
+end
+
+"""
+    r2_score(y_pred::AbstractArray, y_true::AbstractArray)
+
+Return the coefficient of determination R^2 of the predictions.
+"""
+function r2_score(y_pred::AbstractArray, y_true::AbstractArray)
+    size(y_pred) == size(y_true) || error("r2_score(): the arrays must have the same size!");
+    return 1.0 - sum((y_pred .- y_true).^2) / sum((y_true .- mean(y_true)).^2);
+end
+
+#=
+
+    The kernels of the support vector machines (section 19.7.5), between the rows of X and of Y.
+
+=#
+linear_kernel(X::AbstractMatrix, Y::AbstractMatrix=X) = X * transpose(Y);
+
+polynomial_kernel(X::AbstractMatrix, Y::AbstractMatrix=X; degree::Real=2.0) = (1.0 .+ X * transpose(Y)).^degree;
+
+function rbf_kernel(X::AbstractMatrix, Y::AbstractMatrix=X; gamma::Union{Nothing, Real}=nothing)
+    local g = (gamma === nothing) ? 1.0 / size(X, 2) : gamma;
+    return exp.(-g .* (-2.0 .* (X * transpose(Y)) .+ sum(X .* X, dims=2) .+ transpose(sum(Y .* Y, dims=2))));
+end
+
+"""
+    svm_dual_smo(P::AbstractMatrix, q::AbstractVector, s::AbstractVector, C::Real; tol::Float64=1e-6, max_iterations::Int64=1000000)
+
+Return the solution of the quadratic program of the dual of the support vector machines,
+minimize a'Pa / 2 + q'a subject to s'a = 0 and 0 <= a <= C with s in {-1, 1}, by the sequential
+minimal optimization with the maximal violating pair (Platt 1998, Fan, Chen and Lin 2005).
+"""
+function svm_dual_smo(P::AbstractMatrix, q::AbstractVector, s::AbstractVector, C::Real; tol::Float64=1e-6, max_iterations::Int64=1000000)
+    local m = length(q);
+    local a = zeros(Float64, m);
+    local G = collect(Float64, q);     # the gradient P a + q
+    for _ in 1:max_iterations
+        local i, j = 0, 0;
+        local g_max, g_min = -Inf, Inf;
+        for t in 1:m
+            local v = -s[t] * G[t];
+            if (((s[t] > 0 && a[t] < C) || (s[t] < 0 && a[t] > 0)) && v > g_max)
+                g_max, i = v, t;
+            end
+            if (((s[t] > 0 && a[t] > 0) || (s[t] < 0 && a[t] < C)) && v < g_min)
+                g_min, j = v, t;
+            end
+        end
+        if (i == 0 || j == 0 || g_max - g_min < tol)
+            break;
+        end
+        # move along a_i += s_i t, a_j -= s_j t, which keeps s'a = 0
+        local curvature = max(P[i, i] + P[j, j] - 2 * s[i] * s[j] * P[i, j], 1e-12);
+        local step = min((g_max - g_min) / curvature,
+                        (s[i] > 0) ? C - a[i] : a[i],
+                        (s[j] > 0) ? a[j] : C - a[j]);
+        local delta_i, delta_j = s[i] * step, -s[j] * step;
+        a[i] = a[i] + delta_i;
+        a[j] = a[j] + delta_j;
+        G .+= view(P, :, i) .* delta_i .+ view(P, :, j) .* delta_j;
+    end
+    return a;
+end
+
+#=
+
+    SVC is the support vector classifier (section 19.7.5) trained in its dual form, with the kernel
+
+    'kernel' (linear_kernel, polynomial_kernel, rbf_kernel or any function of two matrices) and the
+
+    penalty 'C' of the soft margin. The classes are -1 and 1.
+
+=#
+mutable struct SVC
+    kernel::Function
+    C::Float64
+    sv_idx::Vector{Int64}
+    sv::Matrix{Float64}
+    sv_y::Vector{Float64}
+    alphas::Vector{Float64}
+    w::Union{Nothing, Vector{Float64}}
+    b::Float64
+
+    SVC(;kernel::Function=linear_kernel, C::Real=1.0) = new(kernel, Float64(C), Int64[], zeros(0, 0), Float64[], Float64[], nothing, 0.0);
+end
+
+"""
+    fit!(svc::SVC, X::AbstractMatrix, y::AbstractVector)
+
+Train the classifier on the samples in the rows of X with the classes y in {-1, 1}.
+"""
+function fit!(svc::SVC, X::AbstractMatrix, y::AbstractVector)
+    local Xf, yf = Matrix{Float64}(X), collect(Float64, y);
+    local K = svc.kernel(Xf, Xf);
+    local alphas = svm_dual_smo(K .* (yf * transpose(yf)), -ones(length(yf)), yf, svc.C);
+    local sv = alphas .> 1e-5;
+    svc.sv_idx = findall(sv);
+    svc.sv, svc.sv_y, svc.alphas = Xf[sv, :], yf[sv], alphas[sv];
+    svc.w = (svc.kernel === linear_kernel) ? vec(transpose(svc.alphas .* svc.sv_y) * svc.sv) : nothing;
+    svc.b = mean(svc.sv_y[n] - sum(svc.alphas .* svc.sv_y .* K[svc.sv_idx[n], sv]) for n in 1:length(svc.alphas));
+    return svc;
+end
+
+"""
+    predict_score(svc::SVC, X::AbstractMatrix)
+
+Return the signed distances (scores) of the samples in the rows of X from the separator.
+"""
+function predict_score(svc::SVC, X::AbstractMatrix)
+    if (svc.w === nothing)
+        return vec(transpose(svc.alphas .* svc.sv_y) * svc.kernel(svc.sv, Matrix{Float64}(X))) .+ svc.b;
+    end
+    return Matrix{Float64}(X) * svc.w .+ svc.b;
+end
+
+predict(svc::SVC, X::AbstractMatrix) = sign.(predict_score(svc, X));
+
+#=
+
+    SVR is the support vector regressor trained in its dual form, with the epsilon-insensitive loss.
+
+=#
+mutable struct SVR
+    kernel::Function
+    C::Float64
+    epsilon::Float64
+    sv::Matrix{Float64}
+    alphas_p::Vector{Float64}
+    alphas_n::Vector{Float64}
+    w::Union{Nothing, Vector{Float64}}
+    b::Float64
+
+    SVR(;kernel::Function=linear_kernel, C::Real=1.0, epsilon::Real=0.1) =
+        new(kernel, Float64(C), Float64(epsilon), zeros(0, 0), Float64[], Float64[], nothing, 0.0);
+end
+
+"""
+    fit!(svr::SVR, X::AbstractMatrix, y::AbstractVector)
+
+Train the regressor on the samples in the rows of X with the target values y.
+"""
+function fit!(svr::SVR, X::AbstractMatrix, y::AbstractVector)
+    local Xf, yf = Matrix{Float64}(X), collect(Float64, y);
+    local m = length(yf);
+    local K = svr.kernel(Xf, Xf);
+    local alphas = svm_dual_smo([K -K; -K K], vcat(-yf, yf) .+ svr.epsilon, vcat(ones(m), -ones(m)), svr.C);
+    local a_p, a_n = alphas[1:m], alphas[(m + 1):end];
+    local sv = (a_p .> 1e-5) .| (a_n .> 1e-5);
+    local sv_idx, sv_y = findall(sv), yf[sv];
+    svr.sv, svr.alphas_p, svr.alphas_n = Xf[sv, :], a_p[sv], a_n[sv];
+    svr.w = (svr.kernel === linear_kernel) ? vec(transpose(svr.alphas_p .- svr.alphas_n) * svr.sv) : nothing;
+    # on the support vectors the error is epsilon, above the tube if alpha_p > alpha_n and below it otherwise
+    svr.b = mean(sv_y[n] - sum((svr.alphas_p .- svr.alphas_n) .* K[sv_idx[n], sv]) - sign(svr.alphas_p[n] - svr.alphas_n[n]) * svr.epsilon
+                for n in 1:length(sv_idx));
+    return svr;
+end
+
+function predict(svr::SVR, X::AbstractMatrix)
+    if (svr.w === nothing)
+        return vec(transpose(svr.alphas_p .- svr.alphas_n) * svr.kernel(svr.sv, Matrix{Float64}(X))) .+ svr.b;
+    end
+    return Matrix{Float64}(X) * svr.w .+ svr.b;
+end
+
+#=
+
+    MultiClassLearner extends the binary classifier 'clf' to many classes, by the one-vs-rest ("ovr")
+
+    or the one-vs-one ("ovo") decision function.
+
+=#
+mutable struct MultiClassLearner
+    clf::Any
+    decision_function::String
+    labels::AbstractVector
+    classifiers::AbstractVector
+
+    function MultiClassLearner(clf; decision_function::String="ovr")
+        if (!(decision_function in ("ovr", "ovo")))
+            error("MultiClassLearner(): the decision function must be either \"ovr\" or \"ovo\"!");
+        end
+        return new(clf, decision_function, [], []);
+    end
+end
+
+"""
+    fit!(mcl::MultiClassLearner, X::AbstractMatrix, y::AbstractVector)
+
+Train one classifier per class (one-vs-rest) or one per pair of classes (one-vs-one).
+"""
+function fit!(mcl::MultiClassLearner, X::AbstractMatrix, y::AbstractVector)
+    mcl.labels = sort(unique(y));
+    mcl.classifiers = [];
+    if (mcl.decision_function == "ovr")
+        for label in mcl.labels
+            push!(mcl.classifiers, fit!(deepcopy(mcl.clf), X, [(v == label) ? 1.0 : -1.0 for v in y]));
+        end
+    else
+        for i in 1:length(mcl.labels), j in (i + 1):length(mcl.labels)
+            local idx = findall(v -> v == mcl.labels[i] || v == mcl.labels[j], y);
+            push!(mcl.classifiers, fit!(deepcopy(mcl.clf), X[idx, :], [(v == mcl.labels[j]) ? 1.0 : -1.0 for v in y[idx]]));
+        end
+    end
+    return mcl;
+end
+
+"""
+    predict(mcl::MultiClassLearner, X::AbstractMatrix)
+
+Return the predicted classes of the samples in the rows of X.
+"""
+function predict(mcl::MultiClassLearner, X::AbstractMatrix)
+    local n, n_class = size(X, 1), length(mcl.labels);
+    local scores = zeros(n, n_class);
+    if (mcl.decision_function == "ovr")
+        for i in 1:n_class
+            scores[:, i] = predict_score(mcl.classifiers[i], X);
+        end
+    else
+        local id = 0;
+        for i in 1:n_class, j in (i + 1):n_class
+            id = id + 1;
+            local res = predict(mcl.classifiers[id], X);
+            scores[res .< 0, i] .+= 1.0;
+            scores[res .> 0, j] .+= 1.0;
+        end
+    end
+    return [mcl.labels[argmax(scores[r, :])] for r in 1:n];
+end
+
+#=
+
+    LogisticLinearLearner is the linear classifier with the logistic threshold (section 19.6.5),
+
+    trained by gradient descent on the squared error loss.
+
+=#
+struct LogisticLinearLearner <: AbstractLearner
+    dataset::DataSet
+    weights::Vector{Float64}
+
+    function LogisticLinearLearner(dataset::DataSet; learning_rate::Float64=0.01, epochs::Int64=100, rng::AbstractRNG=RandomDeviceInstance)
+        local examples = [Float64.(vcat(1.0, dataset.examples[r, dataset.inputs])) for r in 1:size(dataset.examples, 1)];
+        local targets = [Float64(dataset.examples[r, dataset.target]) for r in 1:size(dataset.examples, 1)];
+        local w = [-0.5 + rand(rng) for _ in 1:(length(dataset.inputs) + 1)];
+        for _ in 1:epochs
+            local y = [sigmoid(dot(w, x)) for x in examples];
+            local delta = (targets .- y) .* sigmoid_derivative.(y);
+            w = w .+ learning_rate .* (sum(delta[r] .* examples[r] for r in 1:length(examples)) ./ length(examples));
+        end
+        return new(dataset, w);
+    end
+end
+
+predict(lll::LogisticLinearLearner, example::AbstractVector) = sigmoid(dot(lll.weights, vcat(1.0, Float64.(example[lll.dataset.inputs]))));
+
+"""
+    WeightedLearner(learner)
+
+Return the function (dataset, weights) -> learner(dataset with the examples replicated in
+proportion to the weights), which gives a weight to each example of a learner without weights.
+"""
+WeightedLearner(learner) = ((dataset::DataSet, weights::AbstractVector) -> learner(reweighted_dataset(dataset, weights)));
+
+"""
+    gaussian_mixture_em(data::AbstractMatrix, k::Int64; epsilon::Float64=1e-4, max_iterations::Int64=100, rng::AbstractRNG=RandomDeviceInstance)
+
+Fit a mixture of 'k' Gaussians to the points in the rows of 'data' by the EM algorithm (section 20.3.1):
+the E-step computes the responsibilities p_ij = P(C = i | x_j), the M-step refits the weight, mean and
+covariance of each component to the weighted points, until the log likelihood improves by less
+than 'epsilon'. Return a Dict with the "weights", "means" (k x d), "covariances" and "responsibilities" (n x k).
+"""
+function gaussian_mixture_em(data::AbstractMatrix, k::Int64; epsilon::Float64=1e-4, max_iterations::Int64=100, rng::AbstractRNG=RandomDeviceInstance)
+    local X = Matrix{Float64}(data);
+    local n, d = size(X);
+    local density = function(mean, covariance)
+        local diff = X .- transpose(mean);
+        return vec(exp.(-0.5 .* sum((diff * inv(covariance)) .* diff, dims=2))) ./ sqrt((2 * pi)^d * det(covariance));
+    end
+    # uniform weights, the means at k distinct random points, the covariances at the sample covariance
+    local weights = fill(1 / k, k);
+    local means = X[randperm(rng, n)[1:k], :];
+    local covariances = [cov(X) for _ in 1:k];
+    local log_likelihood = -Inf;
+    local responsibilities = zeros(n, k);
+    for _ in 1:max_iterations
+        # E-step: p_ij = alpha P(x_j | C = i) P(C = i)
+        for i in 1:k
+            responsibilities[:, i] = weights[i] .* density(means[i, :], covariances[i]);
+        end
+        local point_likelihoods = vec(sum(responsibilities, dims=2));
+        responsibilities ./= point_likelihoods;
+        # M-step
+        local counts = vec(sum(responsibilities, dims=1));
+        weights = counts ./ n;
+        means = (transpose(responsibilities) * X) ./ counts;
+        for i in 1:k
+            local diff = X .- transpose(means[i, :]);
+            # regularize the covariance against the degenerate maximum with zero variance
+            covariances[i] = (transpose(diff .* responsibilities[:, i]) * diff) ./ counts[i] .+ 1e-6 .* Matrix{Float64}(I, d, d);
+        end
+        local new_log_likelihood = sum(log.(point_likelihoods));
+        if (abs(new_log_likelihood - log_likelihood) < epsilon)
+            break;
+        end
+        log_likelihood = new_log_likelihood;
+    end
+    return Dict("weights"=>weights, "means"=>means, "covariances"=>covariances, "responsibilities"=>responsibilities);
+end
+
+"""
+    naive_bayes_em(data::AbstractMatrix, k::Int64; epsilon::Float64=1e-4, max_iterations::Int64=100, rng::AbstractRNG=RandomDeviceInstance)
+
+Learn by the EM algorithm (section 20.3.2) a naive Bayes model with a hidden class of 'k' values from the
+binary feature vectors in the rows of 'data', e.g., the bags of candy. Return a Dict with the class
+"weights", the "probabilities" (k x d, P(feature f = 1 | class i)) and the "responsibilities".
+"""
+function naive_bayes_em(data::AbstractMatrix, k::Int64; epsilon::Float64=1e-4, max_iterations::Int64=100, rng::AbstractRNG=RandomDeviceInstance)
+    local X = Matrix{Float64}(data);
+    local n, d = size(X);
+    local weights = fill(1 / k, k);
+    # the components must start out distinct, as a symmetric start is a fixed point of EM
+    local theta = 0.25 .+ 0.5 .* rand(rng, k, d);
+    local log_likelihood = -Inf;
+    local responsibilities = zeros(n, k);
+    for _ in 1:max_iterations
+        for i in 1:k
+            responsibilities[:, i] = weights[i] .* vec(prod(transpose(theta[i, :]).^X .* (1 .- transpose(theta[i, :])).^(1 .- X), dims=2));
+        end
+        local point_likelihoods = vec(sum(responsibilities, dims=2));
+        responsibilities ./= point_likelihoods;
+        local counts = vec(sum(responsibilities, dims=1));
+        weights = counts ./ n;
+        theta = clamp.((transpose(responsibilities) * X) ./ counts, 1e-9, 1 - 1e-9);
+        local new_log_likelihood = sum(log.(point_likelihoods));
+        if (abs(new_log_likelihood - log_likelihood) < epsilon)
+            break;
+        end
+        log_likelihood = new_log_likelihood;
+    end
+    return Dict("weights"=>weights, "probabilities"=>theta, "responsibilities"=>responsibilities);
+end
