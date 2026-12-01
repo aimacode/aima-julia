@@ -1,5 +1,7 @@
 using Test;
 
+using Random;
+
 using aima;
 
 #The following mdp tests are from the aima-python doctests
@@ -135,4 +137,59 @@ let env = aima.sequential_decision_environment
     # the utility of a terminal state is its reward
     local U_1 = policy_evaluation(pi, Dict(s=>0.0 for s in env.states), env, k=1);
     @test U_1[(3, 4)] == 1 && U_1[(2, 4)] == -1;
+end
+
+# Edge cases
+
+# a discount outside (0, 1] is rejected
+@test_throws ErrorException MDP2("A", Set(["a"]), Set(["A"]), Dict(), gamma=0.0);
+@test_throws ErrorException MDP2("A", Set(["a"]), Set(["A"]), Dict(), gamma=1.5);
+@test_throws ErrorException GridMarkovDecisionProcess((1, 1), Set([(1, 1)]), Array{Union{Nothing, Float64}, 2}([1.0;;]), gamma=0.0);
+
+# an MDP whose only state is terminal: its utility is its reward, and its policy is to do nothing
+let mdp = MDP2("T", Set(["a"]), Set(["T"]), Dict(), reward=Dict("T"=>2.0))
+    @test value_iteration(mdp) == Dict("T"=>2.0);
+    @test optimal_policy(mdp, value_iteration(mdp)) == Dict("T"=>nothing);
+    @test policy_iteration(mdp) == Dict("T"=>nothing);
+end
+
+# a 1x1 grid: every move bumps into a wall and leaves the agent where it is
+let env = GridMarkovDecisionProcess((1, 1), Set{Tuple{Int64, Int64}}(), Array{Union{Nothing, Float64}, 2}([-1.0;;]), gamma=0.5)
+    @test all(go_to(env, (1, 1), a) == (1, 1) for a in env.actions);
+    @test all(transition_model(env, (1, 1), a) == [(0.8, (1, 1)), (0.1, (1, 1)), (0.1, (1, 1))] for a in env.actions);
+    # U = -1 / (1 - 0.5)
+    @test isapprox(value_iteration(env, epsilon=1e-9)[(1, 1)], -2.0, atol=1e-8);
+end
+
+# two actions with the same effect: policy iteration stops on the policy it starts from instead of cycling
+let mdp = MDP2("A", Set(["a", "b"]), Set(["T"]), Dict("A"=>Dict("a"=>[(1.0, "T")], "b"=>[(1.0, "T")])),
+                reward=Dict("A"=>-1.0, "T"=>1.0), gamma=0.9)
+    @test policy_iteration(mdp, pi=Dict("A"=>"b", "T"=>nothing)) == Dict("A"=>"b", "T"=>nothing);
+    @test policy_iteration(mdp, pi=Dict("A"=>"a", "T"=>nothing)) == Dict("A"=>"a", "T"=>nothing);
+    @test policy_iteration(mdp, rng=MersenneTwister(1))["A"] in ("a", "b");
+end
+
+# policy evaluation with no Bellman update leaves the utilities as they are
+let env = aima.sequential_decision_environment, U = Dict(s=>0.5 for s in aima.sequential_decision_environment.states)
+    @test policy_evaluation(Dict(s=>nothing for s in env.states), copy(U), env, k=0) == U;
+end
+
+# a POMDP with one state and one action: the utility is R / (1 - gamma)
+let pomdp = POMDP(["a"], [[[1.0]]], [[[1.0]]], [[1.0]], ["s"], gamma=0.5), epsilon = 0.01
+    @test isapprox(pomdp_utility(pomdp_value_iteration(pomdp, epsilon=epsilon), [1.0]), 2.0, atol=epsilon);
+    @test update_belief(pomdp, [1.0], "a", 1) == [1.0];
+end
+@test_throws ErrorException POMDP(["a"], [[[1.0]]], [[[1.0]]], [[1.0]], ["s"], gamma=0.0);
+
+let pomdp = POMDP(["0", "1", "2"],
+                    [[[0.65, 0.35], [0.65, 0.35]], [[0.65, 0.35], [0.65, 0.35]], [[1.0, 0.0], [0.0, 1.0]]],
+                    [[[0.5, 0.5], [0.5, 0.5]], [[0.5, 0.5], [0.5, 0.5]], [[1.0, 0.0], [0.0, 1.0]]],
+                    [[5, -10], [-20, 5], [-1, -1]], ["0", "1"], gamma=0.95)
+    # an observation of probability zero leaves the predicted belief
+    @test update_belief(pomdp, [1.0, 0.0], "2", 2) == [1.0, 0.0];
+    # a certain belief stays certain after a perfect observation
+    @test update_belief(pomdp, [0.0, 1.0], "2", 2) == [0.0, 1.0];
+    # a look-ahead of depth 0 takes the action of best immediate reward, as depth 1 does
+    @test pomdp_lookahead(pomdp, [0.9, 0.1], 0) == pomdp_lookahead(pomdp, [0.9, 0.1], 1) == "0";
+    @test pomdp_lookahead(pomdp, [0.5, 0.5], 0) == "2";
 end
