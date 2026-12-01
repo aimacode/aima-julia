@@ -182,6 +182,11 @@ tell(kb_wumpus, expr("B21"));
 
 @test pl_fc_entails(aima.horn_clauses_kb, Expression("SomethingSilly")) == false;
 
+# ask on a definite clause knowledge base runs forward chaining on the knowledge base
+@test ask(aima.horn_clauses_kb, Expression("Q")) == Dict([]);
+
+@test ask(aima.horn_clauses_kb, Expression("SomethingSilly")) == false;
+
 @test inspect_literal(Expression("P")) == (Expression("P"), true);
 
 @test inspect_literal(Expression("~", Expression("P"))) == (Expression("P"), false);
