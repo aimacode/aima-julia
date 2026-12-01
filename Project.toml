@@ -1,5 +1,6 @@
 name = "aima"
 uuid = "612ccbfe-b13c-4390-9928-c3f746904518"
+authors = ["Mikhail Jin", "Donato Meoli"]
 version = "0.1.0"
 
 [deps]
