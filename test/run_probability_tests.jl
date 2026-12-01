@@ -643,3 +643,78 @@ end
 let dn = DecisionNetwork(deterministic_network, "B", enumeration_ask, ((a, s) -> s ? 5.0 : -1.0))
     @test get_expected_utility(dn, "B", Dict("A"=>true)) ≈ -1.0;
 end
+
+# HMMs with any number of states and a Dict sensor model: three states, viterbi agrees with
+# enumerating the paths, and the smoothed distributions sum to 1
+let T3 = [[0.6, 0.3, 0.1], [0.2, 0.5, 0.3], [0.1, 0.2, 0.7]],
+    O3 = Dict("a"=>[0.7, 0.2, 0.1], "b"=>[0.2, 0.5, 0.3], "c"=>[0.1, 0.3, 0.6]),
+    hmm = HiddenMarkovModel(T3, O3, states=["x", "y", "z"]),
+    ev = ["a", "c", "b", "c"]
+    @test hmm.prior ≈ fill(1 / 3, 3);
+    local joint(path) = prod((k == 1 ? sum(hmm.prior[i] * T3[i][path[1]] for i in 1:3) : T3[path[k - 1]][path[k]]) * O3[ev[k]][path[k]]
+                            for k in 1:length(ev));
+    local best = collect(Base.argmax(joint, vec(collect(Iterators.product(1:3, 1:3, 1:3, 1:3)))));
+    local path, probabilities = viterbi(hmm, ev);
+    @test path == [hmm.states[i] for i in best];
+    local p_e1 = sum(sum(hmm.prior[i] * T3[i][j] for i in 1:3) * O3["a"][j] for j in 1:3);
+    @test probabilities[end] * p_e1 ≈ joint(best);
+    local smoothed = forward_backward(hmm, ev, hmm.prior);
+    @test length(smoothed) == 5 && all(sum(s) ≈ 1 for s in smoothed);
+end
+
+# the backward message of an asymmetric chain: b(i) = sum_j T[i][j] P(e | j)
+let hmm = HiddenMarkovModel([[1.0, 0.0], [0.5, 0.5]], [[0.9, 0.2], [0.1, 0.8]])
+    @test backward(hmm, [1.0, 1.0], true) ≈ [0.9, 0.55] ./ 1.45;
+end
+
+# hmm_sample on a deterministic HMM, and the mixture of two HMMs
+let hmm = HiddenMarkovModel([[0.0, 1.0], [1.0, 0.0]], Dict("x"=>[1.0, 0.0], "y"=>[0.0, 1.0]), [1.0, 0.0], states=["A", "B"])
+    local states, evidence = hmm_sample(hmm, 4, rng=MersenneTwister(0));
+    @test states == ["B", "A", "B", "A"] && evidence == ["y", "x", "y", "x"];
+    local other = HiddenMarkovModel([[1.0]], Dict("z"=>[1.0]), states=["C"]);
+    local mix = hmm_mixture([hmm, other], weights=[0.25, 0.75]);
+    @test mix.states == [(1, "A"), (1, "B"), (2, "C")];
+    @test mix.prior ≈ [0.25, 0.0, 0.75];
+    @test mix.transition_model == [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+    @test sensor_distribution(mix, "z") == [0.0, 0.0, 1.0];
+    # the filtered mass of each block is the posterior of its model
+    @test forward(mix, mix.prior, "y")[2] ≈ 1.0;
+    # a single step from a prior on one state
+    @test hmm_sample(hmm, 1, rng=MersenneTwister(1), prior=[0.0, 1.0])[1] == ["A"];
+    @test hmm_sample(hmm, 0, rng=MersenneTwister(1)) == ([], []);
+end
+
+# maze_hmm: the random walk, the southeast bias and the bump-and-turn robot
+let maze = ["#####", "#...#", "#.#.#", "#####"]
+    local walk = maze_hmm(maze, 0.1);
+    @test walk.states == [(2, 2), (2, 3), (2, 4), (3, 2), (3, 4)];
+    @test all(sum(row) ≈ 1 for row in walk.transition_model);
+    # (2, 3) has two neighbours
+    @test walk.transition_model[2][1] ≈ 0.5;
+    # (3, 2) has walls south, west and east: that reading is right on all four bits there
+    @test sensor_distribution(walk, (false, true, true, true))[4] ≈ 0.9^4;
+    @test sum(values(walk.sensor_model)) ≈ ones(5);
+    @test !maze_free(maze, (2, 2), "N") && maze_free(maze, (2, 2), "E") && maze_move((2, 2), "S") == (3, 2);
+    local southeast = maze_hmm(maze, 0.1, policy="southeast", bias=1.0);
+    @test southeast.transition_model[1][2] + southeast.transition_model[1][4] ≈ 1;
+    # only east is south or east of (2, 3)
+    @test southeast.transition_model[2][3] ≈ 1;
+    local bump = maze_hmm(maze, 0.1, policy="bump");
+    local i = findfirst(==(((2, 3), "E")), bump.states);
+    @test bump.transition_model[i][findfirst(==(((2, 4), "E")), bump.states)] == 1;
+    # blocked: west or south at random
+    i = findfirst(==(((2, 4), "E")), bump.states);
+    @test bump.transition_model[i][findfirst(==(((3, 4), "S")), bump.states)] ≈ 0.5;
+end
+
+# [Section 13.6] the probabilistic wumpus agent: with breezes in [1, 2] and [2, 1] and none in
+# [1, 1], a pit is in [1, 3] with probability 0.31 and in [2, 2] with probability 0.86
+let agent = ProbabilisticWumpusAgentProgram(4)
+    agent.belief = Dict(pit(1, 1)=>false, wumpus(1, 1)=>false, breeze(1, 1)=>false, stench(1, 1)=>false);
+    for s in [(1, 2), (2, 1)]
+        merge!(agent.belief, Dict(pit(s...)=>false, wumpus(s...)=>false, breeze(s...)=>true, stench(s...)=>false));
+    end
+    local d = danger(agent);
+    @test round(d[(1, 3)], digits=2) == 0.31 && round(d[(2, 2)], digits=2) == 0.86;
+    @test choose_risk(agent, [(2, 2), (3, 1)]) == (3, 1);
+end

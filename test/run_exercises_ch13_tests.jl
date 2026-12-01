@@ -197,3 +197,56 @@ end
         end
     end
 end
+
+# a wumpus world of 4 x 4 squares drawn from 'rng': a pit in each square but [1, 1] with
+# probability 0.2, the wumpus and the gold in squares other than [1, 1]
+function random_wumpus_world(rng::AbstractRNG)
+    local squares = [(x, y) for x in 1:4 for y in 1:4 if ((x, y) != (1, 1))];
+    local pits = [s for s in squares if (rand(rng) < 0.2)];
+    local w = squares[1 + floor(Int64, rand(rng) * length(squares))];
+    local g = squares[1 + floor(Int64, rand(rng) * length(squares))];
+    return WumpusEnvironment(pits=pits, wumpus=w, gold=g);
+end
+
+cave_neighbours((x, y)) = [(a, b) for (a, b) in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)) if (1 <= a <= 4 && 1 <= b <= 4)];
+
+# P(pit or wumpus) of each candidate square, from the full joint distribution of the pits of the
+# frontier (section 13.6) and by counting the squares of the wumpus that agree with the stenches
+function danger_by_enumeration(observations::Dict, candidates::AbstractVector)
+    local frontier = sort(unique([n for s in keys(observations) for n in cave_neighbours(s) if !haskey(observations, n)]));
+    local names = [string("P", s[1], s[2]) for s in frontier];
+    local P = boolean_joint(names, function(pits...)
+                                local holes = Set(s for (s, p) in zip(frontier, pits) if p);
+                                local agrees = all(b == any(n in holes for n in cave_neighbours(s)) for (s, (b, _)) in observations);
+                                return agrees ? prod((p ? 0.2 : 0.8) for p in pits; init=1.0) : 0.0;
+                            end);
+    local wumpus_squares = [(x, y) for x in 1:4 for y in 1:4 if ((x, y) != (1, 1) && !haskey(observations, (x, y)) &&
+                            all(st == ((x, y) in cave_neighbours(s)) for (s, (_, st)) in observations))];
+    return Dict(square=>(1 - (1 - ((square in frontier) ? enumerate_joint_ask(string("P", square[1], square[2]), Dict(), P)[true] : 0.2)) *
+                            (1 - (square in wumpus_squares) / length(wumpus_squares))) for square in candidates);
+end
+
+@testset "ch13_ex31" begin
+    # 13-Quantifying-Uncertainity/ex_31
+    local risks = 0;
+    local provably_unsafe_risk, best = false, true;
+    for seed in 1:30
+        local agent = ProbabilisticWumpusAgentProgram(4);
+        local env, explorer = random_wumpus_world(MersenneTwister(seed)), Explorer(agent);
+        add_object(env, explorer);
+        for _ in 1:200
+            is_done(env) && break;
+            local taken = length(agent.risks);
+            aima.step(env);
+            if (length(agent.risks) > taken)    # no unvisited square was provably safe
+                risks = risks + 1;
+                local target, candidates = agent.risks[end];
+                provably_unsafe_risk |= any(aima.safe(agent, s) for s in aima.cave_squares(agent) if !(s in agent.visited));
+                local d = danger_by_enumeration(agent.observations, candidates);
+                best &= isapprox(d[target], minimum(values(d)));
+            end
+        end
+    end
+    @test !provably_unsafe_risk && best;
+    @test risks > 10;
+end

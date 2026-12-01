@@ -244,44 +244,36 @@ end
     @test best == [2, 2] && isapprox(path_probability(A, B, prior, observations, best), 0.4);
 end
 
-# a small maze, '#' walls and '.' free cells; the sensor reports the four wall bits (N, S, W, E),
-# each wrong with probability epsilon; the cells are 0-based (row, column) pairs
-const maze = ["#######",
-            "#.....#",
-            "#.#.#.#",
-            "#.....#",
-            "#######"];
+# a small maze for the localization of maze_hmm(), '#' walls and '.' free cells
+const small_maze = ["#######",
+                    "#.....#",
+                    "#.#.#.#",
+                    "#.....#",
+                    "#######"];
 
-function maze_hmm(epsilon::Float64)
-    local cells = [(r, c) for r in 0:(length(maze) - 1) for c in 0:(length(maze[1]) - 1) if maze[r + 1][c + 1] == '.'];
-    local moves = [(-1, 0), (1, 0), (0, -1), (0, 1)];
-    local free(r, c) = maze[r + 1][c + 1] == '.';
-    local n = length(cells);
-    local A = zeros(n, n);
-    for (i, (r, c)) in enumerate(cells)
-        local neighbors = [findfirst(==((r + dr, c + dc)), cells) for (dr, dc) in moves if free(r + dr, c + dc)];
-        for j in neighbors
-            A[i, j] = 1 / length(neighbors);
-        end
+# the four wall bits (N, S, W, E) around a cell, the reading of a perfect sensor
+wall_bits(maze, cell) = Tuple(!maze_free(maze, cell, h) for (h, d) in MAZE_HEADINGS);
+
+# the filtered distributions of an HMM along the evidence
+function filtered(hmm::HiddenMarkovModel, evidence::AbstractVector; prior::AbstractVector=hmm.prior)
+    local f, out = prior, Vector{Float64}[];
+    for e in evidence
+        f = forward(hmm, f, e);
+        push!(out, f);
     end
-    local walls = [Tuple(!free(r + dr, c + dc) for (dr, dc) in moves) for (r, c) in cells];
-    local symbols = vec([(a, b, c, d) for d in (true, false), c in (true, false), b in (true, false), a in (true, false)]);
-    local B = [epsilon^count(w .!= s) * (1 - epsilon)^count(w .== s) for w in map(collect, walls), s in map(collect, symbols)];
-    return cells, A, B, [findfirst(==(w), symbols) for w in walls];
+    return out;
 end
 
 # 15-Probabilistic-Reasoning-Over-Time/ex_6
 @testset "ch15_ex6" begin
-    local cells, A, B, true_symbol = maze_hmm(0.0);
-    local path = [findfirst(==(c), cells) for c in [(1, 1), (1, 2), (1, 3), (2, 3)]];
-    local observations = true_symbol[path];
-    local prior = fill(1 / length(cells), length(cells));
-    local exact = hmm_filtering(A, B, prior, observations)[end];
+    local exact_hmm = maze_hmm(small_maze, 0.0);
+    local path = [(2, 2), (2, 3), (2, 4), (3, 4)];
+    local observations = [wall_bits(small_maze, c) for c in path];
+    local exact = filtered(exact_hmm, observations)[end];
     # perfect sensing singles out one location, the true one
-    @test count(!iszero, exact) == 1 && argmax(exact) == path[end];
+    @test count(!iszero, exact) == 1 && exact_hmm.states[argmax(exact)] == path[end];
     for epsilon in (0.01, 0.001)
-        local _, A_e, B_e, _ = maze_hmm(epsilon);
-        @test argmax(hmm_filtering(A_e, B_e, prior, observations)[end]) == argmax(exact);
+        @test argmax(filtered(maze_hmm(small_maze, epsilon), observations)[end]) == argmax(exact);
     end
 end
 
@@ -373,4 +365,81 @@ end
     @test isapprox(p1[true], p2[true]) && isapprox(p1[true], enumeration_ask("Rain_3", e, network)[true]);
     # on a chain both orders keep the factors at two variables
     @test size1 == size2 == 2;
+end
+
+# A maze for exercises 7-9, of the kind of Figure 15.7.
+const ROOM = ["##################",
+              "#....#.....##....#",
+              "#.##...#.#....#..#",
+              "#..#.#...#.##...##",
+              "#....#.#......#..#",
+              "##################"];
+
+# the square of a state of maze_hmm(), with or without a heading or a mixture index
+location(state::Tuple{Int64, Int64}) = state;
+location(state::Tuple) = (state[1] isa Int64) ? location(state[2]) : location(state[1]);
+
+# the mean Manhattan distance between the squares of two state sequences
+path_error(path, truth) = sum(abs(location(a)[1] - location(b)[1]) + abs(location(a)[2] - location(b)[2])
+                            for (a, b) in zip(path, truth)) / length(truth);
+
+# the error of the most likely square of the filtered distribution, step by step
+localization_errors(model, truth, evidence) = [path_error([model.states[argmax(f)]], [x])
+                                                for (f, x) in zip(filtered(model, evidence), truth)];
+
+average(v) = sum(v) / length(v);
+
+# the mean localization error of the fixed HMM (uniform prior, random walk) minus that of the
+# true model, for a robot that starts in the northwest quadrant and moves southeast with 'bias'
+function excess_localization_error(bias::Float64, seeds; epsilon::Float64=0.2, steps::Int64=30)
+    local fixed = maze_hmm(ROOM, epsilon);
+    local robot = maze_hmm(ROOM, epsilon, policy="southeast", bias=bias);
+    local northwest = [(r <= 3 && c <= 9) ? 1.0 : 0.0 for (r, c) in robot.states];
+    local true_model = HiddenMarkovModel(robot.transition_model, robot.sensor_model, northwest ./ sum(northwest), states=robot.states);
+    return average([begin
+                    local truth, evidence = hmm_sample(robot, steps, rng=MersenneTwister(seed), prior=northwest);
+                    average(localization_errors(fixed, truth, evidence)) - average(localization_errors(true_model, truth, evidence))
+                end for seed in seeds]);
+end
+
+# 15-Probabilistic-Reasoning-Over-Time/ex_7
+@testset "ch15_ex7" begin
+    # the fixed model loses more against a robot with a strong southeast bias than with none
+    @test excess_localization_error(0.9, 1:150) > excess_localization_error(0.0, 1:150);
+end
+
+# 15-Probabilistic-Reasoning-Over-Time/ex_8
+@testset "ch15_ex8" begin
+    local bump, random_walk = maze_hmm(ROOM, 0.2, policy="bump"), maze_hmm(ROOM, 0.2);
+    local with_heading, without = Float64[], Float64[];
+    for seed in 1:20
+        local truth, evidence = hmm_sample(bump, 30, rng=MersenneTwister(seed));
+        push!(with_heading, path_error(viterbi(bump, evidence)[1], truth));
+        push!(without, path_error(viterbi(random_walk, evidence)[1], truth));
+    end
+    # the model with the heading tracks the bump-and-turn robot with less than half the error
+    @test average(with_heading) < 0.5 * average(without);
+end
+
+# 15-Probabilistic-Reasoning-Over-Time/ex_9
+@testset "ch15_ex9" begin
+    local policies = [maze_hmm(ROOM, 0.2), maze_hmm(ROOM, 0.2, policy="southeast", bias=0.9), maze_hmm(ROOM, 0.2, policy="bump")];
+    local observer = hmm_mixture(policies);
+    local known, guessed = Float64[], Float64[];
+    for (k, robot) in enumerate(policies)
+        local identified = 0;
+        for seed in 1:20
+            local truth, evidence = hmm_sample(robot, 40, rng=MersenneTwister(seed));
+            # the filtered distribution of the mixture, summed over each policy, is its posterior
+            local f = filtered(observer, evidence)[end];
+            local posterior = [sum(p for (p, s) in zip(f, observer.states) if s[1] == j) for j in 1:3];
+            local best = argmax(posterior);
+            identified = identified + (best == k);
+            push!(known, path_error(viterbi(robot, evidence)[1], truth));
+            push!(guessed, path_error(viterbi(policies[best], evidence)[1], truth));
+        end
+        @test identified >= 0.8 * 20;
+    end
+    # tracking with the policy the observer picks costs little more than knowing it
+    @test average(guessed) <= average(known) + 0.5;
 end
