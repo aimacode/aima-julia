@@ -275,6 +275,10 @@ One row per algorithm, in the order of the book, with the same rows in every [ai
 
 See [CONTRIBUTING.md](CONTRIBUTING.md): every change comes with its tests in `test/`, `Pkg.test()` must pass, and each pull request makes one change.
 
+## Authors
+
+In order of the lines they wrote in the current files: Mikhail Jin, Donato Meoli; see also [all the contributors](https://github.com/aimacode/aima-julia/graphs/contributors).
+
 ## Other aimacode projects
 
 [`aima-python`](https://github.com/aimacode/aima-python) · [`aima-java`](https://github.com/aimacode/aima-java) · [`aima-csharp`](https://github.com/aimacode/aima-csharp) · [`aima-scala`](https://github.com/aimacode/aima-scala) · [`aima-lisp`](https://github.com/aimacode/aima-lisp) · [`aima-javascript`](https://github.com/aimacode/aima-javascript) · [`aima-pseudocode`](https://github.com/aimacode/aima-pseudocode) · [`aima-exercises`](https://github.com/aimacode/aima-exercises) · [`aima-data`](https://github.com/aimacode/aima-data) · [`aima-glossary`](https://github.com/aimacode/aima-glossary)
