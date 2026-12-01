@@ -334,3 +334,46 @@ end
     local theta, best = pegasus(mdp, scenarios=20, steps=80, rng=rng);
     @test best > initial + 0.1 && value(theta) > initial;
 end
+
+# play a game of tic-tac-toe between two players, and return its utility for X
+function play_tic_tac_toe(game::TicTacToeGame, x::Function, o::Function)
+    local state = game.initial;
+    while (!aima.terminal_test(game, state))
+        state = aima.result(game, state, ((state.turn == "X") ? x : o)(game, state));
+    end
+    return state.utility;
+end
+
+# a player that moves at random, with a uniform choice from rand(rng) that is the same on every Julia version
+random_tic_tac_toe_player(rng::AbstractRNG) = (function(game, state)
+                                                    local moves = collect(actions(game, state));
+                                                    return moves[min(floor(Int64, rand(rng) * length(moves)) + 1, length(moves))];
+                                                end);
+
+# the games that a player loses against the random player, as X and as O
+function tic_tac_toe_losses(game::TicTacToeGame, player::Function, rng::AbstractRNG; games::Int64=100)
+    local opponent = random_tic_tac_toe_player(rng);
+    return (count(play_tic_tac_toe(game, player, opponent) < 0 for _ in 1:games),
+            count(play_tic_tac_toe(game, opponent, player) > 0 for _ in 1:games));
+end
+
+function check_ch21_ex9(seed::Int64)
+    local game = TicTacToeGame();
+    local weights = td_self_play(game, tic_tac_toe_features, episodes=1500, alpha=0.02, rng=MersenneTwister(seed));
+    local learned = linear_evaluation_player(weights, tic_tac_toe_features, depth=2);
+    local untrained = linear_evaluation_player(zeros(8), tic_tac_toe_features, depth=2);
+    local learned_x, learned_o = tic_tac_toe_losses(game, learned, MersenneTwister(seed));
+    local untrained_x, untrained_o = tic_tac_toe_losses(game, untrained, MersenneTwister(seed));
+    return weights, (learned_x, learned_o), (untrained_x, untrained_o);
+end
+
+# 21-Reinforcement-Learning/ex_9
+@testset "ch21_ex9" begin
+    local weights, (learned_x, learned_o), (untrained_x, untrained_o) = check_ch21_ex9(9);
+    # the centre is worth having for X, more than for O (the sign of the weight of O in the centre
+    # is not the same for every seed)
+    @test weights[3] > 0 && weights[3] > weights[4];
+    # a pair of the player to move wins
+    @test weights[8] < 0 < weights[5];
+    @test learned_x == 0 && learned_x + learned_o < untrained_x + untrained_o;
+end

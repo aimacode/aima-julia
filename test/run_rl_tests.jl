@@ -160,3 +160,17 @@ let due = PassiveDUEAgentProgram(policy, aima.sequential_decision_environment)
     execute(due, ((1, 1), -0.04));
     @test_throws ErrorException estimate_U(due);
 end
+
+# the features of tic-tac-toe states and a short TD self-play
+let game = TicTacToeGame()
+    local state = aima.result(game, aima.result(game, aima.result(game, game.initial, (2, 2)), (1, 1)), (3, 3));
+    # X in the centre and in a corner, O in the opposite corner: no pairs yet
+    @test tic_tac_toe_features(state) == [5.0, 2.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    state = aima.result(game, aima.result(game, aima.result(game, game.initial, (2, 2)), (1, 1)), (3, 2));
+    # a pair of X, with O to move
+    @test tic_tac_toe_features(state)[7] == 1.0;
+    local weights = td_self_play(game, tic_tac_toe_features, episodes=20, rng=MersenneTwister(0));
+    @test length(weights) == 8;
+    @test linear_evaluation_player(weights, tic_tac_toe_features)(game, state) in actions(game, state);
+    @test linear_evaluation(game, weights, tic_tac_toe_features, aima.result(game, game.initial, (1, 1))) isa Float64;
+end

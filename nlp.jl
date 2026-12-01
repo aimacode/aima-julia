@@ -2,7 +2,7 @@
 export Rules, Lexicon, Grammar,
         rewrites_for, is_category, cnf_rules, rewrite, generate_random_sentence,
         ProbabilityRules, ProbabilityLexicon, ProbabilityGrammar,
-        Chart, parse_sentence, cyk_parse,
+        to_cnf_grammar, Chart, parse_sentence, cyk_parse,
         ParseTree, parse_treebank, tree_words, tree_traces, sentence_tree,
         subspan, TextParsingProblem, astar_search_parsing, beam_search_parsing,
         Page, load_page_html, determine_inlinks, find_outlinks, init_pages, only_wikipedia_urls,
@@ -264,6 +264,150 @@ function generate_random_sentence(pg::ProbabilityGrammar)
 end
 
 """
+    to_cnf_grammar(grammar::Union{Grammar, ProbabilityGrammar}; start::String="S")
+
+Return the grammar converted into Chomsky Normal Form (Exercise 23.10), where every rule is
+X -> Y Z or X -> word and the start symbol never occurs on a right-hand side, by the five steps
+of the exercise: (a) a new start symbol S' takes the place of S everywhere and S -> S' is added;
+(b) rules with an empty right-hand side are not supported (the grammars of the book have none);
+(c) a word inside a longer right-hand side is replaced by a new symbol W_word with W_word -> word;
+(d) each unit rule X -> Y is replaced by X -> rhs for every rule Y -> rhs, multiplying the
+probabilities (a cycle of unit rules only adds derivations that already exist in a Grammar, and
+is an error in a ProbabilityGrammar); (e) each X -> Y Z ... is split into X -> Y Z' and
+Z' -> Z ..., where the new symbol is named after the symbols it stands for. The symbols that the
+start symbol can no longer reach are dropped. The result has the type of the argument and
+generates the same sentences (with the same probabilities, for a ProbabilityGrammar).
+"""
+function to_cnf_grammar(grammar::Union{Grammar, ProbabilityGrammar}; start::String="S")
+    local probabilistic::Bool = (grammar isa ProbabilityGrammar);
+    local rules = Tuple{String, Vector{String}, Float64}[];
+    for lhs in sort(collect(keys(grammar.rules))), alternative in grammar.rules[lhs]
+        local rhs, p = probabilistic ? alternative : (alternative, 1.0);
+        push!(rules, (String(lhs), map(String, rhs), Float64(p)));
+    end
+    local lexicon = Tuple{String, String, Float64}[];
+    for category in sort(collect(keys(grammar.lexicon))), entry in grammar.lexicon[category]
+        local word, p = probabilistic ? entry : (entry, 1.0);
+        push!(lexicon, (String(category), String(word), Float64(p)));
+    end
+    local names = Set{String}(vcat(map(String, collect(keys(grammar.rules))), map(String, collect(keys(grammar.lexicon)))));
+    function fresh(name::String)
+        while (name in names)
+            name = name * "'";
+        end
+        push!(names, name);
+        return name;
+    end
+    # (a) a new start symbol, which then occurs only on the left-hand side of S -> S'
+    local new_start::String = fresh(start * "'");
+    local rename = (s -> (s == start) ? new_start : s);
+    rules = [(rename(lhs), map(rename, rhs), p) for (lhs, rhs, p) in rules];
+    lexicon = [(rename(category), word, p) for (category, word, p) in lexicon];
+    push!(rules, (start, [new_start], 1.0));
+    # (b) no empty right-hand sides
+    if (any(isempty(rhs) for (_, rhs, _) in rules))
+        error("to_cnf_grammar(): rules with an empty right-hand side are not supported!");
+    end
+    # (c) words only in rules of the form X -> word
+    local categories = union(Set(lhs for (lhs, _, _) in rules), Set(category for (category, _, _) in lexicon));
+    local word_symbols = Dict{String, String}();
+    local step_c = Tuple{String, Vector{String}, Float64}[];
+    for (lhs, rhs, p) in rules
+        if ((length(rhs) == 1) && !(rhs[1] in categories))
+            push!(lexicon, (lhs, rhs[1], p));
+            continue;
+        end
+        for s in rhs
+            if (!(s in categories) && !haskey(word_symbols, s))
+                word_symbols[s] = fresh("W_" * s);
+                push!(lexicon, (word_symbols[s], s, 1.0));
+            end
+        end
+        push!(step_c, (lhs, [get(word_symbols, s, s) for s in rhs], p));
+    end
+    rules = step_c;
+    # (d) no unit rules X -> Y: X takes the rules and the words of every Y it reaches
+    local units = Dict{String, Vector{Tuple{String, Float64}}}();
+    for (lhs, rhs, p) in rules
+        if (length(rhs) == 1)
+            push!(get!(units, lhs, Tuple{String, Float64}[]), (rhs[1], p));
+        end
+    end
+    function reach(X::String, p::Float64, chain::Set{String}, out::AbstractVector)
+        for (Y, q) in get(units, X, Tuple{String, Float64}[])
+            if (Y in chain)
+                if (probabilistic)
+                    error("to_cnf_grammar(): a cycle of unit rules through ", Y, "!");
+                end
+                continue;
+            end
+            push!(out, (Y, p * q));
+            reach(Y, p * q, union(chain, Set([Y])), out);
+        end
+        return out;
+    end
+    local merged = Dict{Tuple{String, Vector{String}}, Float64}();
+    local words = Dict{Tuple{String, String}, Float64}();
+    for X in unique(vcat([lhs for (lhs, _, _) in rules], [category for (category, _, _) in lexicon]))
+        for (Y, q) in vcat([(X, 1.0)], reach(X, 1.0, Set([X]), Tuple{String, Float64}[]))
+            for (lhs, rhs, p) in rules
+                if ((lhs == Y) && (length(rhs) > 1))
+                    merged[(X, rhs)] = get(merged, (X, rhs), 0.0) + q * p;
+                end
+            end
+            for (category, word, p) in lexicon
+                if (category == Y)
+                    words[(X, word)] = get(words, (X, word), 0.0) + q * p;
+                end
+            end
+        end
+    end
+    # (e) binary right-hand sides, sharing the new symbol of a common tail
+    local tails = Dict{Vector{String}, String}();
+    local binary = Dict{Tuple{String, Vector{String}}, Float64}();
+    function tail_symbol(tail::Vector{String})
+        if (!haskey(tails, tail))
+            tails[tail] = fresh(join(tail, "_"));
+            local key = (tails[tail], (length(tail) == 2) ? tail : [tail[1], tail_symbol(tail[2:end])]);
+            binary[key] = get(binary, key, 0.0) + 1.0;
+        end
+        return tails[tail];
+    end
+    for (lhs, rhs) in sort(collect(keys(merged)))
+        local key = (lhs, (length(rhs) == 2) ? rhs : [rhs[1], tail_symbol(rhs[2:end])]);
+        binary[key] = get(binary, key, 0.0) + merged[(lhs, rhs)];
+    end
+    # keep only what the start symbol reaches
+    local reachable, frontier = Set([start]), [start];
+    while (!isempty(frontier))
+        local X = pop!(frontier);
+        for (lhs, rhs) in keys(binary)
+            if (lhs == X)
+                for s in rhs
+                    if (!(s in reachable))
+                        push!(reachable, s);
+                        push!(frontier, s);
+                    end
+                end
+            end
+        end
+    end
+    local new_rules, new_lexicon = Dict(), Dict();
+    for (lhs, rhs) in sort(collect(keys(binary)))
+        if (lhs in reachable)
+            push!(get!(new_rules, lhs, []), probabilistic ? (rhs, binary[(lhs, rhs)]) : rhs);
+        end
+    end
+    for (category, word) in sort(collect(keys(words)))
+        if (category in reachable)
+            push!(get!(new_lexicon, category, []), probabilistic ? (word, words[(category, word)]) : word);
+        end
+    end
+    return probabilistic ? ProbabilityGrammar(grammar.name * " (CNF)", new_rules, new_lexicon) :
+                            Grammar(grammar.name * " (CNF)", new_rules, new_lexicon);
+end
+
+"""
     subspan(N::Int64)
 
 Return the tuples (i, j, k) of the spans (i, k) of a sentence of N words with i <= j < k, by
@@ -400,7 +544,8 @@ epsilon_0 = Grammar("ε_0",
                         "Article"=>"the | a | an",
                         "Preposition"=>"to | in | on | near",
                         "Conjunction"=>"and | or | but",
-                        "Digit"=>"0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9"
+                        "Digit"=>"0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9",
+                        "That"=>"that"
                         ]));
 
 # An example grammar for testing

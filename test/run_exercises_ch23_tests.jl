@@ -1,5 +1,7 @@
 using Test;
 
+using Random;
+
 using aima;
 
 # Tests of the exercises of chapter 23 (Natural Language for Communication), 3rd edition.
@@ -309,4 +311,90 @@ end
                         ("a pit", true), ("the agents", true)]
         @test parses(g, phrase, "NP") == ok;
     end
+end
+
+# a random sentence of the grammar from the symbol, or nothing if it gets deeper than 'depth';
+# the random choices are uniform choices from rand(rng), which are the same on every Julia version
+function generate_bounded(g::Grammar, symbol::String, depth::Int64, rng::AbstractRNG)
+    local pick = (v -> v[min(floor(Int64, rand(rng) * length(v)) + 1, length(v))]);
+    if (haskey(g.lexicon, symbol) && (!haskey(g.rules, symbol) || rand(rng) < 0.5))
+        return [String(pick(g.lexicon[symbol]))];
+    end
+    if (depth == 0)
+        return nothing;
+    end
+    local out = String[];
+    for s in pick(g.rules[symbol])
+        local part = generate_bounded(g, s, depth - 1, rng);
+        if (part === nothing)
+            return nothing;
+        end
+        append!(out, part);
+    end
+    return out;
+end
+
+# 23-Natural-Language-For-Communication/ex_10
+@testset "ch23_ex10" begin
+    local e0 = aima.nlp.epsilon_0;
+    local cnf = to_cnf_grammar(e0);
+    @test all(length(rhs) == 2 && all(haskey(cnf.rules, s) || haskey(cnf.lexicon, s) for s in rhs)
+                for alternatives in values(cnf.rules) for rhs in alternatives);
+    @test !any("S" in rhs for alternatives in values(cnf.rules) for rhs in alternatives);
+    # cyk_parse needs probabilities: 1 for every rule turns it into a recogniser
+    local as_pcfg = ProbabilityGrammar("ε_0 CNF", Dict(lhs=>[(rhs, 1.0) for rhs in alternatives] for (lhs, alternatives) in cnf.rules),
+                                        Dict(category=>[(w, 1.0) for w in words] for (category, words) in cnf.lexicon));
+    # words with the same categories are interchangeable: one of each kind, all strings up to 4
+    local kinds = Dict{Set{String}, String}();
+    for word in sort(collect(keys(e0.categories)))
+        get!(kinds, Set(e0.categories[word]), String(word));
+    end
+    local original, converted, sentences = Chart(e0), Chart(cnf), 0;
+    local agree, recognised = true, true;
+    for n in 1:4
+        for t in Iterators.product(fill(sort(collect(values(kinds))), n)...)
+            local s = collect(String, t);
+            local accepted = !isempty(parse_sentence(original, s));
+            agree = agree && (!isempty(parse_sentence(converted, s)) == accepted);
+            recognised = recognised && ((get(cyk_parse(s, as_pcfg), ("S", 1, n), 0.0) > 0) == accepted);
+            sentences = sentences + accepted;
+        end
+    end
+    @test agree && recognised;
+    @test sentences > 100;
+    local rng = MersenneTwister(10);
+    local longer = [s for s in (generate_bounded(e0, "S", 6, rng) for _ in 1:500) if (s !== nothing && 5 <= length(s) <= 8)];
+    @test length(longer) >= 10;
+    for s in longer[1:10]
+        @test !isempty(parse_sentence(converted, s)) && get(cyk_parse(s, as_pcfg), ("S", 1, length(s)), 0.0) > 0;
+    end
+end
+
+# 23-Natural-Language-For-Communication/ex_21
+@testset "ch23_ex21" begin
+    # the phone HMM for [m]; the HMM starts from X_0, so a silent Start state enters Onset
+    local states = ["Start", "Onset", "Mid", "End", "Final"];
+    local transition = [[0, 1, 0, 0, 0], [0, 0.3, 0.7, 0, 0], [0, 0, 0.9, 0.1, 0], [0, 0, 0, 0.4, 0.6], [0, 0, 0, 0, 1]];
+    local emission = Dict("Onset"=>Dict("C1"=>0.5, "C2"=>0.2, "C3"=>0.3), "Mid"=>Dict("C3"=>0.2, "C4"=>0.7, "C5"=>0.1),
+                        "End"=>Dict("C4"=>0.1, "C6"=>0.5, "C7"=>0.4));
+    local sensor = Dict(string("C", k)=>[get(get(emission, s, Dict()), string("C", k), 0.0) for s in states] for k in 1:7);
+    local hmm = HiddenMarkovModel(transition, sensor, [1.0, 0, 0, 0, 0], states=states);
+    local ev = ["C1", "C2", "C3", "C4", "C4", "C6", "C7"];
+    local index = Dict(s=>i for (i, s) in enumerate(states));
+    function joint(path)
+        local p, previous = 1.0, "Start";
+        for (state, e) in zip(path, ev)
+            p = p * transition[index[previous]][index[state]] * sensor[e][index[state]];
+            previous = state;
+        end
+        return p;
+    end
+    local path, probabilities = viterbi(hmm, ev);
+    local best = maximum(joint(p) for p in Iterators.product(fill(states, length(ev))...));
+    @test joint(path) == best > 0;
+    @test path == ["Onset", "Onset", "Mid", "Mid", "Mid", "End", "End"];
+    local expected = (0.5 * 0.2 * 0.2 * 0.7 * 0.7 * 0.5 * 0.4) * (0.3 * 0.7 * 0.9 * 0.9 * 0.1 * 0.4);
+    @test isapprox(best, expected) && isapprox(expected, 1.33358e-5, rtol=1e-5);
+    # viterbi gives the probability of the best path divided by P(C1) = 0.5
+    @test isapprox(probabilities[end] * 0.5, expected);
 end
