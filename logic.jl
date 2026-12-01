@@ -23,6 +23,8 @@ export hash, ==, show,
         no_restart, luby, glucose, cdcl_satisfiable, conflict_analysis, pl_binary_resolution, backjump,
         ImplicationGraph, TwoWLClauseDatabase, get_first_watched, get_second_watched,
         get_pos_watched, get_neg_watched, add_clause!, unit_propagation, assign_decision_literal, HybridWumpusAgentProgram, plan_route, plan_shot,
+        wumpus_neighbours, wumpus_models, wumpus_entailed_literals,
+        AbstractOneCNFWumpusAgentProgram, OneCNFWumpusAgentProgram, choose_risk,
         translate_to_sat, extract_solution, sat_plan,
         unify, occurrence_check, extend, substitute,
         standardize_variables, fol_fc_ask,
@@ -1251,6 +1253,292 @@ function execute(ap::HybridWumpusAgentProgram, percept::AbstractVector)
     ap.t = t + 1;
     if (ap.isTracing)
         @printf("%s perceives %s and does %s\n", string(typeof(ap)), string(percept), action);
+    end
+    return action;
+end
+
+#=
+
+    A hybrid wumpus agent with a 1-CNF belief state (Exercise 7.35).
+
+=#
+
+"""
+    wumpus_neighbours(square, dimrow)
+
+Return the squares next to 'square' in a 'dimrow' x 'dimrow' cave.
+"""
+function wumpus_neighbours(square::Tuple{Int64, Int64}, dimrow::Int64)
+    local x, y = square;
+    return [(a, b) for (a, b) in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1))
+            if (1 <= a <= dimrow && 1 <= b <= dimrow)];
+end
+
+"""
+    wumpus_models(dimrow, literals)
+
+Return the models of a conjunction of literals over P(x, y), W(x, y), B(x, y) and S(x, y)
+together with the atemporal wumpus physics (B(x, y) iff a pit is next to [x, y], S(x, y) iff
+the wumpus is next to it, exactly one wumpus), by model checking on the symbols that the
+literals constrain; 'literals' maps each symbol to its value. Return the tuple (pits,
+pit_models, wumpus_squares): pit_models lists the consistent truth values of the pits in the
+squares listed in pits (the unknown pits next to a breeze), every other pit being false if a
+literal says so and unconstrained otherwise, and wumpus_squares are the squares where the
+wumpus can be. Throw an ArgumentError if the literals are inconsistent.
+"""
+function wumpus_models(dimrow::Int64, literals::Dict)
+    local squares = [(x, y) for x in 1:dimrow for y in 1:dimrow];
+    local known = Dict{Tuple{Int64, Int64}, Bool}(s=>literals[pit(s...)] for s in squares if haskey(literals, pit(s...)));
+    local breezes = [(s, literals[breeze(s...)]) for s in squares if haskey(literals, breeze(s...))];
+    for (s, b) in breezes
+        if (!b)
+            for n in wumpus_neighbours(s, dimrow)
+                if (get(known, n, false))
+                    throw(ArgumentError("wumpus_models(): inconsistent literals"));
+                end
+                known[n] = false;
+            end
+        end
+    end
+    local constraints = [wumpus_neighbours(s, dimrow) for (s, b) in breezes if b];
+    local pits = sort(unique([n for c in constraints for n in c if !haskey(known, n)]));
+    local pit_models = Vector{Vector{Bool}}();
+    for bits in 0:(2^length(pits) - 1)
+        local values = [((bits >> (i - 1)) & 1) == 0 for i in 1:length(pits)];
+        local model = merge(known, Dict(zip(pits, values)));
+        if (all(any(get(model, n, false) for n in c) for c in constraints))
+            push!(pit_models, values);
+        end
+    end
+    local wumpus_squares = [s for s in squares if (get(literals, wumpus(s...), nothing) !== false &&
+                            all(get(literals, wumpus(t...), nothing) !== true for t in squares if t != s))];
+    for s in squares
+        if (haskey(literals, stench(s...)))
+            wumpus_squares = [w for w in wumpus_squares if ((w in wumpus_neighbours(s, dimrow)) == literals[stench(s...)])];
+        end
+    end
+    if (isempty(pit_models) || isempty(wumpus_squares))
+        throw(ArgumentError("wumpus_models(): inconsistent literals"));
+    end
+    return pits, pit_models, wumpus_squares;
+end
+
+"""
+    wumpus_entailed_literals(dimrow, literals)
+
+Return the literals over P(x, y) and W(x, y) that a conjunction of literals over P, W, B and S
+entails together with the wumpus physics (section 7.7.3), i.e., the 1-CNF belief state that
+follows from them, as a Dict from the symbols to their values.
+"""
+function wumpus_entailed_literals(dimrow::Int64, literals::Dict)
+    local pits, pit_models, wumpus_squares = wumpus_models(dimrow, literals);
+    local result = Dict{Expression, Bool}(s=>v for (s, v) in literals if (s.operator == "P"));
+    for x in 1:dimrow, y in 1:dimrow
+        if (get(literals, breeze(x, y), nothing) === false)
+            for n in wumpus_neighbours((x, y), dimrow)
+                result[pit(n...)] = false;
+            end
+        end
+    end
+    for (i, s) in enumerate(pits)
+        local values = unique(m[i] for m in pit_models);
+        if (length(values) == 1)
+            result[pit(s...)] = values[1];
+        end
+    end
+    for x in 1:dimrow, y in 1:dimrow
+        if (!((x, y) in wumpus_squares))
+            result[wumpus(x, y)] = false;
+        elseif (length(wumpus_squares) == 1)
+            result[wumpus(x, y)] = true;
+        end
+    end
+    return result;
+end
+
+#=
+
+    AbstractOneCNFWumpusAgentProgram is the supertype of the hybrid wumpus agents whose belief
+
+    state is in 1-CNF; they share the fields of OneCNFWumpusAgentProgram and differ in
+
+    choose_risk().
+
+=#
+abstract type AbstractOneCNFWumpusAgentProgram <: AgentProgram end;
+
+#=
+
+    OneCNFWumpusAgentProgram is a hybrid wumpus agent (Fig. 7.20) for the WumpusEnvironment whose
+
+    belief state is in 1-CNF (Exercise 7.35), a conjunction of literals over the pits P(x, y) and
+
+    the wumpus W(x, y): after each percept the agent keeps exactly the literals that the old belief
+
+    state, the percept and the wumpus physics entail (wumpus_entailed_literals()). Such a belief
+
+    state cannot hold a disjunction like P(3, 1) | P(2, 2); with extra_symbols=true the agent also
+
+    keeps the literals B(x, y) and S(x, y) of what it perceived, which stand for the disjunctions of
+
+    the physics, and then knows everything that the full knowledge base entails. The agent knows
+
+    where it is by dead reckoning, grabs the gold when it sees it, explores the unvisited squares it
+
+    proves safe, otherwise takes a risk on an unvisited square next to a visited one that it cannot
+
+    prove unsafe (chosen by choose_risk()), and otherwise climbs out of the cave; it never shoots.
+
+    It records what it perceived in each square in observations, and the squares it took risks on
+
+    (with the candidates) in risks.
+
+=#
+mutable struct OneCNFWumpusAgentProgram <: AbstractOneCNFWumpusAgentProgram
+    dimrow::Int64
+    extra_symbols::Bool
+    belief::Dict{Expression, Bool}
+    location::Tuple{Int64, Int64}
+    heading::Int64                      # the index of the heading in WUMPUS_HEADINGS
+    visited::Set{Tuple{Int64, Int64}}
+    observations::Dict{Tuple{Int64, Int64}, Tuple{Bool, Bool}}
+    risks::Vector{Any}
+    plan::Vector{String}
+
+    function OneCNFWumpusAgentProgram(dimrow::Int64=4; extra_symbols::Bool=false)
+        return new(dimrow, extra_symbols, Dict{Expression, Bool}(), (1, 1), 1, Set([(1, 1)]),
+                    Dict{Tuple{Int64, Int64}, Tuple{Bool, Bool}}(), [], String[]);
+    end
+end
+
+# east, north, west and south, in the order of turn_heading(): TurnLeft moves forward in it
+const WUMPUS_HEADINGS = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+
+cave_squares(ap::AbstractOneCNFWumpusAgentProgram) = [(x, y) for x in 1:ap.dimrow for y in 1:ap.dimrow];
+
+"""
+    safe(ap::AbstractOneCNFWumpusAgentProgram, square)
+
+Return true if the belief state entails that 'square' has no pit and no wumpus.
+"""
+safe(ap::AbstractOneCNFWumpusAgentProgram, square::Tuple{Int64, Int64}) =
+    (get(ap.belief, pit(square...), nothing) === false) && (get(ap.belief, wumpus(square...), nothing) === false);
+
+"""
+    unsafe(ap::AbstractOneCNFWumpusAgentProgram, square)
+
+Return true if the belief state entails a pit or the wumpus in 'square'.
+"""
+unsafe(ap::AbstractOneCNFWumpusAgentProgram, square::Tuple{Int64, Int64}) =
+    (get(ap.belief, pit(square...), nothing) === true) || (get(ap.belief, wumpus(square...), nothing) === true);
+
+"""
+    tell(ap::AbstractOneCNFWumpusAgentProgram, percept)
+
+Update the belief state with the percept (a vector of names, as given by WumpusEnvironment) of
+the current square, and return true if it holds "Glitter".
+"""
+function tell(ap::AbstractOneCNFWumpusAgentProgram, percept::AbstractVector)
+    local b, s = ("Breeze" in percept), ("Stench" in percept);
+    local literals = Dict{Expression, Bool}(ap.belief);
+    merge!(literals, Dict(breeze(ap.location...)=>b, stench(ap.location...)=>s,
+                            pit(ap.location...)=>false, wumpus(ap.location...)=>false));
+    try
+        ap.belief = wumpus_entailed_literals(ap.dimrow, literals);
+    catch err
+        # the percepts contradict the physics, e.g., the agent is not where it believes to be
+        (err isa ArgumentError) || rethrow();
+        return false;
+    end
+    ap.observations[ap.location] = (b, s);
+    if (ap.extra_symbols)
+        merge!(ap.belief, Dict(k=>v for (k, v) in literals if (k.operator in ("B", "S"))));
+    end
+    return ("Glitter" in percept);
+end
+
+"""
+    route(ap::AbstractOneCNFWumpusAgentProgram, goals, allowed)
+
+Return the "TurnLeft", "TurnRight" and "Forward" actions along a shortest path from the current
+square to one of the squares 'goals' through the squares 'allowed', or an empty vector.
+"""
+function route(ap::AbstractOneCNFWumpusAgentProgram, goals, allowed)
+    local frontier = [ap.location];
+    local parents = Dict{Tuple{Int64, Int64}, Any}(ap.location=>nothing);
+    while (!isempty(frontier))
+        local square = popfirst!(frontier);
+        if (square in goals)
+            local path = Tuple{Int64, Int64}[];
+            while (square != ap.location)
+                pushfirst!(path, square);
+                square = parents[square];
+            end
+            return actions_along(ap, path);
+        end
+        for n in wumpus_neighbours(square, ap.dimrow)
+            if (!haskey(parents, n) && (n in allowed || n in goals))
+                parents[n] = square;
+                push!(frontier, n);
+            end
+        end
+    end
+    return String[];
+end
+
+function actions_along(ap::AbstractOneCNFWumpusAgentProgram, path::AbstractVector)
+    local actions = String[];
+    local square, heading = ap.location, ap.heading;
+    for next in path
+        local target = findfirst(==((next[1] - square[1], next[2] - square[2])), WUMPUS_HEADINGS);
+        local turns = mod(target - heading, 4);
+        append!(actions, (turns < 3) ? fill("TurnLeft", turns) : ["TurnRight"]);
+        push!(actions, "Forward");
+        square, heading = next, target;
+    end
+    return actions;
+end
+
+"""
+    choose_risk(ap::OneCNFWumpusAgentProgram, candidates)
+
+Return the square to risk among the 'candidates', the first one.
+"""
+choose_risk(ap::OneCNFWumpusAgentProgram, candidates::AbstractVector) = candidates[1];
+
+function execute(ap::AbstractOneCNFWumpusAgentProgram, percept::AbstractVector)
+    local glitter = tell(ap, percept);
+    local safe_squares = union(Set(s for s in cave_squares(ap) if safe(ap, s)), ap.visited);
+    if (glitter)
+        ap.plan = vcat("Grab", route(ap, [(1, 1)], safe_squares), "Climb");
+    end
+    if (isempty(ap.plan))
+        ap.plan = route(ap, [s for s in safe_squares if !(s in ap.visited)], safe_squares);
+    end
+    if (isempty(ap.plan))
+        local candidates = [s for s in cave_squares(ap) if (!(s in ap.visited) && !unsafe(ap, s) &&
+                            any(n in ap.visited for n in wumpus_neighbours(s, ap.dimrow)))];
+        if (!isempty(candidates))
+            local target = choose_risk(ap, candidates);
+            push!(ap.risks, (target, candidates));
+            ap.plan = route(ap, [target], safe_squares);
+        end
+    end
+    if (isempty(ap.plan))
+        ap.plan = vcat(route(ap, [(1, 1)], safe_squares), "Climb");
+    end
+    local action = popfirst!(ap.plan);
+    if (action == "Forward")
+        local dx, dy = WUMPUS_HEADINGS[ap.heading];
+        local x, y = ap.location[1] + dx, ap.location[2] + dy;
+        if (1 <= x <= ap.dimrow && 1 <= y <= ap.dimrow)
+            ap.location = (x, y);
+            push!(ap.visited, ap.location);
+        end
+    elseif (action == "TurnLeft")
+        ap.heading = mod1(ap.heading + 1, 4);
+    elseif (action == "TurnRight")
+        ap.heading = mod1(ap.heading - 1, 4);
     end
     return action;
 end
