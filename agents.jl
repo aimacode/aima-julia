@@ -348,15 +348,9 @@ function execute(ap::TableDrivenAgentProgram, percept::Tuple{Any, Any})
             @printf("%s perceives %s and does %s\n", string(typeof(ap)), string(percept), action);
         end
     else
-        # The table is not complete with all possible percept sequences.
-        # So, this program should now behave like a ReflexVacuumAgentProgram.
-        if (percept[2] == "Dirty")
-            action = "Suck";
-        elseif (percept[1] == loc_A)
-            action = "Right";
-        elseif (percept[1] == loc_B)
-            action = "Left";
-        end
+        # A percept sequence missing from the table has no action (Fig. 2.7 looks
+        # the action up and finds none), as in aima-python.
+        action = "NoOp";
     end
     return action;
 end
