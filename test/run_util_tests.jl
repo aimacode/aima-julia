@@ -92,4 +92,7 @@ end
 
 @test argmin([7], abs) == 7 && argmax([7], abs) == 7;
 
-@test isempty(collect(Iterators.take(powers_of_2(), 0)));
+# POWERS-OF-2: taking no elements gives none, the first three are 1, 2 and 4, and the sequence goes
+# on past the range of an Int64 without overflowing
+@test isempty(collect(Iterators.take(powers_of_2(), 0))) && collect(Iterators.take(powers_of_2(), 3)) == [1, 2, 4];
+@test collect(Iterators.take(powers_of_2(), 70))[end] == big(2)^69 && collect(Iterators.take(powers_of_2(), 70))[end] > typemax(Int64);
