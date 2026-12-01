@@ -442,3 +442,80 @@ let square = PolygonObstacle([(1, 1), (3, 1), (3, 3), (1, 3)])
     local action = execute(program, [(1.0, -1.0), (1.0, 1.0)]);
     @test program.state == (0.0, 2.0) && action in [(1.0, -1.0), (1.0, 1.0)];
 end
+
+# ties of f: two paths of equal cost from S to G, and the search returns one of them with its cost
+let tie = GraphProblem("S", "G", Graph{String}(dict=Dict{String, Any}("S"=>Dict("A"=>1, "B"=>1), "A"=>Dict("G"=>1),
+                                                                    "B"=>Dict("G"=>1)), directed=true))
+    for node in (uniform_cost_search(tie), best_first_graph_search(tie, (n -> n.path_cost)), astar_search(tie, h=((p, n) -> 0.0)))
+        @test node.path_cost == 2.0 && solution(node) in (["A", "G"], ["B", "G"]);
+    end
+    # the same problem gives the same path every time
+    @test solution(uniform_cost_search(tie)) == solution(uniform_cost_search(tie));
+end
+
+# [Figure 3.26] from a start without successors RBFS fails, also with the infinite f-limit of the root,
+# and so do the greedy, A* and SMA* searches
+let dead_end = GraphProblem("X", "Z", Graph{String}(dict=Dict{String, Any}("X"=>Dict("Y"=>1)), directed=true))
+    @test recursive_best_first_search(dead_end, h=aima.utils.MemoizedFunction((p, n) -> 0.0)) === nothing;
+    @test greedy_best_first_graph_search(dead_end, (n -> 0.0)) === nothing;
+    @test astar_search(dead_end, h=((p, n) -> 0.0)) === nothing;
+    @test sma_star_search(dead_end, 3) === nothing;
+end
+# a goal walled in by obstacles cannot be reached on the grid
+let walled = GridProblem((1, 1), (3, 1), 3, 3, obstacles=[(2, 1), (2, 2), (2, 3)])
+    @test astar_search(walled) === nothing && breadth_first_search(walled) === nothing;
+end
+
+# a problem-solving agent that starts at its goal plans nothing and does nothing
+let program = SimpleProblemSolvingAgentProgram(formulate_goal=(state -> "A"),
+                                                formulate_problem=((state, goal) -> GraphProblem(state, goal, aima.romania)))
+    @test execute(program, "A") === nothing && isempty(program.seq);
+end
+
+# [Figure 4.8] a population that already holds a fit individual returns it after one generation
+@test genetic_algorithm([[1, 1, 1], [1, 1, 1]], sum, gene_pool=[1], f_thres=3, ngen=1, rng=MersenneTwister(1)) == [1, 1, 1];
+
+# [Figure 4.21] with a goal missing from the state space, the online DFS agent explores every state
+# and then stops
+let problem = OnlineSearchProblem("State_3", "State_9", aima.one_dim_state_space, aima.one_dim_state_space_least_costs),
+    program = OnlineDFSAgentProgram(problem)
+    local state, visited = "State_3", Set(["State_3"]);
+    for i in 1:100
+        local action = execute(program, state);
+        action === nothing && break;
+        state = get_result(problem, state, action);
+        push!(visited, state);
+    end
+    @test execute(program, state) === nothing;
+    @test visited == Set(["State_$i" for i in 1:6]);
+end
+
+# on a plateau no neighbor is strictly higher, so the hill-climbing searches stay at the start, as
+# they do on a peak; with no restarts random-restart hill climbing runs no search
+let flat = PeakFindingProblem((2, 2), [[3, 3, 3], [3, 3, 3], [3, 3, 3]]),
+    peak = PeakFindingProblem((2, 2), [[0, 0, 0], [0, 5, 0], [0, 0, 0]])
+    for problem in (flat, peak), seed in 1:5
+        @test hill_climbing(problem) == (2, 2);
+        @test stochastic_hill_climbing(problem, rng=MersenneTwister(seed)) == (2, 2);
+        @test first_choice_hill_climbing(problem, rng=MersenneTwister(seed)) == (2, 2);
+    end
+    @test random_restart_hill_climbing(peak, (() -> (2, 2)), restarts=3) == (2, 2);
+    @test random_restart_hill_climbing(peak, (() -> (1, 1)), restarts=0) === nothing;
+end
+
+# a grid without cells has no initial state
+@test_throws ErrorException PeakFindingProblem((1, 1), zeros(Int64, 0, 0));
+
+# [Figure 4.9] the erratic vacuum world: sucking a clean square may deposit dirt on it, and sucking
+# where both squares are dirty may clean both
+let erratic = GraphProblemStochastic("State_1", ["State_7", "State_8"], aima.vacuum_world)
+    @test Set(get_result(erratic, "State_7", "Suck")) == Set(["State_7", "State_3"]);
+    @test Set(get_result(erratic, "State_4", "Suck")) == Set(["State_4", "State_2"]);
+    @test Set(get_result(erratic, "State_1", "Suck")) == Set(["State_5", "State_7"]);
+end
+
+# [Figure 4.22] the two ends of the one-dimensional state space have a single move
+let problem = GraphProblem("State_1", "State_6", aima.one_dim_state_space)
+    @test actions(problem, "State_1") == ["Right"] && actions(problem, "State_6") == ["Left"];
+    @test sort(actions(problem, "State_3")) == ["Left", "Right"];
+end
