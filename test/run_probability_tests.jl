@@ -122,12 +122,12 @@ umbrella_hmm = HiddenMarkovModel(umbrella_transition, umbrella_sensor);
 umbrella_evidence = [true, true, false, true, true];    # Umbrella observation sequence (Fig. 15.5b)
 
 @test all(isapprox.(forward_backward(umbrella_hmm, umbrella_evidence, umbrella_prior),
-        [[0.646936, 0.353064], [0.867339, 0.132661], [0.820419, 0.179581], [0.307484, 0.692516], [0.820419, 0.179581], [0.867339, 0.132661]], atol=1e-6));
+        [[0.867339, 0.132661], [0.820419, 0.179581], [0.307484, 0.692516], [0.820419, 0.179581], [0.867339, 0.132661]], atol=1e-6));
 
 umbrella_evidence = [true, false, true, false, true];
 
 @test all(isapprox.(forward_backward(umbrella_hmm, umbrella_evidence, umbrella_prior),
-        [[0.587074, 0.412926], [0.717684, 0.282316], [0.2324, 0.7676], [0.607195, 0.392805], [0.2324, 0.7676], [0.717684, 0.282316]], atol=1e-6));
+        [[0.717684, 0.282316], [0.2324, 0.7676], [0.607195, 0.392805], [0.2324, 0.7676], [0.717684, 0.282316]], atol=1e-6));
 
 umbrella_prior = [0.5, 0.5];
 umbrella_transition = [[0.7, 0.3], [0.3, 0.7]];
@@ -518,7 +518,9 @@ end
 let P = JointProbabilityDistribution(["X"])
     P[(1,)], P[(2,)] = 1, 3;
     @test enumerate_joint_ask("X", Dict(), P)[2] == 0.75;
-    @test_throws ErrorException enumerate_joint_ask("X", Dict("X"=>1), P);
+    # the query among the evidence: all the probability on the observed value
+    local observed = enumerate_joint_ask("X", Dict("X"=>1), P);
+    @test observed[1] == 1.0 && observed[2] == 0.0;
     local Q = JointProbabilityDistribution(["X", "Y"]);
     Q[(0, 0)], Q[(1, 1)] = 0.5, 0.5;
     @test enumerate_joint_ask("X", Dict("Y"=>0), Q)[0] == 1.0;
@@ -536,12 +538,16 @@ deterministic_network = BayesianNetwork([("A", "", 1.0), ("B", "A", Dict(true=>0
 @test_throws ErrorException variable_node(deterministic_network, "C");
 
 # ENUMERATION-ASK and ELIMINATION-ASK: no evidence on a single node, certain answers, the query
-# among the evidence, evidence of probability 0
+# among the evidence (a point mass on the observed value), evidence of probability 0
 for ask in (enumeration_ask, elimination_ask)
     @test ask("W", Dict(), BayesianNetwork([("W", "", 0.3)]))[true] ≈ 0.3;
     @test ask("B", Dict(), deterministic_network)[false] ≈ 1.0;
     @test ask("WetGrass", Dict("Sprinkler"=>false, "Rain"=>false), aima.sprinkler_network)[true] == 0;
-    @test_throws ErrorException ask("A", Dict("A"=>true), deterministic_network);
+    @test ask("A", Dict("A"=>true), deterministic_network)[true] == 1.0;
+    @test ask("Rain", Dict("Rain"=>false, "Sprinkler"=>true), aima.sprinkler_network)[false] ≈ 1.0;
+    @test ask("Rain", Dict("Rain"=>false, "Sprinkler"=>true), aima.sprinkler_network)[true] == 0.0;
+    # an observed query of probability 0 can't be normalized
+    @test_throws ErrorException ask("A", Dict("A"=>false), deterministic_network);
     @test_throws ErrorException ask("Cloudy", Dict("Sprinkler"=>false, "Rain"=>false, "WetGrass"=>true), aima.sprinkler_network);
 end
 
@@ -569,7 +575,8 @@ end
 # single variable, and the same estimate from the same seed
 let rng = MersenneTwister(6)
     @test_throws ErrorException gibbs_ask("B", Dict(), deterministic_network, -1, rng=rng);
-    @test_throws ErrorException gibbs_ask("A", Dict("A"=>true), deterministic_network, 10, rng=rng);
+    @test gibbs_ask("A", Dict("A"=>true), deterministic_network, 10, rng=rng)[true] == 1.0;
+    @test gibbs_ask("Rain", Dict("Rain"=>true), aima.sprinkler_network, 20, rng=rng)[false] == 0.0;
     @test gibbs_ask("B", Dict("A"=>true), deterministic_network, 50, rng=rng)[false] == 1.0;
     @test abs(gibbs_ask("W", Dict(), BayesianNetwork([("W", "", 0.3)]), 5000, rng=rng)[true] - 0.3) < 0.03;
     local e = Dict("Sprinkler"=>true);
@@ -591,9 +598,9 @@ end
 @test HiddenMarkovModel([[0.7, 0.3], [0.3, 0.7]], [[0.9, 0.2], [0.1, 0.8]]).prior == [0.5, 0.5];
 
 let hmm = HiddenMarkovModel([[0.7, 0.3], [0.3, 0.7]], [[0.9, 0.2], [0.1, 0.8]])
-    # FORWARD-BACKWARD: no evidence leaves the prior, one observation gives the filtered estimate
-    @test forward_backward(hmm, Bool[], [0.5, 0.5]) == [[0.5, 0.5]];
-    @test all(isapprox.(forward_backward(hmm, [true], [0.5, 0.5])[2], forward(hmm, [0.5, 0.5], true)));
+    # FORWARD-BACKWARD: no evidence gives no estimate, one observation gives the filtered estimate
+    @test isempty(forward_backward(hmm, Bool[], [0.5, 0.5]));
+    @test all(isapprox.(only(forward_backward(hmm, [true], [0.5, 0.5])), forward(hmm, [0.5, 0.5], true)));
     # FIXED-LAG-SMOOTHING: a lag of 0 is filtering
     @test all(isapprox.(fixed_lag_smoothing(true, hmm, 0, [true]; t=1), forward(hmm, hmm.prior, true)));
     # Viterbi: a single observation
@@ -659,7 +666,7 @@ let T3 = [[0.6, 0.3, 0.1], [0.2, 0.5, 0.3], [0.1, 0.2, 0.7]],
     local p_e1 = sum(sum(hmm.prior[i] * T3[i][j] for i in 1:3) * O3["a"][j] for j in 1:3);
     @test probabilities[end] * p_e1 ≈ joint(best);
     local smoothed = forward_backward(hmm, ev, hmm.prior);
-    @test length(smoothed) == 5 && all(sum(s) ≈ 1 for s in smoothed);
+    @test length(smoothed) == 4 && all(sum(s) ≈ 1 for s in smoothed);
 end
 
 # the backward message of an asymmetric chain: b(i) = sum_j T[i][j] P(e | j)
@@ -717,4 +724,109 @@ let agent = ProbabilisticWumpusAgentProgram(4)
     local d = danger(agent);
     @test round(d[(1, 3)], digits=2) == 0.31 && round(d[(2, 2)], digits=2) == 0.86;
     @test choose_risk(agent, [(2, 2), (3, 1)]) == (3, 1);
+end
+
+# DT-AGENT: when two actions have the same expected utility the first one is chosen
+let program = DecisionTheoreticAgentProgram(0.5, observe=((p, a, percept) -> p), actions=(p -> ["Stay", "Go"]),
+                                            expected_outcome_utility=((p, a) -> 1.0))
+    @test execute(program, "anything") == "Stay";
+end
+
+# PRIOR-SAMPLE, REJECTION-SAMPLING and LIKELIHOOD-WEIGHTING on a network of a single variable give
+# its prior, also with no evidence on a larger network, and the query among the evidence gets all
+# the probability on the observed value
+let single = BayesianNetwork([("W", "", 0.3)])
+    for seed in 1:5
+        local rng = MersenneTwister(seed);
+        @test abs(count(e -> e["W"], [prior_sample(single, rng) for _ in 1:5000]) / 5000 - 0.3) < 0.03;
+        @test abs(rejection_sampling("W", Dict(), single, 5000, rng)[true] - 0.3) < 0.03;
+        @test abs(likelihood_weighting("W", Dict(), single, 5000, rng)[true] - 0.3) < 0.03;
+        @test abs(rejection_sampling("Cloudy", Dict(), aima.sprinkler_network, 5000, rng)[true] - 0.5) < 0.03;
+        @test abs(likelihood_weighting("Cloudy", Dict(), aima.sprinkler_network, 5000, rng)[true] - 0.5) < 0.03;
+        @test rejection_sampling("Rain", Dict("Rain"=>true), aima.sprinkler_network, 200, rng)[true] == 1.0;
+        @test likelihood_weighting("Rain", Dict("Rain"=>false), aima.sprinkler_network, 200, rng)[false] == 1.0;
+    end
+end
+
+# Bayesian-Network: a network without nodes has no variables, so no query can be asked of it
+let empty = BayesianNetwork([])
+    @test isempty(empty.variables);
+    @test_throws ErrorException enumeration_ask("X", Dict(), empty);
+    @test_throws ErrorException elimination_ask("X", Dict(), empty);
+end
+
+# Hybrid-Bayesian-Network: the value of a discrete parent is needed to choose the parameters
+let node = ContinuousBayesianNetworkNode("Cost", "Subsidy", "Harvest",
+                                        Dict(true=>Dict("sigma"=>0.5, "b"=>1, "a"=>Dict("Harvest"=>0.5)),
+                                            false=>Dict("sigma"=>0.6, "b"=>1, "a"=>Dict("Harvest"=>0.1))), "c")
+    @test_throws KeyError continuous_probability(node, 1, Dict("Harvest"=>0.6), Dict());
+end
+
+# Read-BIF: an empty text has no variables, and a table of an undeclared variable is an error
+@test isempty(read_bif("").variables);
+@test_throws ErrorException read_bif("probability ( A ) { table 1.0, 0.0; }");
+@test_throws ErrorException read_bif("variable A { type discrete [ 2 ] { yes, no }; }\nprobability ( A | B ) { (yes) 1.0, 0.0; (no) 0.5, 0.5; }");
+
+# FORWARD-BACKWARD: a certain prior that no transition leaves stays certain, whatever the evidence
+let certain = HiddenMarkovModel([[1.0, 0.0], [0.0, 1.0]], [[0.9, 0.2], [0.1, 0.8]], [1.0, 0.0])
+    @test forward_backward(certain, [false, false, true], [1.0, 0.0]) == [[1.0, 0.0], [1.0, 0.0], [1.0, 0.0]];
+end
+
+# Viterbi: no evidence gives the empty sequence, and when every path is equally likely the ties go
+# to the first state
+let hmm = HiddenMarkovModel([[0.7, 0.3], [0.3, 0.7]], [[0.9, 0.2], [0.1, 0.8]])
+    @test viterbi(hmm, Bool[]) == (Bool[], Float64[]);
+    local flat = HiddenMarkovModel([[0.5, 0.5], [0.5, 0.5]], [[0.5, 0.5], [0.5, 0.5]]);
+    @test first(viterbi(flat, [true, false, true])) == [true, true, true];
+end
+
+# Hidden-Markov-Model: a model of a single state, and a deterministic model sampled with any seed
+let one = HiddenMarkovModel([[1.0]], Dict("x"=>[1.0], "y"=>[0.0]), states=["S"])
+    @test forward_backward(one, ["x", "x"], [1.0]) == [[1.0], [1.0]];
+    @test viterbi(one, ["x", "x"]) == (["S", "S"], [1.0, 1.0]);
+    @test all(hmm_sample(one, 3, rng=MersenneTwister(seed)) == (["S", "S", "S"], ["x", "x", "x"]) for seed in 1:5);
+end
+
+# Dynamic-Bayesian-Network: a single slice of the umbrella DBN filters as the HMM does
+let umbrella_dbn = DynamicBayesianNetwork([("Rain", "", 0.5)],
+                                        [("Rain", "Rain_prev", Dict(true=>0.7, false=>0.3))],
+                                        [("Umbrella", "Rain", Dict(true=>0.9, false=>0.2))])
+    @test unroll(umbrella_dbn, 1).variables == ["Rain_0", "Rain_1", "Umbrella_1"];
+    @test filter(umbrella_dbn, [Dict("Umbrella"=>true)], "Rain")[true] ≈ 0.45 / 0.55;
+end
+
+# INFORMATION-GATHERING-AGENT: a request whose value equals its cost is not made, and two actions of
+# the same expected utility leave the first one
+let make_agent = (cost -> InformationGatheringAgentProgram(aima.burglary_network, ["CallPolice", "Ignore"], burglary_utility,
+                                                            ["Burglary"], ["Burglary"], (v -> cost)))
+    local value = vpi(make_agent(0.0), "Burglary");
+    @test value > 0;
+    @test execute(make_agent(value), Dict()) == "Ignore";
+    @test execute(make_agent(value / 2), Dict()) == ("Request", "Burglary");
+    local indifferent = InformationGatheringAgentProgram(aima.burglary_network, ["Ignore", "CallPolice"], ((a, e) -> 0.0),
+                                                        ["Burglary"], String[], (v -> 0.0));
+    @test best_action(indifferent, Dict()) == ("Ignore", 0.0);
+end
+
+# Decision-Network: with a single outcome the expected utility is the utility of that outcome, and two
+# outcomes of equal utility give that utility
+let dn = DecisionNetwork(BayesianNetwork([("W", "", 1.0)]), "W", enumeration_ask, ((a, s) -> s ? 3.0 : -7.0))
+    @test get_expected_utility(dn, "W", Dict()) ≈ 3.0;
+    local tie = DecisionNetwork(aima.burglary_network, "Burglary", enumeration_ask, ((a, s) -> 2.0));
+    @test get_expected_utility(tie, "Burglary", Dict()) ≈ 2.0 && best_action(tie) == "Burglary";
+end
+
+# MONTE-CARLO-LOCALIZATION: no particles give none, a single particle stays one, and a scan that rules
+# out every pose resamples the moved particles uniformly instead of copying the last one
+let rng = MersenneTwister(9), m = ContinuousMonteCarloLocalizationMap(10, 10, obstacles=[(4, 4, 6, 6)], rng=rng)
+    local z = [ray_cast(m, s, (2.0, 2.0, 0.0)) for s in 0:3];
+    local still = (k, v, w) -> k;
+    local sensor = (observed, expected) -> exp(-((observed - expected)^2) / (2 * 0.5^2)) + 1e-6;
+    @test isempty(monte_carlo_localization(Dict("v"=>0, "w"=>0), z, 0, still, sensor, m, rng=rng));
+    @test monte_carlo_localization(Dict("v"=>0, "w"=>0), z, 1, still, sensor, m, [(2.0, 2.0, 0.0)], rng=rng) == [(2.0, 2.0, 0.0)];
+    local S = [sample(m) for _ in 1:50];
+    for seed in 1:5
+        local lost = monte_carlo_localization(Dict("v"=>0, "w"=>0), z, 50, still, ((o, e) -> 0.0), m, S, rng=MersenneTwister(seed));
+        @test length(lost) == 50 && all(s in S for s in lost) && length(unique(lost)) > 10;
+    end
 end
