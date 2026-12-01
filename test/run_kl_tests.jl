@@ -51,6 +51,16 @@ h = current_best_learning(party, initial_h);
 
 @test (map(guess_example_value, party, Base.Iterators.repeated(h)) == [true, true, false]);
 
+# generalizations returns whole hypotheses, also by dropping attributes from a disjunction
+let examples = [Dict([("A", "1"), ("B", "1"), ("GOAL", true)]),
+                Dict([("A", "1"), ("B", "2"), ("GOAL", true)]),
+                Dict([("A", "2"), ("B", "2"), ("GOAL", false)])]
+    hypotheses = aima.generalizations(examples, [Dict([("A", "1"), ("B", "1")])]);
+    @test all(h isa AbstractVector for h in hypotheses);
+    @test [Dict([("A", "1")])] in hypotheses;
+    @test all(aima.check_all_consistency(examples, h) for h in hypotheses);
+end
+
 party = [Dict([("Pizza", "Yes"), ("Soda", "No"), ("GOAL", true)]),
         Dict([("Pizza", "Yes"), ("Soda", "Yes"), ("GOAL", true)]),
         Dict([("Pizza", "No"), ("Soda", "No"), ("GOAL", false)])];
