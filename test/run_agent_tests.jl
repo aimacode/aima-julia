@@ -257,3 +257,49 @@ let square = PolygonObstacle([(1, 1), (3, 1), (3, 3), (1, 3)])
     @test world.goals_reached == 1 && isapprox(agent.performance, 999.0);
     @test agent.location != (4.0, 2.0) && !polygon_contains(square, agent.location);
 end
+
+# [Figures 2.10 and 2.12] when no rule matches the state, or there are no rules, the reflex agents do
+# nothing, and when two rules match the first one is applied
+let program = SimpleReflexAgentProgram(vacuum_rules)
+    @test execute(program, ((5, 5), "Dirty")) == "NoOp";
+    @test execute(SimpleReflexAgentProgram(Rule[]), (aima.loc_A, "Dirty")) == "NoOp";
+    local tied = SimpleReflexAgentProgram([Rule((aima.loc_A, "Dirty"), "Right"), Rule((aima.loc_A, "Dirty"), "Suck")]);
+    @test execute(tied, (aima.loc_A, "Dirty")) == "Right";
+end
+let program = ModelBasedReflexAgentProgram(nothing, nothing, vacuum_rules, (state, action, percept, model) -> percept)
+    @test execute(program, ((5, 5), "Dirty")) == "NoOp" && program.action == "NoOp";
+    local tied = ModelBasedReflexAgentProgram(nothing, nothing,
+                                                [Rule((aima.loc_B, "Clean"), "Suck"), Rule((aima.loc_B, "Clean"), "Left")],
+                                                (state, action, percept, model) -> percept);
+    @test execute(tied, (aima.loc_B, "Clean")) == "Suck";
+end
+
+# a random agent program without actions, and an agent created without a program, do nothing
+@test execute(RandomAgentProgram(String[]), (aima.loc_A, "Dirty")) == "NoOp";
+let env = TrivialVacuumEnvironment(), agent = Agent()
+    env.status[aima.loc_A] = "Dirty";
+    add_object(env, agent, location=aima.loc_A);
+    run(env, steps=3);
+    @test agent.performance == 0.0 && agent.location == aima.loc_A && env.status[aima.loc_A] == "Dirty";
+end
+
+# [Figure 2.3] in a world already clean the table-driven agent moves once, then finds no entry for
+# its percept sequence and does nothing
+let env = TrivialVacuumEnvironment(), agent = TableDrivenVacuumAgent()
+    env.status[aima.loc_A] = "Clean";
+    env.status[aima.loc_B] = "Clean";
+    add_object(env, agent, location=aima.loc_A);
+    run(env, steps=4);
+    @test agent.location == aima.loc_B && agent.performance == -1.0;
+    @test env.status == Dict(aima.loc_A => "Clean", aima.loc_B => "Clean");
+end
+
+# the environment simulator does not step an environment that is done: a dead agent never acts
+let env = TrivialVacuumEnvironment(), agent = ReflexVacuumAgent()
+    env.status[aima.loc_A] = "Dirty";
+    add_object(env, agent, location=aima.loc_A);
+    setAlive(agent, false);
+    @test is_done(env);
+    run(env, steps=5);
+    @test agent.performance == 0.0 && env.status[aima.loc_A] == "Dirty";
+end

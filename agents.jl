@@ -195,10 +195,11 @@ mutable struct Agent <: EnvironmentAgent
     program::AgentProgram
     location::Tuple{Any, Any}       # initialized when adding agent to environment
 
+    # an agent without a program does nothing: its program is a random program without actions
     function Agent()
         return new(Bool(true), Float64(0), Bool(false),
                                             rand(RandomDeviceInstance, [(1, 0), (0, 1), (-1, 0), (0, -1)]),
-                                            Array{Any, 1}());
+                                            Array{Any, 1}(), RandomAgentProgram(String[]));
     end
 
     function Agent(ap::T) where {T <: AgentProgram}
@@ -421,13 +422,14 @@ end
 """
     execute(ap::RandomAgentProgram, percept::Tuple{Any, Any})
 
-Return an action by using the given random agent program 'ap' and percept 'percept'.
+Return an action by using the given random agent program 'ap' and percept 'percept', or "NoOp"
+when the program has no actions.
 """
 function execute(ap::RandomAgentProgram, percept::Tuple{Any, Any})
-    return rand(RandomDeviceInstance, ap.actions);
+    return isempty(ap.actions) ? "NoOp" : rand(RandomDeviceInstance, ap.actions);
 end
 
-execute(ap::RandomAgentProgram, percept::AbstractVector) = rand(RandomDeviceInstance, ap.actions);
+execute(ap::RandomAgentProgram, percept::AbstractVector) = isempty(ap.actions) ? "NoOp" : rand(RandomDeviceInstance, ap.actions);
 
 function rule_match(state, rules::Array{Rule, 1})
     for element in rules
@@ -435,7 +437,7 @@ function rule_match(state, rules::Array{Rule, 1})
             return element;
         end
     end
-    return C_NULL;                  # the function did not find a matching rule
+    return nothing;                 # the function did not find a matching rule
 end
 
 """
@@ -472,7 +474,9 @@ function execute(ap::SimpleReflexAgentProgram, percept::Tuple{Any, Any})
     # Generate condition string from given percept
     local state = interpret_input(ap, percept);
     local rule = rule_match(state, ap.rules);
-    local action = rule.action;
+    # Fig. 2.10 assumes that some rule matches; when none does the agent does nothing,
+    # as the table-driven agent does on a percept sequence missing from its table.
+    local action = (rule === nothing) ? "NoOp" : rule.action;
     if (ap.isTracing)
         @printf("%s perceives %s and does %s\n", string(typeof(ap)), string(percept), action);
     end
@@ -489,7 +493,7 @@ function execute(ap::ModelBasedReflexAgentProgram, percept::Tuple{Any, Any})
     # Set new state
     ap.state = update_state(ap, percept);
     local rule = rule_match(ap.state, ap.rules);
-    ap.action = rule.action;
+    ap.action = (rule === nothing) ? "NoOp" : rule.action;
     if (ap.isTracing)
         @printf("%s perceives %s and does %s\n", string(typeof(ap)), string(percept), ap.action);
     end
