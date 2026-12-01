@@ -974,58 +974,96 @@ function gibbs_ask(X::String, e::Dict, bn::AbstractBayesianNetwork, N::Int64; rn
     return ProbabilityDistribution(variable_name=X, frequencies=counts);
 end
 
+export hmm_sample, hmm_mixture, MAZE_HEADINGS, maze_cells, maze_free, maze_move, maze_hmm;
+
+#=
+
+    HiddenMarkovModel is a hidden Markov model with any number of states: transition_model[i][j]
+
+    is P(X_t+1 = j | X_t = i), and the sensor model is either the pair of rows of a boolean
+
+    evidence (sensor_model[1][i] = P(e = true | X = i), sensor_model[2][i] = P(e = false | X = i),
+
+    as in the umbrella world) or a Dict that maps each evidence symbol to the vector of
+
+    P(e | X = i). The prior is the distribution of X_0 (uniform by default), and 'states' names
+
+    the states in the paths of viterbi() (true and false for two states, 1:n otherwise).
+
+=#
 struct HiddenMarkovModel
     transition_model::AbstractVector
-    sensor_model::AbstractVector
+    sensor_model::Union{AbstractVector, AbstractDict}
     prior::AbstractVector
+    states::AbstractVector
 
-    function HiddenMarkovModel(transition_model::AbstractVector, sensor_model::AbstractVector)
-        return new(transition_model, sensor_model, [0.5, 0.5]);
+    function HiddenMarkovModel(transition_model::AbstractVector, sensor_model::Union{AbstractVector, AbstractDict};
+                                states::Union{Nothing, AbstractVector}=nothing)
+        local n::Int64 = length(transition_model);
+        return HiddenMarkovModel(transition_model, sensor_model, fill(1 / n, n), states=states);
     end
 
-    function HiddenMarkovModel(transition_model::AbstractVector, sensor_model::AbstractVector, prior::AbstractVector)
-        return new(transition_model, sensor_model, prior);
+    function HiddenMarkovModel(transition_model::AbstractVector, sensor_model::Union{AbstractVector, AbstractDict}, prior::AbstractVector;
+                                states::Union{Nothing, AbstractVector}=nothing)
+        local n::Int64 = length(transition_model);
+        return new(transition_model, sensor_model, prior,
+                    (states === nothing) ? ((n == 2) ? [true, false] : collect(1:n)) : states);
     end
 end
 
-function sensor_distribution(hmm::HiddenMarkovModel, ev::Bool)
-    if (ev)
+"""
+    sensor_distribution(hmm::HiddenMarkovModel, ev)
+
+Return the vector of P(ev | X = i) over the states: for boolean evidence the first row of the
+sensor model when 'ev' is true and the second otherwise, for a Dict sensor model its entry 'ev'.
+"""
+function sensor_distribution(hmm::HiddenMarkovModel, ev)
+    if (hmm.sensor_model isa AbstractDict)
+        return hmm.sensor_model[ev];
+    elseif (ev)
         return hmm.sensor_model[1];
     else
         return hmm.sensor_model[2];
     end
 end
 
-function backward(hmm::HiddenMarkovModel, b::AbstractVector, ev::Bool)
+function backward(hmm::HiddenMarkovModel, b::AbstractVector, ev)
     local prediction::AbstractVector = sensor_distribution(hmm, ev) .* b;
-    return normalize_probability_distribution((prediction[1] .* hmm.transition_model[1]) .+ (prediction[2] .* hmm.transition_model[2]));
+    # b_k(i) = sum_j P(X_k+1 = j | X_k = i) P(e_k+1 | X_k+1 = j) b_k+1(j)
+    return normalize_probability_distribution([sum(hmm.transition_model[i] .* prediction) for i in 1:length(prediction)]);
 end
 
 function backward(hmm::HiddenMarkovModel, b::AbstractVector)    # evidence at step 0
-    local prediction::AbstractVector = sensor_distribution(hmm, false) .* b;
-    return normalize_probability_distribution((prediction[1] .* hmm.transition_model[1]) .+ (prediction[2] .* hmm.transition_model[2]));
+    return backward(hmm, b, false);
 end
 
-function forward(hmm::HiddenMarkovModel, fv::AbstractVector, ev::Bool)
-    local prediction::AbstractVector = ((fv[1] .* hmm.transition_model[1]) .+ (fv[2] .* hmm.transition_model[2]));
+"""
+    forward(hmm::HiddenMarkovModel, fv::AbstractVector, ev)
+
+Return the next forward message (Fig. 15.4): the message 'fv' projected through the transition
+model, weighted by the sensor distribution of the evidence 'ev' and normalized.
+"""
+function forward(hmm::HiddenMarkovModel, fv::AbstractVector, ev)
+    local prediction::AbstractVector = sum(fv[i] .* hmm.transition_model[i] for i in 1:length(fv));
     return normalize_probability_distribution(sensor_distribution(hmm, ev) .* prediction);
 end
 
 """
-    forward_backward(hmm::HiddenMarkovModel, ev::Array{Bool, 1}, prior::AbstractVector)
+    forward_backward(hmm::HiddenMarkovModel, ev::AbstractVector, prior::AbstractVector)
 
 Return a vector of probability distributions given a sequence of observations 'ev'
 and prior distribution on the initial state 'prior' by using the forward-backward
 algorithm (Fig. 15.4).
 """
-function forward_backward(hmm::HiddenMarkovModel, ev::Array{Bool, 1}, prior::AbstractVector)
+function forward_backward(hmm::HiddenMarkovModel, ev::AbstractVector, prior::AbstractVector)
     local t::Int64 = length(ev);
-    local fv::AbstractVector = collect([0.0, 0.0] for i in 1:(t + 1));
-    local b::AbstractVector = [1.0, 1.0];
+    local n::Int64 = length(prior);
+    local fv::AbstractVector = collect(zeros(n) for i in 1:(t + 1));
+    local b::AbstractVector = ones(n);
     # The variable 'bv' contains all of the generated backward messages.
     # 'bv' is not required for this algorithm to run.
     local bv::AbstractVector = [b];
-    local sv::AbstractVector = collect([0.0, 0.0] for i in 1:(t + 1));
+    local sv::AbstractVector = collect(zeros(n) for i in 1:(t + 1));
 
     fv[1] = prior;
     for i in 2:(t + 1)
@@ -1036,11 +1074,160 @@ function forward_backward(hmm::HiddenMarkovModel, ev::Array{Bool, 1}, prior::Abs
         if ((i - 1) > 0)
             b = backward(hmm, b, ev[i - 1]);
         else
-            b = backward(hmm, b);
+            b = ones(n);
         end
         push!(bv, b);
     end
     return sv;
+end
+
+# draw an index with the probabilities 'weights' (not necessarily normalized) from one rand(rng)
+function draw_index(rng::AbstractRNG, weights::AbstractVector)
+    local r::Float64 = rand(rng) * sum(weights);
+    local total::Float64 = 0.0;
+    for (i, w) in enumerate(weights)
+        total = total + w;
+        if ((r < total) && (w > 0))
+            return i;
+        end
+    end
+    return findlast(w -> w > 0, weights);
+end
+
+"""
+    hmm_sample(hmm::HiddenMarkovModel, steps::Int64; rng::AbstractRNG=RandomDeviceInstance, prior=nothing)
+
+Sample a run of the HMM: X_0 from the prior (or from the given distribution 'prior' over
+hmm.states), then for t = 1..steps a transition and an evidence symbol drawn from the Dict
+sensor model, whose symbols are taken in sorted order. Return the states X_1..X_steps and the
+evidence e_1..e_steps.
+"""
+function hmm_sample(hmm::HiddenMarkovModel, steps::Int64; rng::AbstractRNG=RandomDeviceInstance,
+                    prior::Union{Nothing, AbstractVector}=nothing)
+    local symbols::AbstractVector = sort(collect(keys(hmm.sensor_model)));
+    local i::Int64 = draw_index(rng, (prior === nothing) ? hmm.prior : prior);
+    local states::AbstractVector = similar(hmm.states, 0);
+    local evidence::AbstractVector = similar(symbols, 0);
+    for t in 1:steps
+        i = draw_index(rng, hmm.transition_model[i]);
+        push!(states, hmm.states[i]);
+        push!(evidence, symbols[draw_index(rng, [hmm.sensor_model[e][i] for e in symbols])]);
+    end
+    return states, evidence;
+end
+
+"""
+    hmm_mixture(hmms::AbstractVector; weights=nothing)
+
+Return the HMM of a process that follows one of the HMMs 'hmms', chosen at the start with the
+probabilities 'weights' (uniform by default) and kept for ever (Exercise 15.9): its states are
+the pairs (k, state of hmms[k]), its transition model is block diagonal, and its filtered
+distribution, summed over each block, is the posterior of each model. The HMMs must have Dict
+sensor models.
+"""
+function hmm_mixture(hmms::AbstractVector; weights::Union{Nothing, AbstractVector}=nothing)
+    local w::AbstractVector = (weights === nothing) ? fill(1 / length(hmms), length(hmms)) : weights;
+    local sizes::Vector{Int64} = [length(h.transition_model) for h in hmms];
+    local n::Int64 = sum(sizes);
+    local offsets::Vector{Int64} = cumsum(vcat([0], sizes[1:(end - 1)]));
+    local transition::AbstractVector = [zeros(n) for i in 1:n];
+    for (h, o, m) in zip(hmms, offsets, sizes)
+        for i in 1:m
+            transition[o + i][(o + 1):(o + m)] = h.transition_model[i];
+        end
+    end
+    local symbols::AbstractVector = unique(vcat([collect(keys(h.sensor_model)) for h in hmms]...));
+    local sensor::Dict = Dict(e => vcat([haskey(h.sensor_model, e) ? Float64.(h.sensor_model[e]) : zeros(m)
+                                        for (h, m) in zip(hmms, sizes)]...) for e in symbols);
+    local prior::Vector{Float64} = vcat([w_k .* h.prior for (h, w_k) in zip(hmms, w)]...);
+    local states::AbstractVector = [(k, s) for (k, h) in enumerate(hmms) for s in h.states];
+    return HiddenMarkovModel(transition, sensor, prior, states=states);
+end
+
+#=
+
+    The vacuum robot of Section 15.3.2 in a maze: the maze is a vector of strings where '#' is
+
+    a wall, a cell is (row, column) with 1-based indices, north is up, and the sensor reports a
+
+    wall bit for each heading of MAZE_HEADINGS, in that order.
+
+=#
+const MAZE_HEADINGS = ["N" => (-1, 0), "S" => (1, 0), "W" => (0, -1), "E" => (0, 1)];
+
+"""
+    maze_cells(maze::AbstractVector)
+
+Return the free squares of the maze, row by row.
+"""
+function maze_cells(maze::AbstractVector)
+    return [(r, c) for r in 1:length(maze) for c in 1:length(maze[r]) if (maze[r][c] != '#')];
+end
+
+"""
+    maze_move(cell::Tuple, heading::String)
+
+Return the square next to 'cell' in the direction of 'heading'.
+"""
+function maze_move(cell::Tuple, heading::String)
+    local (dr, dc) = Dict(MAZE_HEADINGS)[heading];
+    return (cell[1] + dr, cell[2] + dc);
+end
+
+"""
+    maze_free(maze::AbstractVector, cell::Tuple, heading::String)
+
+Return whether the square next to 'cell' in the direction of 'heading' is free.
+"""
+function maze_free(maze::AbstractVector, cell::Tuple, heading::String)
+    local (r, c) = maze_move(cell, heading);
+    return (1 <= r <= length(maze)) && (1 <= c <= length(maze[r])) && (maze[r][c] != '#');
+end
+
+"""
+    maze_hmm(maze::AbstractVector, epsilon::Float64; policy::String="random", bias::Float64=0.0)
+
+Return the localization HMM of the vacuum robot in the maze (Section 15.3.2): the sensor reports
+a wall bit for each heading (N, S, W, E), each wrong with probability 'epsilon', and the
+transition model follows the policy of the robot: "random", a move to a neighboring square
+chosen uniformly, as in the book; "southeast" (Exercise 15.7), with probability 'bias' a move to
+the south or east neighbors if there are any, and otherwise a random move; "bump" (Exercise
+15.8), going straight as long as it can and taking a new heading at random among the free ones
+when it meets an obstacle, with the states (cell, heading). The prior is uniform.
+"""
+function maze_hmm(maze::AbstractVector, epsilon::Float64; policy::String="random", bias::Float64=0.0)
+    local cells::AbstractVector = maze_cells(maze);
+    local headings::Vector{String} = [h for (h, d) in MAZE_HEADINGS];
+    local states::AbstractVector = (policy == "bump") ? [(cell, h) for cell in cells for h in headings] : cells;
+    local index::Dict = Dict(s => i for (i, s) in enumerate(states));
+    local transition::AbstractVector = [zeros(length(states)) for s in states];
+    local cell_of(s) = (policy == "bump") ? s[1] : s;
+    for s in states
+        local cell = cell_of(s);
+        local free::Vector{String} = [h for h in headings if maze_free(maze, cell, h)];
+        if (policy == "bump")
+            local moves = (s[2] in free) ? [s[2] => 1.0] : [h => 1 / length(free) for h in free];
+            for (h, p) in moves
+                transition[index[s]][index[(maze_move(cell, h), h)]] += p;
+            end
+            continue;
+        end
+        local moves = [h => 1 / length(free) for h in free];
+        local southeast::Vector{String} = [h for h in free if (h in ("S", "E"))];
+        if ((policy == "southeast") && !isempty(southeast))
+            moves = [h => (1 - bias) / length(free) + ((h in southeast) ? bias / length(southeast) : 0.0) for h in free];
+        end
+        for (h, p) in moves
+            transition[index[s]][index[maze_move(cell, h)]] += p;
+        end
+    end
+    local walls::AbstractVector = [Tuple(!maze_free(maze, cell_of(s), h) for h in headings) for s in states];
+    local sensor::Dict = Dict{NTuple{4, Bool}, Vector{Float64}}();
+    for bits in Iterators.product((true, false), (true, false), (true, false), (true, false))
+        local errors = [count(bits[k] != w[k] for k in 1:4) for w in walls];
+        sensor[bits] = [epsilon^d * (1 - epsilon)^(4 - d) for d in errors];
+    end
+    return HiddenMarkovModel(transition, sensor, states=states);
 end
 
 """
@@ -1381,34 +1568,37 @@ end
 """
     viterbi(hmm::HiddenMarkovModel, ev::AbstractVector)
 
-Return the most likely sequence of states (true for the first state) given the observations 'ev'
-of the hidden Markov model, and the probabilities m_1:t of the best paths that end in them,
-by the Viterbi algorithm (Equation 14.11).
+Return the most likely sequence of hmm.states (true for the first of two states) given the
+observations 'ev' of the hidden Markov model, and the probabilities m_1:t of the best paths that
+end in them, divided by P(e_1) since the recursion starts from forward(prior, e_1), by the Viterbi
+algorithm (Equation 14.11).
 """
 function viterbi(hmm::HiddenMarkovModel, ev::AbstractVector)
     local t::Int64 = length(ev);
+    local n::Int64 = length(hmm.transition_model);
     local m = Vector{Vector{Float64}}(undef, t);
     # the recursion starts with m_1 = forward(P(X_0), e_1)
     m[1] = forward(hmm, hmm.prior, ev[1]);
     # the maximizing predecessors
     local backtracking = Vector{Vector{Int64}}();
     for i in 2:t
-        local candidates = [hmm.transition_model[j] .* m[i - 1] for j in 1:2];
+        # candidates[j][k] is the probability of the best path that reaches state j from state k
+        local candidates = [[hmm.transition_model[k][j] * m[i - 1][k] for k in 1:n] for j in 1:n];
         m[i] = sensor_distribution(hmm, ev[i]) .* [maximum(c) for c in candidates];
         push!(backtracking, [argmax(c) for c in candidates]);
     end
     local ml_probabilities = zeros(Float64, t);
-    local ml_path = fill(true, t);
+    local ml_indices = zeros(Int64, t);
     # the most likely sequence is built backwards from the final state with the largest probability
     local i_max::Int64 = argmax(m[t]);
     for i in t:-1:1
         ml_probabilities[i] = m[i][i_max];
-        ml_path[i] = (i_max == 1);
+        ml_indices[i] = i_max;
         if (i > 1)
             i_max = backtracking[i - 1][i_max];
         end
     end
-    return ml_path, ml_probabilities;
+    return [hmm.states[i] for i in ml_indices], ml_probabilities;
 end
 
 """
@@ -1657,4 +1847,78 @@ function ray_cast(m::ContinuousMonteCarloLocalizationMap, sensor_num::Int64, kin
         end
     end
     return nearest;
+end
+
+export ProbabilisticWumpusAgentProgram, danger;
+
+#=
+
+    ProbabilisticWumpusAgentProgram is a hybrid wumpus agent (Exercise 13.31) that, when no
+
+    unvisited square is provably safe, takes the risk with the least probability of death,
+
+    computed as in section 13.6: the pits are independent a priori, each with probability
+
+    pit_probability (except in [1, 1]), the wumpus is equally likely in every square but [1, 1],
+
+    and the posterior of a pit sums the prior of the pit configurations of the frontier that agree
+
+    with the breezes perceived, while that of the wumpus counts the squares that agree with the
+
+    stenches. The logical part is that of OneCNFWumpusAgentProgram with the extra symbols, i.e.,
+
+    everything that the percepts entail.
+
+=#
+mutable struct ProbabilisticWumpusAgentProgram <: AbstractOneCNFWumpusAgentProgram
+    dimrow::Int64
+    extra_symbols::Bool
+    belief::Dict{Expression, Bool}
+    location::Tuple{Int64, Int64}
+    heading::Int64
+    visited::Set{Tuple{Int64, Int64}}
+    observations::Dict{Tuple{Int64, Int64}, Tuple{Bool, Bool}}
+    risks::Vector{Any}
+    plan::Vector{String}
+    pit_probability::Float64
+
+    function ProbabilisticWumpusAgentProgram(dimrow::Int64=4; pit_probability::Float64=0.2)
+        return new(dimrow, true, Dict{Expression, Bool}(), (1, 1), 1, Set([(1, 1)]),
+                    Dict{Tuple{Int64, Int64}, Tuple{Bool, Bool}}(), [], String[], pit_probability);
+    end
+end
+
+"""
+    danger(ap::ProbabilisticWumpusAgentProgram)
+
+Return a Dict that maps every square to P(pit or wumpus) given the percepts.
+"""
+function danger(ap::ProbabilisticWumpusAgentProgram)
+    local pits, models, wumpus_squares = wumpus_models(ap.dimrow, ap.belief);
+    local p = ap.pit_probability;
+    local weights = [prod((v ? p : 1 - p) for v in m; init=1.0) for m in models];
+    local result = Dict{Tuple{Int64, Int64}, Float64}();
+    for square in [(x, y) for x in 1:ap.dimrow for y in 1:ap.dimrow]
+        local p_pit::Float64;
+        local i = findfirst(==(square), pits);
+        if (i !== nothing)
+            p_pit = sum(w for (w, m) in zip(weights, models) if m[i]; init=0.0) / sum(weights);
+        else
+            local known = get(ap.belief, pit(square...), nothing);
+            p_pit = (known === nothing) ? p : (known ? 1.0 : 0.0);
+        end
+        local p_wumpus = (square in wumpus_squares) ? 1 / length(wumpus_squares) : 0.0;
+        result[square] = 1 - (1 - p_pit) * (1 - p_wumpus);
+    end
+    return result;
+end
+
+"""
+    choose_risk(ap::ProbabilisticWumpusAgentProgram, candidates)
+
+Return the square among the 'candidates' with the least probability of death.
+"""
+function choose_risk(ap::ProbabilisticWumpusAgentProgram, candidates::AbstractVector)
+    local d = danger(ap);
+    return candidates[argmin([d[s] for s in candidates])];
 end
