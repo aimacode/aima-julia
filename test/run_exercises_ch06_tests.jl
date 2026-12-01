@@ -337,3 +337,88 @@ end
     @test length(topological_sort(ell, ell.vars[1])[1]) == 6;
     @test solves(domino_csp([(1, 1), (2, 1), (3, 1), (4, 1), (4, 2), (4, 3)]), tree_csp_solver(ell));
 end
+
+# Backtracking along a fixed order of the variables, chronological or with conflict-directed
+# backjumping; return the assignment (or nothing) and the number of values tried.
+function ordered_search(neighbors::Dict, order::AbstractVector, colors::AbstractVector, backjump::Bool)
+    local tried = Ref(0);
+    local assignment = Dict{String, String}();
+    local search;
+    search = function(i)
+        (i > length(order)) && return copy(assignment), Set{String}();
+        local var, conflicts = order[i], Set{String}();
+        for color in colors
+            tried[] = tried[] + 1;
+            local culprits = Set(n for n in neighbors[var] if (get(assignment, n, nothing) == color));
+            if (!isempty(culprits))
+                union!(conflicts, culprits);
+                continue;
+            end
+            assignment[var] = color;
+            local result, child = search(i + 1);
+            delete!(assignment, var);
+            (result !== nothing) && return result, Set{String}();
+            # jump back over the variables that are not in the conflict set
+            (backjump && !(var in child)) && return nothing, child;
+            union!(conflicts, setdiff(child, [var]));
+        end
+        return nothing, conflicts;
+    end
+    return first(search(1)), tried[];
+end
+
+@testset "ch06_ex8" begin
+    # 6-Constraint-Satisfaction-Problems/ex_8
+    local neighbors = parse_neighbors("A1: A2 H; A2: A3 H; A3: A4 H; A4: H; H: T; T: F1 F2");
+    local order = ["A1", "H", "A4", "F1", "A2", "F2", "A3", "T"];
+    local colors = ["R", "G", "B"];
+    local jumping, jumping_tried = ordered_search(neighbors, order, colors, true);
+    local chronological, chronological_tried = ordered_search(neighbors, order, colors, false);
+    for coloring in (jumping, chronological)
+        @test coloring !== nothing && length(coloring) == length(neighbors);
+        @test all(coloring[a] != coloring[b] for a in keys(neighbors) for b in neighbors[a]);
+    end
+    @test jumping_tried <= chronological_tried;
+end
+
+# whether the graph restricted to 'nodes' has no cycle, by union-find
+function is_forest(nodes, edges)
+    local parent = Dict(v=>v for v in nodes);
+    local find(v) = (parent[v] == v) ? v : find(parent[v]);
+    for (a, b) in edges
+        if (a in nodes && b in nodes)
+            local ra, rb = find(a), find(b);
+            (ra == rb) && return false;
+            parent[ra] = rb;
+        end
+    end
+    return true;
+end
+
+subsets_of_size(v::AbstractVector, k::Int64) =
+    (k == 0) ? [eltype(v)[]] : (length(v) < k) ? Vector{eltype(v)}[] :
+    vcat([vcat([v[1]], s) for s in subsets_of_size(v[2:end], k - 1)], subsets_of_size(v[2:end], k));
+
+# the smallest cycle cutset, trying every set of k nodes for k = 0, 1, 2, ...: O(n^k) for a cutset of size k
+function cycle_cutset(nodes, edges)
+    for k in 0:length(nodes), cut in subsets_of_size(sort(collect(nodes)), k)
+        is_forest(setdiff(nodes, cut), edges) && return Set(cut);
+    end
+end
+
+@testset "ch06_ex19" begin
+    # 6-Constraint-Satisfaction-Problems/ex_19
+    local australia = parse_neighbors(australia_neighbors);
+    local graphs = [(Set(keys(australia)), [(a, b) for (a, bs) in australia for b in bs if (a < b)]),
+                    (Set(0:4), [(i, j) for i in 0:4 for j in (i + 1):4]),
+                    (Set(0:5), [(0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3)])];
+    for (nodes, edges) in graphs
+        local cut = cycle_cutset(nodes, edges);
+        @test is_forest(setdiff(nodes, cut), edges);
+        # no smaller set of nodes leaves a forest
+        @test !any(is_forest(setdiff(nodes, c), edges) for c in subsets_of_size(sort(collect(nodes)), length(cut) - 1));
+    end
+    @test length(cycle_cutset(graphs[1]...)) == 1;
+    @test length(cycle_cutset(graphs[2]...)) == 3;
+    @test length(cycle_cutset(graphs[3]...)) == 2;
+end

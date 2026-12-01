@@ -267,3 +267,111 @@ end
     local steps = online_iterative_deepening(p);
     @test !(steps === nothing) && steps <= 2 * (4 + 4 * 4);
 end
+
+# The vacuum world in which a move may fail and leave the agent in place: the state is the string
+# of the location and of the dirt in A and in B, e.g., "A10".
+function slippery_vacuum_world()
+    local dict = Dict{String, Any}();
+    for loc in ("A", "B"), da in (1, 0), db in (1, 0)
+        local s = string(loc, da, db);
+        local sucked = string(loc, (loc == "A") ? 0 : da, (loc == "B") ? 0 : db);
+        dict[s] = Dict("Suck"=>[sucked],
+                        "Left"=>(loc == "B") ? [string("A", da, db), s] : [s],
+                        "Right"=>(loc == "A") ? [string("B", da, db), s] : [s]);
+    end
+    return Graph{String}(dict=dict);
+end
+
+# A cyclic plan {state => action}: from every state it covers, each outcome is covered again or is
+# a goal, and some outcome brings the agent strictly closer to a goal.
+function strong_cyclic_plan(graph, goals)
+    local alive = Set(keys(graph.dict));
+    while (true)
+        local dist = Dict(g=>0 for g in goals if (g in alive));
+        local frontier = [g for g in goals if (g in alive)];
+        local policy = Dict{String, String}();
+        while (!isempty(frontier))
+            local target = popfirst!(frontier);
+            for s in setdiff(alive, keys(dist)), (a, outs) in sort(collect(graph.dict[s]))
+                if (!haskey(dist, s) && target in outs && issubset(outs, alive))
+                    dist[s], policy[s] = dist[target] + 1, a;
+                    push!(frontier, s);
+                end
+            end
+        end
+        (Set(keys(dist)) == alive) && return policy;
+        alive = Set(keys(dist));
+    end
+end
+
+@testset "ch04_ex6" begin
+    # 4-Beyond-Classical-Search/ex_6
+    local graph = slippery_vacuum_world();
+    local goals = ["A00", "B00"];
+    local start = "A11";
+    # no acyclic plan exists: a failed move could repeat forever
+    @test and_or_graph_search(GraphProblemStochastic(start, goals, graph)) === nothing;
+    local policy = strong_cyclic_plan(graph, goals);
+    @test haskey(policy, start);
+    local rng = MersenneTwister(6);
+    for _ in 1:50
+        local state, steps = start, 0;
+        while (!(state in goals) && steps < 1000)
+            state = rand(rng, graph.dict[state][policy[state]]);
+            steps = steps + 1;
+        end
+        @test state in goals;
+    end
+    # every state the plan can reach is covered by the plan or is a goal
+    local seen, frontier = Set([start]), [start];
+    while (!isempty(frontier))
+        local s = pop!(frontier);
+        (s in goals) && continue;
+        for t in graph.dict[s][policy[s]]
+            @test haskey(policy, t) || t in goals;
+            if (!(t in seen))
+                push!(seen, t);
+                push!(frontier, t);
+            end
+        end
+    end
+end
+
+# An 11 x 11 grid with a U-shaped (nonconvex) obstacle opening away from the goal.
+const u_wall = union(Set((4, y) for y in 2:8), Set((x, 2) for x in 1:4), Set((x, 8) for x in 1:4));
+const grid_goal, grid_start = (9, 5), (2, 5);
+const grid_directions = ["R"=>(1, 0), "L"=>(-1, 0), "U"=>(0, 1), "D"=>(0, -1)];
+
+free_cell(c) = (0 <= c[1] < 11) && (0 <= c[2] < 11) && !(c in u_wall);
+
+grid_neighbors(c) = Dict(d=>(c[1] + dx, c[2] + dy) for (d, (dx, dy)) in grid_directions if free_cell((c[1] + dx, c[2] + dy)));
+
+struct GridLocalProblem <: AbstractProblem
+    initial::Tuple{Int64, Int64}
+end
+
+actions(p::GridLocalProblem, s::Tuple{Int64, Int64}) = sort(collect(keys(grid_neighbors(s))));
+get_result(p::GridLocalProblem, s::Tuple{Int64, Int64}, a::String) = grid_neighbors(s)[a];
+path_cost(p::GridLocalProblem, c::Float64, s1::Tuple, a::String, s2::Tuple) = c + 1;
+value(p::GridLocalProblem, s::Tuple{Int64, Int64}) = -sqrt((s[1] - grid_goal[1])^2 + (s[2] - grid_goal[2])^2);
+
+cell_name(c) = string(c[1], ",", c[2]);
+
+@testset "ch04_ex15" begin
+    # 4-Beyond-Classical-Search/ex_15
+    # hill climbing stops at the bottom of the U
+    @test hill_climbing(GridLocalProblem(grid_start)) != grid_goal;
+    # LRTA* with the Manhattan distance escapes from it
+    local cells = [(x, y) for x in 0:10 for y in 0:10 if free_cell((x, y))];
+    local graph = Graph{String}(dict=Dict{String, Any}(cell_name(c)=>Dict(d=>cell_name(n) for (d, n) in grid_neighbors(c)) for c in cells));
+    local least_costs = Dict(cell_name(c)=>abs(c[1] - grid_goal[1]) + abs(c[2] - grid_goal[2]) for c in cells);
+    local agent = LRTAStarAgentProgram(OnlineSearchProblem(cell_name(grid_start), cell_name(grid_goal), graph, least_costs));
+    local state, steps = cell_name(grid_start), 0;
+    local action = execute(agent, state);
+    while (action !== nothing && steps < 500)
+        state = graph.dict[state][action];
+        action = execute(agent, state);
+        steps = steps + 1;
+    end
+    @test state == cell_name(grid_goal);
+end

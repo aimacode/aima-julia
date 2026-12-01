@@ -654,3 +654,178 @@ end
         @test expanded["max"] <= expanded["gaschnig"];
     end
 end
+
+# The cost of a shallowest solution, by breadth-first search, of a problem with unit step costs.
+bfs_cost(p) = (node = breadth_first_search(p); (node === nothing) ? nothing : Float64(length(solution(node))));
+
+# Coloring the nine 3x3 sub-squares one at a time, row by row, so that adjacent sub-squares differ:
+# the state is the string of the colors so far.
+struct SubSquareColoring <: AbstractProblem
+    initial::String
+end
+
+function actions(p::SubSquareColoring, s::String)
+    local k = length(s);
+    (k == 9) && return String[];
+    return [c for c in ["R", "B"] if !((k % 3 != 0) && string(s[k]) == c) && !((k >= 3) && string(s[k - 2]) == c)];
+end
+get_result(p::SubSquareColoring, s::String, a::String) = s * a;
+goal_test(p::SubSquareColoring, s::String) = (length(s) == 9);
+
+@testset "ch03_ex4" begin
+    # 3-Solving-Problems-By-Searching/ex_4
+    local p = SubSquareColoring("");
+    # all the complete colorings, by expanding the whole search tree
+    local solutions, frontier = String[], [""];
+    while (!isempty(frontier))
+        local s = popfirst!(frontier);
+        goal_test(p, s) && push!(solutions, s);
+        append!(frontier, [get_result(p, s, a) for a in actions(p, s)]);
+    end
+    @test length(solutions) == 2;
+    for s in solutions
+        @test all(s[i] != s[i + 1] for i in 1:8 if (i % 3 != 0));
+        @test all(s[i] != s[i + 3] for i in 1:6);
+    end
+    @test breadth_first_tree_search(p).state in solutions;
+end
+
+# The shortest path among polygonal obstacles: the states are the start, the goal and the vertices
+# of the polygons, and a vertex is a successor when the segment to it does not cross a polygon.
+const visibility_polygons = [[(2, 1), (4, 1), (4, 4), (2, 4)],
+                            [(5, 2), (7, 3), (6, 6)],
+                            [(1, 5), (3, 5), (3, 7), (1, 7)]];
+
+function strictly_inside(p, polygon)
+    local crosses = [(x2 - x1) * (p[2] - y1) - (y2 - y1) * (p[1] - x1)
+                    for ((x1, y1), (x2, y2)) in zip(polygon, vcat(polygon[2:end], polygon[1:1]))];
+    return all(c > 1e-9 for c in crosses) || all(c < -1e-9 for c in crosses);
+end
+
+visible(p, q) = !any(any(strictly_inside((p[1] + t * (q[1] - p[1]), p[2] + t * (q[2] - p[2])), poly) for poly in visibility_polygons)
+                    for t in (1:399) ./ 400);
+
+euclidean(p, q) = sqrt((p[1] - q[1])^2 + (p[2] - q[2])^2);
+
+struct VisibilityProblem <: AbstractProblem
+    initial::Tuple{Int64, Int64}
+    goal::Tuple{Int64, Int64}
+    vertices::Vector{Tuple{Int64, Int64}}
+end
+
+VisibilityProblem(initial, goal) = VisibilityProblem(initial, goal, vcat([initial, goal], reduce(vcat, visibility_polygons)));
+
+actions(p::VisibilityProblem, s::Tuple{Int64, Int64}) = [v for v in p.vertices if (v != s && visible(s, v))];
+get_result(p::VisibilityProblem, s::Tuple{Int64, Int64}, a::Tuple) = a;
+goal_test(p::VisibilityProblem, s::Tuple{Int64, Int64}) = (s == p.goal);
+path_cost(p::VisibilityProblem, c::Float64, s1::Tuple, a::Tuple, s2::Tuple) = c + euclidean(s1, s2);
+
+@testset "ch03_ex9" begin
+    # 3-Solving-Problems-By-Searching/ex_9
+    local p = VisibilityProblem((0, 0), (8, 7));
+    local astar = astar_search(p, h=((q, n) -> euclidean(n.state, q.goal)));
+    local ucs = uniform_cost_search(p);
+    @test astar.path_cost ≈ ucs.path_cost;
+    @test astar.path_cost > euclidean((0, 0), (8, 7));
+    local states = [n.state for n in path(astar)];
+    @test all(visible(states[k], states[k + 1]) for k in 1:(length(states) - 1));
+end
+
+# n vehicles on an n x n grid, starting on the bottom row and ending reversed on the top row; at each
+# step each vehicle moves to an adjacent square or stays, and one of them may hop over an adjacent
+# vehicle that stays put. The state is the tuple of the positions (x, y), with y = 1 at the bottom.
+struct VehiclesProblem <: AbstractProblem
+    initial::Tuple
+    goal::Tuple
+    n::Int64
+end
+
+VehiclesProblem(n::Int64) = VehiclesProblem(Tuple((i, 1) for i in 1:n), Tuple((n - i + 1, n) for i in 1:n), n);
+
+function actions(p::VehiclesProblem, s::Tuple)
+    local steps = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)];
+    local inside(q) = (1 <= q[1] <= p.n) && (1 <= q[2] <= p.n);
+    local result = Tuple[];
+    for moves in Iterators.product(fill(steps, p.n)...)
+        for hop in 0:p.n
+            local new, ok = Tuple{Int64, Int64}[], true;
+            for (i, ((x, y), (dx, dy))) in enumerate(zip(s, moves))
+                if (hop == i)
+                    # vehicle i hops over an adjacent vehicle that stays put
+                    local jumped = (x + dx, y + dy);
+                    local k = findfirst(==(jumped), s);
+                    if ((dx, dy) == (0, 0) || k === nothing || moves[k] != (0, 0))
+                        ok = false;
+                        break;
+                    end
+                    dx, dy = 2 * dx, 2 * dy;
+                end
+                push!(new, (x + dx, y + dy));
+            end
+            if (ok && all(inside, new) && length(unique(new)) == p.n)
+                push!(result, Tuple(new));
+            end
+        end
+    end
+    return unique(result);
+end
+get_result(p::VehiclesProblem, s::Tuple, a::Tuple) = a;
+goal_test(p::VehiclesProblem, s::Tuple) = (s == p.goal);
+path_cost(p::VehiclesProblem, c::Float64, s1::Tuple, a::Tuple, s2::Tuple) = c + 1;
+
+@testset "ch03_ex33" begin
+    # 3-Solving-Problems-By-Searching/ex_33
+    for n in (2, 3)
+        local p = VehiclesProblem(n);
+        # a vehicle covers at most two squares per step (when hopping), so the plain Manhattan
+        # distance is not admissible, half of it rounded up is
+        local h = (q, node) -> Float64(maximum(cld(abs(x - gx) + abs(y - gy), 2) for ((x, y), (gx, gy)) in zip(node.state, q.goal)));
+        @test astar_search(p, h=h).path_cost == bfs_cost(p);
+    end
+end
+
+# Knights on a 5 x 5 board, each moving to its own goal square; at each step any of them makes a
+# knight move or stays, and no two share a square.
+const knight_moves = [(1, 2), (2, 1), (-1, 2), (-2, 1), (1, -2), (2, -1), (-1, -2), (-2, -1)];
+
+struct KnightsProblem <: AbstractProblem
+    initial::Tuple
+    goal::Tuple
+    size::Int64
+end
+
+knight_successors(p::KnightsProblem, q) = [(q[1] + dx, q[2] + dy) for (dx, dy) in knight_moves
+                                            if (0 <= q[1] + dx < p.size && 0 <= q[2] + dy < p.size)];
+
+actions(p::KnightsProblem, s::Tuple) = [Tuple(new) for new in Iterators.product((vcat([q], knight_successors(p, q)) for q in s)...)
+                                        if (Tuple(new) != s && allunique(new))];
+get_result(p::KnightsProblem, s::Tuple, a::Tuple) = a;
+goal_test(p::KnightsProblem, s::Tuple) = (s == p.goal);
+path_cost(p::KnightsProblem, c::Float64, s1::Tuple, a::Tuple, s2::Tuple) = c + 1;
+
+# the knight-move distances of all the squares to 'target', by breadth-first search
+function knight_distances(target, size::Int64)
+    local dist, frontier = Dict(target => 0), [target];
+    while (!isempty(frontier))
+        local q = popfirst!(frontier);
+        for (dx, dy) in knight_moves
+            local r = (q[1] + dx, q[2] + dy);
+            if (0 <= r[1] < size && 0 <= r[2] < size && !haskey(dist, r))
+                dist[r] = dist[q] + 1;
+                push!(frontier, r);
+            end
+        end
+    end
+    return dist;
+end
+
+@testset "ch03_ex34" begin
+    # 3-Solving-Problems-By-Searching/ex_34
+    for (start, goal) in [(((0, 0), (1, 0)), ((4, 4), (3, 4))), (((0, 0), (4, 4)), ((4, 4), (0, 0)))]
+        local p = KnightsProblem(start, goal, 5);
+        local tables = [knight_distances(g, 5) for g in goal];
+        # the largest of the distances of the knights to their goals is admissible
+        local h = (q, node) -> Float64(maximum(t[s] for (t, s) in zip(tables, node.state)));
+        @test astar_search(p, h=h).path_cost == bfs_cost(p);
+    end
+end
