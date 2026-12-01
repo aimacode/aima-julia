@@ -196,3 +196,52 @@ end
         end
     end
 end
+
+@testset "ch10_ex16" begin
+    # 10-Classical-Planning/ex_16
+    # the successor-state axioms of HaveArrow and WumpusAlive, and a shot without the arrow
+    local axioms = "(HaveArrow1 <=> (HaveArrow0 & ~Shoot0)) & (WumpusAlive1 <=> (WumpusAlive0 & ~(Shoot0 & HaveArrow0)))";
+    local illegal = expr(string(axioms, " & ~HaveArrow0 & Shoot0 & WumpusAlive0"));
+    @test tt_entails(illegal, expr("~HaveArrow1 & WumpusAlive1"));
+    @test !tt_entails(illegal, expr("~WumpusAlive1"));
+end
+
+# one SAT call for a plan of 't_max' steps over the states S<x><t> and the actions A<x><t> of a
+# deterministic transition table, with the goal holding at some step; the plan, or nothing
+function sat_plan_disjunctive(transitions::Dict, init::String, goal::String, t_max::Int64)
+    local states = sort(collect(keys(transitions)));
+    local actions = sort(unique(a for d in values(transitions) for a in keys(d)));
+    local s(x, t) = string("S", x, t);
+    local a(x, t) = string("A", x, t);
+    local clauses = vcat([s(init, 0)], [string("~", s(x, 0)) for x in states if x != init]);
+    for t in 0:(t_max - 1)
+        push!(clauses, string("(", join([a(x, t) for x in actions], " | "), ")"));
+        append!(clauses, [string("(~", a(x, t), " | ~", a(y, t), ")") for (i, x) in enumerate(actions) for y in actions[(i + 1):end]]);
+        for x in states, act in actions
+            if (haskey(transitions[x], act))
+                push!(clauses, string("(~", s(x, t), " | ~", a(act, t), " | ", s(transitions[x][act], t + 1), ")"));
+            else
+                push!(clauses, string("(~", s(x, t), " | ~", a(act, t), ")"));
+            end
+        end
+        append!(clauses, [string("(~", s(x, t + 1), " | ~", s(y, t + 1), ")") for (i, x) in enumerate(states) for y in states[(i + 1):end]]);
+    end
+    push!(clauses, string("(", join([s(goal, t) for t in 0:t_max], " | "), ")"));
+    local model = dpll_satisfiable(expr(join(clauses, " & ")));
+    if (model == false)
+        return nothing;
+    end
+    return [first(x for x in actions if get(model, expr(a(x, t)), false) == true) for t in 0:(t_max - 1)];
+end
+
+@testset "ch10_ex18" begin
+    # 10-Classical-Planning/ex_18
+    local transitions = Dict("A"=>Dict("Left"=>"A", "Right"=>"B"), "B"=>Dict("Left"=>"A", "Right"=>"C"),
+                            "C"=>Dict("Left"=>"B", "Right"=>"C"));
+    local plan = sat_plan_disjunctive(transitions, "A", "C", 4);
+    @test plan !== nothing && length(plan) == 4;
+    local visited = accumulate((state, action) -> transitions[state][action], plan; init="A");
+    @test "C" in visited;
+    # C is two moves away, so a single step cannot reach it
+    @test sat_plan_disjunctive(transitions, "A", "C", 1) === nothing;
+end
