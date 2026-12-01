@@ -74,7 +74,7 @@ end
 Return whether the given word 'word' is of category 'cat'.
 """
 function is_category(g::Grammar, word::String, cat::String)
-    return (cat in g.categories[word]);
+    return (cat in get(g.categories, word, []));      # an unknown word has no category
 end
 
 """
@@ -202,7 +202,7 @@ end
 Return whether the given word 'word' is of category 'cat'.
 """
 function is_category(pg::ProbabilityGrammar, word::String, cat::String)
-    return (cat in map(first, pg.categories[word]));
+    return (cat in map(first, get(pg.categories, word, [])));
 end
 
 """
@@ -812,6 +812,9 @@ into a ParseTree whose leaves are the words and the subtrees.
 """
 function parse_treebank(text::String)
     local tokens::Array{String, 1} = map(String, split(replace(replace(text, "(" => " ( "), ")" => " ) ")));
+    if (length(tokens) < 3 || tokens[2] == ")")
+        error("parse_treebank(): The text holds no tree with a root!");
+    end
     local read_tree::Function = (function(i::Int64)
                                     if (tokens[i] != "(")
                                         error("parse_treebank(): A tree starts with (!");
@@ -1059,9 +1062,10 @@ function normalize_pages(pages::Dict)
     local summed_authority::Float64 = sum(collect(page.authority^2 for page in values(pages)));
     local sqrt_summed_hub::Float64 = sqrt(summed_hub);
     local sqrt_summed_authority::Float64 = sqrt(summed_authority);
+    # scores that are all 0 (pages without links) stay 0 instead of becoming 0 / 0
     for address in keys(pages)
-        pages[address].hub = pages[address].hub / sqrt_summed_hub;
-        pages[address].authority = pages[address].authority / sqrt_summed_authority;
+        (sqrt_summed_hub > 0) && (pages[address].hub = pages[address].hub / sqrt_summed_hub);
+        (sqrt_summed_authority > 0) && (pages[address].authority = pages[address].authority / sqrt_summed_authority);
     end
     return nothing;
 end

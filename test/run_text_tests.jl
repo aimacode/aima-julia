@@ -306,3 +306,20 @@ let irs = InformationRetrievalSystem()
     @test isempty(execute_query(irs, "the of a"));
     @test isempty(execute_query(irs, "cat", n=0));
 end
+
+# Viterbi segmentation: a text of unknown letters has probability 0 but is still covered, letter
+# by letter, and a single known word is its own segmentation
+let P = UnigramWordModel(["a", "b"])
+    @test viterbi_text_segmentation("xyz", P) == (["x", "y", "z"], 0.0);
+    @test viterbi_text_segmentation("a", P) == (["a"], 0.5);
+end
+
+# n-gram models of no words count nothing, and an unseen n-gram has probability 0
+@test isempty(NgramWordModel(2, String[]).dict) && isempty(NgramCharModel(2, String[]).dict);
+@test NgramWordModel(2, ["a", "b", "a", "b"])[("z", "z")] == 0.0 && NgramCharModel(2, ["ab"])[(' ', 'z')] == 0.0;
+
+# the permutation decoder of the empty text returns it, and a text of one letter decodes to one letter
+@test decode_text(PermutationCipherDecoder("the cat"), "") == "";
+let decoded = decode_text(PermutationCipherDecoder("a a a"), "q")
+    @test length(decoded) == 1 && decoded[1] in 'a':'z';
+end
