@@ -1,5 +1,7 @@
 using Test;
 
+using Random;
+
 using aima;
 
 using aima.utils;
@@ -208,8 +210,8 @@ dtl = DecisionTreeLearner(iris_dataset);
 
 @test (predict(dtl, [7.5, 4, 6, 2]) == "virginica");
 
-function test_rf_predictions(ex1_results::AbstractVector, ex2_results::AbstractVector, ex3_results::AbstractVector)
-    local rf::RandomForest = RandomForest(iris_dataset);
+function test_rf_predictions(ex1_results::AbstractVector, ex2_results::AbstractVector, ex3_results::AbstractVector, rng::AbstractRNG)
+    local rf::RandomForest = RandomForest(iris_dataset, rng=rng);
     push!(ex1_results, (predict(rf, [5, 3, 1, 0.1]) == "setosa"));
     push!(ex2_results, (predict(rf, [6, 5, 3, 1]) == "versicolor"));
     push!(ex3_results, (predict(rf, [7.5, 4, 6, 2]) == "virginica"));
@@ -222,7 +224,7 @@ virginica_results = Array{Bool, 1}();
 # Run test_rf_predictions() 1000 times.
 println("@time for i in 1:1000\n\ttest_rf_predictions(setosa_results, versicolor_results, virginica_results);\nend");
 @time for i in 1:1000
-    test_rf_predictions(setosa_results, versicolor_results, virginica_results);
+    test_rf_predictions(setosa_results, versicolor_results, virginica_results, MersenneTwister(i));
 end
 
 setosa_results_count = count((function(b::Bool)
@@ -235,14 +237,13 @@ virginica_results_count = count((function(b::Bool)
                                     return b;
                                 end), virginica_results);
 
-# lowest setosa_results_count result previously obtained was 970
-@test (setosa_results_count >= 960);
+# with one seed per forest the counts are reproducible; on blocks of 1000 seeds they range over
+# 956-974, 972-976 and 993-998, and the bounds below are about 5 standard deviations under the mean
+@test (setosa_results_count >= 935);
 
-# lowest versicolor_results_count result previously obtained was 959
-@test (versicolor_results_count >= 950);
+@test (versicolor_results_count >= 945);
 
-# lowest virginica_results_count result previously obtained was 996
-@test (virginica_results_count >= 990);
+@test (virginica_results_count >= 980);
 
 println();
 println("setosa assert count (out of 1000): ", setosa_results_count);
