@@ -894,13 +894,13 @@ end
 Return a DecisionLeafNode with the result field set to the most common output value
 in the given matrix 'examples' (using argmax_random_tie()). 
 """
-function plurality_value(dataset::DataSet, examples::AbstractMatrix)
+function plurality_value(dataset::DataSet, examples::AbstractMatrix; rng::AbstractRNG=RandomDeviceInstance)
     return DecisionLeafNode(argmax_random_tie(dataset.values[dataset.target],
                                             (function(value)
                                                 return count((function(example::AbstractVector)
                                                                 return (example[dataset.target] == value);
                                                             end), (examples[i,:] for i in 1:size(examples)[1]));
-                                            end)));
+                                            end), rng=rng));
 end
 
 """
@@ -911,28 +911,28 @@ learning algorithm (Fig. 18.5) on the given dataset 'dataset', example matrix 'e
 vector 'attributes', and parent examples 'parent_examples'.
 """
 function decision_tree_learning(dataset::DataSet, examples::AbstractMatrix, attributes::AbstractVector; parent_examples::AbstractMatrix=Array{Any, 2}(undef, 0, 0),
-                                max_depth::Union{Nothing, Int64}=nothing)
+                                max_depth::Union{Nothing, Int64}=nothing, rng::AbstractRNG=RandomDeviceInstance)
     # examples is empty
     if (size(examples)[1] == 0)
-        return plurality_value(dataset, parent_examples);
+        return plurality_value(dataset, parent_examples, rng=rng);
     # examples have the same classification
     elseif (all((example[dataset.target] == examples[1, dataset.target])
                 for example in (examples[i, :] for i in 1:size(examples)[1])))
         return DecisionLeafNode(examples[1, dataset.target]);
     # attributes is empty, or the tree reached its maximum depth
     elseif (length(attributes) == 0 || max_depth == 0)
-        return plurality_value(dataset, examples);
+        return plurality_value(dataset, examples, rng=rng);
     else
         local A::Int64 = argmax_random_tie(attributes,
                                             (function(attribute)
                                                 return information_gain(dataset, attribute, examples);
-                                            end));
+                                            end), rng=rng);
         local tree::DecisionForkNode = DecisionForkNode(A,
                                                     attribute_name=dataset.attributes_names[A],
-                                                    default_child=plurality_value(dataset, examples));
+                                                    default_child=plurality_value(dataset, examples, rng=rng));
         for (v_k, exs) in filter_examples_by_attribute(dataset, A, examples)
             local subtree::AbstractDecisionTreeNode = decision_tree_learning(dataset, exs, removeall(attributes, A), parent_examples=examples,
-                                                                            max_depth=((max_depth === nothing) ? nothing : max_depth - 1));
+                                                                            max_depth=((max_depth === nothing) ? nothing : max_depth - 1), rng=rng);
             add(tree, v_k, subtree);
         end
         return tree;
@@ -942,14 +942,15 @@ end
 struct DecisionTreeLearner <: AbstractLearner
     decision_tree::AbstractDecisionTreeNode
 
-    function DecisionTreeLearner(dataset::DataSet)
-        return new(decision_tree_learning(dataset, dataset.examples, dataset.inputs));
+    # the ties among values and attributes are broken at random by 'rng'
+    function DecisionTreeLearner(dataset::DataSet; rng::AbstractRNG=RandomDeviceInstance)
+        return new(decision_tree_learning(dataset, dataset.examples, dataset.inputs, rng=rng));
     end
 
     # The decision tree of at most 'max_depth' levels of tests, the size of the model that
     # cross_validation_wrapper() selects (section 19.4.1).
-    function DecisionTreeLearner(dataset::DataSet, max_depth::Int64)
-        return new(decision_tree_learning(dataset, dataset.examples, dataset.inputs, max_depth=max_depth));
+    function DecisionTreeLearner(dataset::DataSet, max_depth::Int64; rng::AbstractRNG=RandomDeviceInstance)
+        return new(decision_tree_learning(dataset, dataset.examples, dataset.inputs, max_depth=max_depth, rng=rng));
     end
 end
 
@@ -990,7 +991,7 @@ struct RandomForest <: AbstractLearner
                                                                                                     attributes=dataset.attributes,
                                                                                                     attributes_names=dataset.attributes_names,
                                                                                                     target=dataset.target,
-                                                                                                    inputs=feature_bagging(dataset, rng=rng)))
+                                                                                                    inputs=feature_bagging(dataset, rng=rng)), rng=rng)
                                                                         for i in 1:n);
         return new(predictors);
     end
