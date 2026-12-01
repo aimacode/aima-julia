@@ -312,3 +312,37 @@ end
 # a cycle of unit rules has no Chomsky Normal Form with the same probabilities
 @test_throws ErrorException to_cnf_grammar(ProbabilityGrammar("loop", ProbabilityRules(["S"=>"A [1]", "A"=>"B [0.5] | x [0.5]", "B"=>"A [1]"]),
                                                             ProbabilityLexicon(["A"=>"x [1]"])));
+
+# CYK: "the the" has no parse, so the start symbol spans it with probability 0
+@test get(cyk_parse(["the", "the"], aima.nlp.epsilon_probability_chomsky), ("S", 1, 2), 0.0) == 0.0;
+
+# a treebank text without a tree is an error
+@test_throws ErrorException parse_treebank("");
+@test_throws ErrorException parse_treebank("()");
+
+# HITS on a single relevant page without links: its hub and authority scores are 0, not 0 / 0
+let pages = HITS("philosophy", Dict("X"=>Page("X")), Dict("X"=>"<p>philosophy alone</p>"))
+    @test [(p.hub, p.authority) for p in values(pages)] == [(0.0, 0.0)];
+end
+
+# the chart parser: a word out of the lexicon has no category, so no parse; a single word parses
+# as its category
+@test isempty(parse_sentence(Chart(aima.nlp.epsilon_0), "zorp"));
+@test !is_category(aima.nlp.epsilon_0, "zorp", "Noun");
+@test !isempty(parse_sentence(Chart(aima.nlp.epsilon_0), "I", "NP"));
+
+# parsing as search: no words, and a single word that is not a sentence, have no parse
+for search in (astar_search_parsing, beam_search_parsing)
+    @test search(String[], aima.nlp.epsilon_0) == false && search(["stench"], aima.nlp.epsilon_0) == false;
+end
+
+# Grammar: an unknown symbol has no rewrites, and a grammar without rules leaves the start symbol
+@test isempty(rewrites_for(aima.nlp.epsilon_0, "Zorp")) && isempty(rewrites_for(aima.nlp.epsilon_probability_chomsky, "Zorp"));
+@test generate_random_sentence(Grammar("E", Rules(Pair{String, String}[]), Lexicon(Pair{String, String}[]))) == "S";
+
+# a probabilistic grammar with a word of probability 0: it is never generated, and every
+# sentence made of it has probability 0
+let g = ProbabilityGrammar("p", ProbabilityRules(["S"=>"A A [1.0]"]), ProbabilityLexicon(["A"=>"x [1.0] | y [0.0]"]))
+    @test all(generate_random_sentence(g) == ("x x", 1.0) for _ in 1:10);
+    @test cyk_parse(["y", "y"], g)[("S", 1, 2)] == 0.0;
+end

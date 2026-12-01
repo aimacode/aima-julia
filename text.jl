@@ -367,7 +367,9 @@ function viterbi_text_segmentation(text::String, P::UnigramWordModel)
 
     # Update 'words' and 'best' if a better word is found.
     for i in 1:(n + 1)
-        for j in 1:i
+        # the words ending before i are not empty: an empty word of probability 0 would end the
+        # best path where it starts, and the path could not be read back
+        for j in 1:(i - 1)
             local w::String = text[j:(i - 1)];
             local current_score::Float64 = P[w] * best[(i - length(w))];
             if (current_score >= best[i])
@@ -643,9 +645,10 @@ function score_text(pcd::PermutationCipherDecoder, code::AbstractVector)
                                         return full_code[c];
                                     end),
                                     pcd.ciphertext));
-    local log_P::Float64 = (sum((log(pcd.P_words[word] + 1e-20) for word in extract_words(text))) +
-                            sum((log(pcd.P1[c] + 0.00001) for c in text)) +
-                            sum((log(pcd.P2[bigram] + 1e-10) for bigram in bigrams(text))));
+    # a text of one letter has no bigrams, so each sum starts from 0
+    local log_P::Float64 = (sum((log(pcd.P_words[word] + 1e-20) for word in extract_words(text)), init=0.0) +
+                            sum((log(pcd.P1[c] + 0.00001) for c in text), init=0.0) +
+                            sum((log(pcd.P2[bigram] + 1e-10) for bigram in bigrams(text)), init=0.0));
     # the negated log probability: lower is better, as the search minimizes it
     return -log_P;
 end
@@ -702,6 +705,9 @@ function actions(pcdp::PermutationCipherDecoderProblem, state::AbstractVector)
     local search_list::AbstractVector = collect(character
                                                 for character in pcdp.decoder.character_domain
                                                 if (!(haskey(state_dict, character))));
+    if (isempty(search_list))
+        return [];      # every character of the ciphertext has been decoded
+    end
     local target_list::AbstractVector = collect(character
                                                 for character in lowercase_alphabet
                                                 if (!(character in values(state_dict))));
