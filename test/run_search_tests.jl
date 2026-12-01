@@ -222,6 +222,9 @@ let problem = GridProblem((1, 1), (5, 1), 5, 5, obstacles=[(3, y) for y in 1:4])
     @test astar_search(GridProblem((1, 1), (5, 5), 5, 5, obstacles=[(4, 5), (5, 4)])) === nothing;
 end
 
+# [Figure 4.9] moving left from state 2 (agent on the right, both squares dirty) reaches state 1
+@test get_result(GraphProblemStochastic("State_2", ["State_7", "State_8"], aima.vacuum_world), "State_2", "Left") == ["State_1"];
+
 # [Figure 4.11] the conditional plan of the erratic vacuum world reaches a goal from every outcome
 let problem = GraphProblemStochastic("State_1", ["State_7", "State_8"], aima.vacuum_world)
     local run_plan;

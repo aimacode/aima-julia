@@ -2427,7 +2427,7 @@ goal_test(problem::GraphProblemStochastic, state::String) = (state in problem.go
 # The erratic vacuum world (Fig. 4.9)
 vacuum_world = Graph{String}(dict=Dict{String, Any}(
                         "State_1"=>Dict("Suck"=>["State_7", "State_5"], "Right"=>["State_2"]),
-                        "State_2"=>Dict("Suck"=>["State_8", "State_4"], "Left"=>["State_2"]),
+                        "State_2"=>Dict("Suck"=>["State_8", "State_4"], "Left"=>["State_1"]),
                         "State_3"=>Dict("Suck"=>["State_7"], "Right"=>["State_4"]),
                         "State_4"=>Dict("Suck"=>["State_4", "State_2"], "Left"=>["State_3"]),
                         "State_5"=>Dict("Suck"=>["State_5", "State_1"], "Right"=>["State_6"]),
