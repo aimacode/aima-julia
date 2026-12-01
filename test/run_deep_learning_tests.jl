@@ -121,3 +121,41 @@ end
 let rnn = SimpleRNNLearner(([[[0.0]], [[1.0]]], [0.0, 1.0]), hidden_size=2, epochs=0, rng=MersenneTwister(1))
     @test predict(rnn, []) == 0.5;
 end
+
+# a network with no layer above the inputs is the identity, and a dense layer of zero weights gives
+# the activation of 0 whatever the input
+@test forward!(InputLayer(3), [1.0, 2.0, 3.0]) == [1.0, 2.0, 3.0];
+let layer = DenseLayer(3, 2, rng=MersenneTwister(1))
+    layer.weights = zeros(2, 3);
+    @test forward!(layer, [5.0, -1.0, 2.0]) == [0.5, 0.5];
+end
+
+# the optimizers on a data set of a single example of class 2 (of 2): the loss of the example falls,
+# and the trained network predicts its class
+let ds = DataSet(examples=[0.3 0.8 2], attributes=[1, 2, 3], target=3)
+    ds.values[3] = [1, 2];
+    for optimizer in (stochastic_gradient_descent, adam), seed in 1:3
+        local net = AbstractLayer[InputLayer(2), DenseLayer(2, 2, rng=MersenneTwister(seed))];
+        local inputs, targets = init_examples(ds.examples, ds.inputs, ds.target, 2);
+        local before = last(back_propagation(inputs, targets, net, mean_squared_error_loss));
+        optimizer(ds, net, mean_squared_error_loss, epochs=200, l_rate=0.1, rng=MersenneTwister(seed));
+        @test last(back_propagation(inputs, targets, net, mean_squared_error_loss)) < before;
+        local learner = DeepPerceptronLearner(ds, epochs=300, l_rate=0.5, batch_size=1, optimizer=optimizer, rng=MersenneTwister(seed));
+        train!(learner);
+        @test predict(learner, [0.3, 0.8]) == 2;
+    end
+end
+
+# a recurrent network on sequences of a single element separates the two classes
+let rnn = SimpleRNNLearner(([[[0.0]], [[1.0]]], [0.0, 1.0]), hidden_size=2, epochs=300, l_rate=0.5, rng=MersenneTwister(1))
+    @test predict(rnn, [[1.0]]) > 0.5 > predict(rnn, [[0.0]]);
+end
+
+# an autoencoder of a single input reconstructs it, and with 0 epochs keeps the weights drawn for it
+let x = [1.0, -2.0, 0.5]
+    local al = AutoencoderLearner([x], 2, epochs=500, l_rate=0.05, batch_size=1, rng=MersenneTwister(3));
+    @test reconstruction_error(al, [x]) < 1e-3;
+    local untrained = AutoencoderLearner([x], 2, epochs=0, rng=MersenneTwister(3));
+    local rng = MersenneTwister(3);
+    @test untrained.net[2].weights == DenseLayer(3, 2, rng=rng).weights && untrained.net[3].weights == DenseLayer(2, 3, rng=rng).weights;
+end

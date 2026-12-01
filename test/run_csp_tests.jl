@@ -357,7 +357,7 @@ let problem = CSP(["A", "B", "C", "D"], CSPDict(Dict("A"=>[1, 2, 3], "B"=>[1], "
     @test sat_up(to_do) == first(p for p in to_do if length(p[2].scope) == 2);
 end
 
-# [Section 6.2.5] splitting a domain of one value leaves it whole in one half, and no values in both
+# splitting a domain of one value leaves it whole in one half, and no values in both
 let (d1, d2) = partition_domain(Set([5]))
     @test union(d1, d2) == Set([5]) && isempty(intersect(d1, d2));
 end
