@@ -247,7 +247,7 @@ end
         local allowed = Dict{Tuple{String, String}, Set{Tuple{Int64, Int64}}}();
         for (i, a) in enumerate(vars), b in vars[(i + 1):end]
             if (rand(rng) < 0.5)
-                local pairs = Set((x, y) for x in 1:4 for y in 1:4 if rand(rng) < 0.6);
+                local pairs = Set((x, y) for x in 1:4 for y in 1:4 if rand(rng) < 0.3);
                 allowed[(a, b)] = pairs;
                 allowed[(b, a)] = Set((y, x) for (x, y) in pairs);
             end

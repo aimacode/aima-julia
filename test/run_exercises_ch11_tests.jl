@@ -93,7 +93,7 @@ belief(worlds) = join(sort(unique(worlds)), ",");
 
 medication_step(world::String, action::String) = (action == "Test") ? world : medication_worlds[world][action];
 
-struct MedicationProblem <: AbstractProblem
+struct MedicationProblem <: aima.utils.AbstractProblem
     initial::String
     sensing::Bool
 end
