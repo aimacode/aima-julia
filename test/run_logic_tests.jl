@@ -2,6 +2,8 @@ using Test;
 
 using aima;
 
+using Random;
+
 #The following logic tests are from the aima-python doctests
 
 x = Expression("x");
@@ -658,3 +660,51 @@ let env = WumpusEnvironment(dimrow=2, wumpus=(2, 2), gold=(1, 1), pits=[]),
     @test is_done(env) && explorer.alive && any(x -> x isa Gold, explorer.holding);
     @test explorer.performance == 1000 - 2;
 end
+
+# [Section 7.7.3] the literals that wumpus_entailed_literals() gives are those that a SAT solver
+# proves from the atemporal physics of a 3 x 3 cave and the same percepts
+let n = 3, rng = MersenneTwister(7)
+    local squares = [(x, y) for x in 1:n for y in 1:n];
+    local axioms = Expression[aima.logic_or([wumpus(s...) for s in squares])];
+    append!(axioms, [Expression("|", aima.logic_not(wumpus(a...)), aima.logic_not(wumpus(b...))) for a in squares for b in squares if a < b]);
+    for s in squares
+        push!(axioms, aima.logic_equiv(breeze(s...), aima.logic_or([pit(m...) for m in wumpus_neighbours(s, n)])));
+        push!(axioms, aima.logic_equiv(stench(s...), aima.logic_or([wumpus(m...) for m in wumpus_neighbours(s, n)])));
+    end
+    for trial in 1:2
+        local pits = Set(s for s in squares[2:end] if rand(rng) < 0.3);
+        local w = squares[2 + floor(Int64, rand(rng) * (length(squares) - 1))];
+        local literals = Dict{Expression, Bool}(pit(1, 1)=>false, wumpus(1, 1)=>false);
+        for s in squares[sortperm([rand(rng) for s in squares])][1:3]
+            literals[breeze(s...)] = any(m in pits for m in wumpus_neighbours(s, n));
+            literals[stench(s...)] = w in wumpus_neighbours(s, n);
+        end
+        local kb = vcat(axioms, [v ? l : aima.logic_not(l) for (l, v) in literals]);
+        local entailed = wumpus_entailed_literals(n, literals);
+        for s in squares, q in (pit(s...), wumpus(s...))
+            if (cdcl_satisfiable(associate("&", Tuple(vcat(kb, aima.logic_not(q))))) === false)
+                @test get(entailed, q, nothing) === true;
+            elseif (cdcl_satisfiable(associate("&", Tuple(vcat(kb, q)))) === false)
+                @test get(entailed, q, nothing) === false;
+            else
+                @test !haskey(entailed, q);
+            end
+        end
+    end
+end
+
+# the 1-CNF wumpus agent: nothing in [1, 1] makes [2, 1] and [1, 2] safe, and the breeze in [2, 1]
+# gives P(3, 1) | P(2, 2), which a 1-CNF belief state loses unless it keeps B(2, 1)
+let agent = OneCNFWumpusAgentProgram(4)
+    @test execute(agent, String[]) == "Forward";
+    @test agent.location == (2, 1) && aima.safe(agent, (1, 2));
+    execute(agent, ["Breeze"]);
+    @test !haskey(agent.belief, pit(3, 1)) && !haskey(agent.belief, pit(2, 2));
+    agent = OneCNFWumpusAgentProgram(4, extra_symbols=true);
+    execute(agent, String[]);
+    execute(agent, ["Breeze"]);
+    @test agent.belief[breeze(2, 1)] === true;
+end
+
+# inconsistent literals: a breeze with no pit possible around it
+@test_throws ArgumentError wumpus_models(2, Dict(breeze(1, 1)=>true, pit(1, 2)=>false, pit(2, 1)=>false));

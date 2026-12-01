@@ -463,3 +463,66 @@ end
     @test tt_entails(Expression("&", axioms, E("~S0 & A0")), E("~S1"));
     @test !pl_resolution(kb, E("S1"));
 end
+
+# a wumpus world of 4 x 4 squares drawn from 'rng': a pit in each square but [1, 1] with
+# probability 0.2, the wumpus and the gold in squares other than [1, 1]
+function random_wumpus_world(rng::AbstractRNG)
+    local squares = [(x, y) for x in 1:4 for y in 1:4 if ((x, y) != (1, 1))];
+    local pits = [s for s in squares if (rand(rng) < 0.2)];
+    local w = squares[1 + floor(Int64, rand(rng) * length(squares))];
+    local g = squares[1 + floor(Int64, rand(rng) * length(squares))];
+    return WumpusEnvironment(pits=pits, wumpus=w, gold=g);
+end
+
+# what the whole history of percepts entails: the literals of every perceived square
+function full_kb(agent::OneCNFWumpusAgentProgram)
+    local literals = Dict{Expression, Bool}();
+    for (square, (b, s)) in agent.observations
+        merge!(literals, Dict(breeze(square...)=>b, stench(square...)=>s, pit(square...)=>false, wumpus(square...)=>false));
+    end
+    return wumpus_entailed_literals(4, literals);
+end
+
+@testset "ch07_ex35" begin
+    # 7-Logical-Agents/ex_35
+    # the world of Fig. 7.2: [2, 1] is breezy and [1, 2] is not, so only the full KB knows P(3, 1)
+    local beliefs = Dict{Bool, Dict{Expression, Bool}}();
+    for extra in (false, true)
+        local agent = OneCNFWumpusAgentProgram(4, extra_symbols=extra);
+        local env, explorer = WumpusEnvironment(), Explorer(agent);
+        add_object(env, explorer);
+        for _ in 1:50
+            Set(keys(agent.observations)) == Set([(1, 1), (2, 1), (1, 2)]) && break;
+            aima.step(env);
+        end
+        beliefs[extra] = agent.belief;
+        @test full_kb(agent)[pit(3, 1)] === true && full_kb(agent)[wumpus(1, 3)] === true;
+    end
+    @test !haskey(beliefs[false], pit(3, 1)) && beliefs[false][wumpus(1, 3)] === true;
+    @test beliefs[true][pit(3, 1)] === true;
+    # on random worlds the 1-CNF belief state is sound, and with B and S it is complete
+    local unsafe_entries = Dict(false=>0, true=>0);
+    local sound, complete = true, true;
+    for seed in 1:40, extra in (false, true)
+        local agent = OneCNFWumpusAgentProgram(4, extra_symbols=extra);
+        local env, explorer = random_wumpus_world(MersenneTwister(seed)), Explorer(agent);
+        add_object(env, explorer);
+        for _ in 1:200
+            is_done(env) && break;
+            local known, before = full_kb(agent), explorer.location;
+            aima.step(env);
+            local square = explorer.location;
+            if (square != before && (get(known, pit(square...), false) || get(known, wumpus(square...), false)))
+                unsafe_entries[extra] += 1;
+            end
+            explorer.alive || break;
+            local full = full_kb(agent);
+            local belief = Dict(k=>v for (k, v) in agent.belief if (k.operator in ("P", "W")));
+            sound = sound && all(get(full, k, nothing) === v for (k, v) in belief);
+            complete = complete && (!extra || belief == full);
+        end
+    end
+    @test sound && complete;
+    # only the agent without the extra symbols walks into squares the full KB proves unsafe
+    @test unsafe_entries[true] == 0 < unsafe_entries[false];
+end
