@@ -174,3 +174,43 @@ let game = TicTacToeGame()
     @test linear_evaluation_player(weights, tic_tac_toe_features)(game, state) in actions(game, state);
     @test linear_evaluation(game, weights, tic_tac_toe_features, aima.result(game, game.initial, (1, 1))) isa Float64;
 end
+
+# a one-step chain from A (reward -0.04) to the terminal T (reward 1), undiscounted: after one trial
+# the ADP agents know the utility of A exactly, direct utility estimation finds the reward-to-go,
+# and the exploratory agent takes the only action
+let mdp = MDP2("A", Set(["go"]), Set(["T"]), Dict("A"=>Dict("go"=>[(1.0, "T")])), reward=Dict("A"=>-0.04, "T"=>1.0), gamma=1.0),
+    pi = Dict("A"=>"go", "T"=>nothing)
+    local adp = PassiveADPAgentProgram(pi, mdp);
+    run_single_trial(adp, mdp, rng=MersenneTwister(1));
+    @test adp.U["A"] ≈ 0.96 && adp.U["T"] == 1.0;
+    local due = PassiveDUEAgentProgram(pi, mdp);
+    run_single_trial(due, mdp, rng=MersenneTwister(1));
+    @test estimate_U(due) == Dict("A"=>0.96, "T"=>1.0);
+    local eadp = ExploratoryADPAgentProgram(mdp);
+    @test execute(eadp, ("A", -0.04)) == "go";
+    run_single_trial(eadp, mdp, rng=MersenneTwister(1));
+    @test eadp.U["T"] == 1.0;
+end
+
+# direct utility estimation with no trial estimates nothing
+@test isempty(estimate_U(PassiveDUEAgentProgram(Dict(), MDP2("A", Set(["go"]), Set(["T"]), Dict("A"=>Dict("go"=>[(1.0, "T")]))))));
+
+# without discount (gamma = 0) the utility learned by TD is the reward of the state alone
+let mdp = MDP2("A", Set(["go"]), Set(["T"]), Dict("A"=>Dict("go"=>[(1.0, "T")])), reward=Dict("A"=>-0.04, "T"=>1.0)),
+    td = PassiveTDAgentProgram(Dict("A"=>"go", "T"=>nothing), mdp)
+    td.gamma = 0.0;
+    for seed in 1:5
+        run_single_trial(td, mdp, rng=MersenneTwister(seed));
+    end
+    @test td.U["A"] ≈ -0.04 && td.U["T"] == 1.0;
+end
+
+# Q-learning and SARSA: while no action has been tried, the exploration function makes every action
+# worth R_plus, and the tie goes to the first action in the order of the actions
+let mdp = MDP2("A", Set(["left", "right"]), Set(["T"]), Dict("A"=>Dict("left"=>[(1.0, "T")], "right"=>[(1.0, "T")])),
+                reward=Dict("A"=>0.0, "T"=>1.0))
+    local q = QLearningAgentProgram(mdp, 5, 2.0);
+    @test execute(q, ("A", 0.0)) == first(collect(aima.actions(q, "A")));
+    local sarsa = SARSALearningAgentProgram(mdp, 5, 2.0);
+    @test execute(sarsa, ("A", 0.0)) == first(collect(aima.actions(sarsa.q, "A")));
+end

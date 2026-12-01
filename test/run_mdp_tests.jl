@@ -193,3 +193,35 @@ let pomdp = POMDP(["0", "1", "2"],
     @test pomdp_lookahead(pomdp, [0.9, 0.1], 0) == pomdp_lookahead(pomdp, [0.9, 0.1], 1) == "0";
     @test pomdp_lookahead(pomdp, [0.5, 0.5], 0) == "2";
 end
+
+# a square of reward 0 is a state like the others (only nothing marks an obstacle), and where every
+# reward is 0 every utility is 0
+let env = GridMarkovDecisionProcess((1, 1), Set([(1, 2)]), Array{Union{Nothing, Float64}, 2}([0.0 1.0]), gamma=0.9)
+    @test (1, 1) in env.states && (1, 2) in env.states;
+    @test value_iteration(env, epsilon=1e-9)[(1, 1)] > 0;
+end
+let mdp = MDP2("A", Set(["go"]), Set(["T"]), Dict("A"=>Dict("go"=>[(1.0, "B")]), "B"=>Dict("go"=>[(1.0, "T")])))
+    @test all(v == 0 for v in values(value_iteration(mdp)));
+end
+
+# [Figure 17.6] a chain of transitions of probability 1: the utilities are the discounted rewards
+# along the chain, and an outcome of probability 0 adds nothing
+let mdp = MDP2("A", Set(["go"]), Set(["T"]), Dict("A"=>Dict("go"=>[(1.0, "B"), (0.0, "A")]), "B"=>Dict("go"=>[(1.0, "T")])),
+                reward=Dict("A"=>-1.0, "B"=>-1.0, "T"=>10.0), gamma=0.5)
+    local U = value_iteration(mdp, epsilon=1e-9);
+    @test U["T"] ≈ 10.0 && U["B"] ≈ -1.0 + 0.5 * 10.0 && U["A"] ≈ -1.0 + 0.5 * (-1.0 + 0.5 * 10.0);
+    @test optimal_policy(mdp, U) == Dict("A"=>"go", "B"=>"go", "T"=>nothing);
+    # policy evaluation gives the terminal state its reward
+    @test policy_evaluation(Dict("A"=>"go", "B"=>"go", "T"=>nothing), Dict("A"=>0.0, "B"=>0.0, "T"=>0.0), mdp)["T"] == 10.0;
+end
+
+# an MDP without states: value iteration and policy evaluation give no utilities
+let mdp = MDP2("A", Set(["go"]), Set{String}(), Dict())
+    @test isempty(mdp.states) && isempty(value_iteration(mdp));
+    @test isempty(policy_evaluation(Dict(), Dict(), mdp));
+end
+
+# a dynamic decision network with a single action takes it at every depth
+let pomdp = POMDP(["stay"], [[[0.9 0.1; 0.2 0.8]]], [[[0.7 0.3; 0.4 0.6]]], [[1.0, -1.0]], ["s", "t"], gamma=0.9)
+    @test all(pomdp_lookahead(pomdp, [0.5, 0.5], d) == "stay" for d in 0:3);
+end
