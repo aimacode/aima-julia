@@ -1636,7 +1636,8 @@ Return the hidden Markov model learned from the boolean observations by the Baum
 (section 20.3.3), the EM algorithm that starts from the parameters of 'hmm' and alternates a
 scaled forward-backward pass, which computes the smoothed marginals of the states and of the
 transitions (E-step), with the re-estimation of the prior, transition and sensor models from
-the expected counts (M-step).
+the expected counts (M-step). A single observation has no transition to count, so the transition
+model is kept, and no observations leave the whole model unchanged.
 """
 function baum_welch(hmm::HiddenMarkovModel, observations::AbstractVector; iterations::Int64=100)
     local A::Matrix{Float64} = permutedims(reduce(hcat, hmm.transition_model));
@@ -1645,6 +1646,10 @@ function baum_welch(hmm::HiddenMarkovModel, observations::AbstractVector; iterat
     local sensor::Matrix{Float64} = permutedims(reduce(hcat, hmm.sensor_model));
     local obs = collect(Bool, observations);
     local n, t_max = length(prior), length(obs);
+    if (t_max == 0)
+        # no observations give no expected counts: the model is left as it is
+        return HiddenMarkovModel([A[i, :] for i in 1:n], [sensor[1, :], sensor[2, :]], prior);
+    end
     for _ in 1:iterations
         local B = permutedims(reduce(hcat, [e ? sensor[1, :] : sensor[2, :] for e in obs]));
         # E-step: the scaled forward (alpha) and backward (beta) messages
@@ -1671,7 +1676,10 @@ function baum_welch(hmm::HiddenMarkovModel, observations::AbstractVector; iterat
         end
         # M-step: re-estimate the parameters from the expected counts
         prior = gamma[1, :];
-        A = dropdims(sum(xi, dims=1), dims=1) ./ vec(sum(gamma[1:(t_max - 1), :], dims=1));
+        if (t_max > 1)
+            # a single observation has no transition, so the transition model is kept
+            A = dropdims(sum(xi, dims=1), dims=1) ./ vec(sum(gamma[1:(t_max - 1), :], dims=1));
+        end
         local p_true = vec(sum(gamma[obs, :], dims=1)) ./ vec(sum(gamma, dims=1));
         sensor = permutedims(hcat(p_true, 1 .- p_true));
     end

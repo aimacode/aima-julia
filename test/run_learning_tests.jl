@@ -516,7 +516,8 @@ let ds = DataSet(examples=[1 0 1; 1 0 0], attributes=[1, 2, 3], target=3)
     @test length(empty_list) == 1 && empty_list[1][1]([0, 0]) && empty_list[1][2] == false;
     local single = decision_list_learning(ds, Set([ds.examples[1, :]]));
     @test length(single) == 2 && single[1][2] == 1;
-    @test_throws ErrorException decision_list_learning(ds, Set(ds.examples[i, :] for i in 1:2));
+    @test decision_list_learning(ds, Set(ds.examples[i, :] for i in 1:2)) === nothing;
+    @test DecisionListLearner(ds).decision_list === nothing;
 end
 
 # [Figure 19.25] AdaBoost of a single hypothesis without errors: its weight is log((1 - e) / e) with the
@@ -530,24 +531,34 @@ let restaurant = RestaurantDataSet()
     @test AdaBoostLearner(restaurant, DecisionTreeLearner, 3, rng=MersenneTwister(2)).z == ab2.z;
 end
 
-# the regression, perceptron and logistic learners after 0 epochs keep their initial weights in [-0.5, 0.5]
-let ds = DataSet(examples=[1.0 2.0; 2.0 4.0], attributes=[1, 2], target=2)
+# the regression and logistic learners after 0 epochs keep the weights of their initial draw, while
+# one epoch moves them
+let ds = DataSet(examples=[1.0 2.0; 2.0 4.0], attributes=[1, 2], target=2),
+    draw(seed) = (rng = MersenneTwister(seed); [-0.5 + rand(rng) for _ in 1:2])
     local lrl = LinearRegressionLearner(ds, epochs=0, rng=MersenneTwister(1));
-    @test all(-0.5 .<= lrl.weights .<= 0.5);
+    @test lrl.weights == draw(1) && LinearRegressionLearner(ds, epochs=1, rng=MersenneTwister(1)).weights != draw(1);
     @test predict(lrl, [3.0]) ≈ lrl.weights[1] + 3 * lrl.weights[2];
     local lll = LogisticLinearLearner(ds, epochs=0, rng=MersenneTwister(1));
-    @test 0 < predict(lll, [3.0]) < 1;
+    @test lll.weights == draw(1) && LogisticLinearLearner(ds, epochs=1, rng=MersenneTwister(1)).weights != draw(1);
+    @test predict(lll, [3.0]) ≈ 1 / (1 + exp(-(lll.weights[1] + 3 * lll.weights[2])));
 end
 
 let iris = DataSet(name="iris", examples="./aima-data/iris.csv")
     classes_to_numbers(iris, nothing);
+    # with 0 epochs the weights are those drawn, unit by unit, from the generator
     local pl = PerceptronLearner(iris, epochs=0, rng=MersenneTwister(1));
-    @test all(all(-0.5 .<= u.weights .<= 0.5) for u in pl.network[end]);
+    local rng = MersenneTwister(1);
+    local drawn = [random_weights(-0.5, 0.5, length(u.weights), rng=rng) for layer in neural_network(4, Int64[], 3) for u in layer];
+    @test [u.weights for layer in pl.network for u in layer] == drawn;
     @test predict(PerceptronLearner(iris, epochs=5, rng=MersenneTwister(3)), [5, 3, 1, 0.1]) ==
             predict(PerceptronLearner(iris, epochs=5, rng=MersenneTwister(3)), [5, 3, 1, 0.1]);
-    # back-propagation with 0 epochs only draws the weights
+    # back-propagation with 0 epochs only draws the weights, and one epoch changes them
     local network = back_propagation_learning!(iris, neural_network(4, [2], 3), 0.1, 0, rng=MersenneTwister(1));
-    @test all(all(-0.5 .<= u.weights .<= 0.5) for layer in network[2:end] for u in layer);
+    rng = MersenneTwister(1);
+    drawn = [random_weights(-0.5, 0.5, length(u.weights), rng=rng) for layer in neural_network(4, [2], 3) for u in layer];
+    @test [u.weights for layer in network for u in layer] == drawn;
+    local trained = back_propagation_learning!(iris, neural_network(4, [2], 3), 0.1, 1, rng=MersenneTwister(1));
+    @test [u.weights for layer in trained for u in layer] != drawn;
 end
 
 # the nearest neighbor of a training example is itself, and k = n gives the plurality value
@@ -580,6 +591,12 @@ let restaurant = RestaurantDataSet()
     local curve = learning_curve(DecisionTreeLearner, restaurant, trials=1, sizes=[11], rng=MersenneTwister(1));
     @test curve[1][1] == 11 && curve[1][2] in (0.0, 1.0);
 end
+# the single example left out has the class of all the others, so it is classified right on every seed
+let ds = DataSet(examples=[0 1 1; 1 0 1; 1 1 1; 0 0 1; 1 0 1], attributes=[1, 2, 3], target=3)
+    for seed in 1:5
+        @test learning_curve(DecisionTreeLearner, ds, trials=1, sizes=[4], rng=MersenneTwister(seed)) == [(4, 1.0)];
+    end
+end
 
 # a single predictor is the weighted majority
 @test weighted_majority([ConstantLearner("A")], [0.1])([1]) == "A";
@@ -593,6 +610,10 @@ end
 let ds = DataSet(examples=Any[1 "y"; 2 "y"], attributes=[1, 2], target=2)
     @test predict(NaiveBayesLearner(ds, continuous=false), [1]) == "y";
     @test predict(NaiveBayesLearner(ds, continuous=false), [3]) == "y";
+end
+# a value never seen says nothing about the class, so the prior decides, whichever class is listed first
+for examples in (Any[1 "a"; 1 "a"; 2 "b"], Any[2 "b"; 1 "a"; 1 "a"])
+    @test predict(NaiveBayesLearner(DataSet(examples=examples, attributes=[1, 2], target=2), continuous=false), [3]) == "a";
 end
 
 # EM with a single component fits the sample mean (and the frequencies) with weight 1
@@ -612,4 +633,112 @@ end
 let cpd = CountingProbabilityDistribution(["a", "a"], default=1)
     @test cpd["b"] == 1 / 4 && cpd["a"] == 3 / 4;
     @test isempty(top(CountingProbabilityDistribution(), 3));
+end
+
+# [Figure 19.5] PLURALITY-VALUE breaks a tie at random: over several seeds both classes come out,
+# and nothing else
+let ds = DataSet(examples=[1 0 0; 0 1 1], attributes=[1, 2, 3], target=3)
+    @test Set(plurality_value(ds, ds.examples, rng=MersenneTwister(seed)).result for seed in 1:30) == Set([0, 1]);
+end
+
+# [Figure 19.8] when the validation errors of all the sizes tie, model selection keeps the first size
+struct SizeLearner <: aima.AbstractLearner
+    size::Int64
+end
+SizeLearner(ds::DataSet, size::Int64) = SizeLearner(size);
+aima.predict(l::SizeLearner, example::AbstractVector) = 1;
+let ds = DataSet(examples=[0 1 1; 1 0 0; 1 1 1; 0 0 0], attributes=[1, 2, 3], target=3)
+    @test cross_validation_wrapper(SizeLearner, ds, k=2, rng=MersenneTwister(1)).size == 1;
+end
+
+# [Figure 19.11] DECISION-LIST-LEARNING and the learners trained on a single example predict its class
+let ds = DataSet(examples=Any[7 "C"], attributes=[1, 2], target=2)
+    @test predict(NearestNeighborLearner(ds), [100]) == "C";
+    @test predict(NaiveBayesLearner(ds, continuous=false), [7]) == "C";
+    @test predict(DecisionTreeLearner(ds), [100]) == "C";
+    @test all(predict(RandomForest(ds, n=3, rng=MersenneTwister(seed)), [7]) == "C" for seed in 1:5);
+end
+
+# [Section 19.6] linear regression fits a single example exactly, logistic regression moves towards
+# its class, and a perceptron of a single class predicts it
+let one = DataSet(examples=[1.0 3.0], attributes=[1, 2], target=2), positive = DataSet(examples=[2.0 1.0], attributes=[1, 2], target=2)
+    for seed in 1:5
+        @test isapprox(predict(LinearRegressionLearner(one, learning_rate=0.1, epochs=2000, rng=MersenneTwister(seed)), [1.0]), 3.0, atol=1e-6);
+        @test predict(LogisticLinearLearner(positive, learning_rate=1.0, epochs=2000, rng=MersenneTwister(seed)), [2.0]) > 0.95;
+    end
+    local single_class = DataSet(examples=[5.0 3.0 2; 4.0 3.5 2], attributes=[1, 2, 3], target=3);
+    classes_to_numbers(single_class, nothing);
+    @test predict(PerceptronLearner(single_class, epochs=50, rng=MersenneTwister(1)), [5.0, 3.0]) == 1;
+    @test predict(PerceptronLearner(DataSet(examples=[5.0 3.0 1], attributes=[1, 2, 3], target=3), epochs=50, rng=MersenneTwister(1)), [5.0, 3.0]) == 1;
+end
+
+# [Section 19.7.1] a tie of the k nearest neighbors goes to the first example of the data set
+@test predict(NearestNeighborLearner(DataSet(examples=Any[0 "A"; 2 "B"], attributes=[1, 2], target=2), 2), [1]) == "A";
+@test predict(NearestNeighborLearner(DataSet(examples=Any[2 "B"; 0 "A"], attributes=[1, 2], target=2), 2), [1]) == "B";
+
+# ensembles and weighted majorities break their ties by the first answer
+let restaurant = RestaurantDataSet()
+    @test weighted_majority([ConstantLearner("A"), ConstantLearner("B")], [0.5, 0.5])([1]) == "A";
+    @test weighted_majority([ConstantLearner("B"), ConstantLearner("A")], [0.5, 0.5])([1]) == "B";
+    @test weighted_mode(["x", "y", "y", "x"], [1, 1, 1, 1]) == "x";
+end
+
+# a support vector regression of a single example predicts its target there
+@test predict(fit!(SVR(), reshape([2.0], 1, 1), [5.0]), reshape([2.0], 1, 1)) ≈ [5.0];
+
+# a single item is replicated with any weight
+@test weighted_replicate(["A"], [3], 4) == ["A", "A", "A", "A"];
+
+# naive Bayes: an attribute value seen only with the other class has probability 0 for this one
+# (no smoothing beyond the values of the domain), so the evidence decides against the prior
+let ds = DataSet(examples=Any[1 "y"; 1 "y"; 2 "n"], attributes=[1, 2], target=2)
+    @test predict(NaiveBayesLearner(ds, continuous=false), [2]) == "n" && predict(NaiveBayesLearner(ds, continuous=false), [1]) == "y";
+end
+
+# Gaussian naive Bayes: a class of a single example, a single class
+let ds = DataSet(examples=[1.0 0; 3.0 1], attributes=[1, 2], target=2)
+    @test predict(NaiveBayesLearner(ds), [3.0]) == 1 && predict(NaiveBayesLearner(ds), [1.0]) == 0;
+    @test predict(NaiveBayesLearner(DataSet(examples=[1.0 0; 1.4 0], attributes=[1, 2], target=2)), [9.2]) == 0;
+    @test predict(NaiveBayesLearner(DataSet(examples=[1.0 0], attributes=[1, 2], target=2)), [5.0]) == 0;
+end
+
+# [Section 20.3] EM with no iterations returns its starting point: uniform weights, the means at data
+# points, the initial probabilities given
+let model = gaussian_mixture_em([1.0 2.0; 3.0 4.0; 5.0 0.0], 2, max_iterations=0, rng=MersenneTwister(1))
+    @test model["weights"] == [0.5, 0.5];
+    @test all(any(model["means"][i, :] == row for row in eachrow([1.0 2.0; 3.0 4.0; 5.0 0.0])) for i in 1:2);
+end
+@test naive_bayes_em([1 0; 1 1; 0 1; 1 1], 2, max_iterations=0, initial_probabilities=[0.3 0.6; 0.8 0.1])["probabilities"] == [0.3 0.6; 0.8 0.1];
+
+# Baum-Welch: no observations leave the model as it is, and a single observation has
+# no transition, so only the prior and the sensor model are learned
+let hmm = HiddenMarkovModel([[0.7, 0.3], [0.3, 0.7]], [[0.9, 0.2], [0.1, 0.8]])
+    local same = baum_welch(hmm, Bool[]);
+    @test same.transition_model == hmm.transition_model && same.sensor_model == hmm.sensor_model && same.prior == hmm.prior;
+    local one = baum_welch(hmm, [true], iterations=1);
+    @test one.transition_model == hmm.transition_model && one.prior ≈ [0.45, 0.1] ./ 0.55 && one.sensor_model[1] == [1.0, 1.0];
+end
+
+# back-propagation on a single example learns it
+let ds = DataSet(examples=[1.0 0.0 1], attributes=[1, 2, 3], target=3)
+    for seed in 1:3
+        local network = back_propagation_learning!(ds, neural_network(2, [2], 1), 0.5, 500, rng=MersenneTwister(seed));
+        local output = network[end][1];
+        for (u, v) in zip(network[1], [1.0, 0.0])
+            u.value = v;
+        end
+        for layer in network[2:end], u in layer
+            u.value = u.activation(sum(i.value * w for (i, w) in zip(u.inputs, u.weights)));
+        end
+        @test output.value > 0.9;
+    end
+end
+
+# a data set without examples has empty domains, and the counts of a single observation give it
+# probability 1 and every other value 0
+let ds = DataSet(examples=zeros(Int64, 0, 3), attributes=[1, 2, 3], target=3)
+    @test size(ds.examples, 1) == 0 && all(isempty, ds.values);
+end
+let cpd = CountingProbabilityDistribution(["a"])
+    @test cpd["a"] == 1.0 && cpd["b"] == 0.0;
 end

@@ -635,29 +635,22 @@ function normalize_probability_distribution(d::AbstractVector)
     return collect((i / total) for i in d);
 end
 
-function mode_reverse_isless(p1::Tuple, p2::Tuple)
-    return (p1[2] > p2[2]);
-end
+"""
+    mode(v)
 
+Return the most common value of 'v'; a tie goes to the value that occurs first, so that the
+result does not depend on the order in which a Set holds the values.
+"""
 function mode(v::AbstractVector)
-    local sorted::AbstractVector = sort!(collect((i, count(j->(j == i), v)) for i in Set(v)),
-                                        lt=mode_reverse_isless);
-    if (length(sorted) == 0)
+    if (length(v) == 0)
         error("mode(): There is no mode for an empty array!");
-    else
-        return getindex(getindex(sorted, 1), 1);
     end
+    local values::AbstractVector = unique(v);
+    local counts::AbstractVector = [count(j->(j == i), v) for i in values];
+    return values[argmax(counts)];
 end
 
-function mode(iter::Base.Generator)
-    local sorted::AbstractVector = sort!(collect((i, count(j->(j == i), iter)) for i in Set(iter)),
-                                        lt=mode_reverse_isless);
-    if (length(sorted) == 0)
-        error("mode(): There is no mode for an empty array!");
-    else
-        return getindex(getindex(sorted, 1), 1);
-    end
-end
+mode(iter::Base.Generator) = mode(collect(iter));
 
 """
     sigmoid(x::Number)

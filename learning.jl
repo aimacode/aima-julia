@@ -351,13 +351,16 @@ function split_values_by_classes(ds::DataSet)
 end
 
 function find_means_and_deviations(ds::DataSet)
-    # the means and deviations of each class are indexed by the input attributes
+    # the means and deviations of each class are indexed by the input attributes; the sample
+    # deviation of a single example is undefined, so a class of one example takes the deviation
+    # of the attribute over all the examples (1 if there is a single example in all)
     local means::Dict = Dict();
     local deviations::Dict = Dict();
+    local spread = Dict(a => ((size(ds.examples, 1) > 1) ? std(Float64.(ds.examples[:, a])) : 1.0) for a in ds.inputs);
     for target_name in ds.values[ds.target]
         local examples = ds.examples[ds.examples[:, ds.target] .== target_name, :];
         means[target_name] = Dict(a => mean(Float64.(examples[:, a])) for a in ds.inputs);
-        deviations[target_name] = Dict(a => std(Float64.(examples[:, a])) for a in ds.inputs);
+        deviations[target_name] = Dict(a => ((size(examples, 1) > 1) ? std(Float64.(examples[:, a])) : spread[a]) for a in ds.inputs);
     end
     return means, deviations;
 end
@@ -608,11 +611,15 @@ mutable struct NaiveBayesDiscreteModel <: AbstractNaiveBayesModel
 end
 
 function predict(nbdm::NaiveBayesDiscreteModel, example::AbstractVector)
+    # a value outside the domain of its attribute was never counted for any class, so it says
+    # nothing about the class and its attribute is left out instead of zeroing every product
+    local known = [attribute for attribute in nbdm.dataset.inputs
+                    if (example[attribute] in nbdm.dataset.values[attribute])];
     return argmax(nbdm.target_values,
                     (function(target_value)
                         return (nbdm.target_distribution[target_value] *
-                                prod(nbdm.attributes_distributions[(target_value, attribute)][example[attribute]]
-                                    for attribute in nbdm.dataset.inputs));
+                                prod((nbdm.attributes_distributions[(target_value, attribute)][example[attribute]]
+                                    for attribute in known), init=1.0));
                     end));
 end
 
@@ -1036,7 +1043,8 @@ end
     decision_list_learning(ds::DataSet, examples::Set)
 
 Return an array of (test::Function, outcome) tuples by using the decision list learning
-algorithm (Fig. 18.11) on the given dataset 'ds' and a set of examples 'examples'.
+algorithm (Fig. 18.11) on the given dataset 'ds' and a set of examples 'examples', or 'nothing'
+(failure) when no test matches a nonempty subset of the examples that agree on the outcome.
 """
 function decision_list_learning(ds::DataSet, examples::Set)
     if (length(examples) == 0)
@@ -1046,13 +1054,14 @@ function decision_list_learning(ds::DataSet, examples::Set)
     end
     t, output, examples_t = find_test_outcomes_from_examples(ds, examples);
     if (typeof(t) <: Nothing)
-        error("decision_list_learning(): Could not find valid test 't'!");
+        return nothing;
     end
-    return vcat(Any[(t, output)], decision_list_learning(ds, setdiff(examples, examples_t)));
+    local rest = decision_list_learning(ds, setdiff(examples, examples_t));
+    return (rest === nothing) ? nothing : vcat(Any[(t, output)], rest);
 end
 
 struct DecisionListLearner <: AbstractLearner
-    decision_list::AbstractVector
+    decision_list::Union{Nothing, AbstractVector}     # nothing when the learning failed
 
     function DecisionListLearner(dataset::DataSet)
         return new(decision_list_learning(dataset, Set(dataset.examples[i, :]
@@ -1061,6 +1070,9 @@ struct DecisionListLearner <: AbstractLearner
 end
 
 function predict(dll::DecisionListLearner, examples::AbstractVector)
+    if (dll.decision_list === nothing)
+        error("predict(): no decision list is consistent with the training examples!");
+    end
     for (test, outcome) in dll.decision_list
         if (test(examples))
             return outcome;
@@ -1401,45 +1413,18 @@ end
     weighted_mode(values::String, weights::AbstractVector)
     weighted_mode(values::AbstractVector, weights::AbstractVector)
 
-Return the value from 'values' with the largest cumulative weight.
+Return the value from 'values' with the largest cumulative weight; a tie goes to the value that
+occurs first.
 """
 function weighted_mode(values::String, weights::AbstractVector)
-    local values_array::AbstractVector = map(String, collect([c] for c in map(Char, Vector{UInt8}(values))));
-    local weight_values::Dict = Dict();
-    for (value, weight) in zip(values_array, weights)
-        if (haskey(weight_values, value))
-            weight_values[value] = weight_values[value] + weight;
-        else
-            weight_values[value] = weight;
-        end
-    end
-    return reduce((function(t1::Pair, t2::Pair)
-                        if (t1[2] < t2[2])
-                            return t2;
-                        else
-                            return t1;
-                        end
-                    end),
-                    weight_values)[1];
+    return weighted_mode(map(String, collect([c] for c in map(Char, Vector{UInt8}(values)))), weights);
 end
 
 function weighted_mode(values::AbstractVector, weights::AbstractVector)
-    local weight_values::Dict = Dict();
-    for (value, weight) in zip(values, weights)
-        if (haskey(weight_values, value))
-            weight_values[value] = weight_values[value] + weight;
-        else
-            weight_values[value] = weight;
-        end
-    end
-    return reduce((function(t1::Pair, t2::Pair)
-                        if (t1[2] < t2[2])
-                            return t2;
-                        else
-                            return t1;
-                        end
-                    end),
-                    weight_values)[1];
+    # a tie goes to the value that occurs first in 'values'
+    local distinct::AbstractVector = unique(values);
+    local totals::AbstractVector = [sum(w for (v, w) in zip(values, weights) if (v == d)) for d in distinct];
+    return distinct[argmax(totals)];
 end
 
 """
