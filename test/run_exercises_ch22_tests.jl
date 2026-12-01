@@ -1,5 +1,7 @@
 using Test;
 
+using Random;
+
 using aima;
 
 # Tests of the exercises of chapter 22 (Natural Language Processing), 3rd edition.
@@ -64,4 +66,25 @@ end
         local passage = authors[a][start:min(start + 999, end)];
         @test score(models[a], passage) > score(models[3 - a], passage);
     end
+end
+
+# 22-Natural-Language-Processing/ex_5
+@testset "ch22_ex5" begin
+    local spam_words = ["free", "money", "win", "offer", "click", "cash"];
+    local ham_words = ["meeting", "report", "lunch", "project", "tomorrow", "notes"];
+    local rng = MersenneTwister(5);
+    # a message has 3 words of its own vocabulary and 1 of the other
+    message(vocabulary, other) = Set(vcat(shuffle(rng, vocabulary)[1:3], [rand(rng, other)]));
+    local data = vcat([(message(spam_words, ham_words), "spam") for _ in 1:30],
+                    [(message(ham_words, spam_words), "ham") for _ in 1:20]);
+    local features = vcat(spam_words, ham_words);
+    encode(msg) = Any[Int64(w in msg) for w in features];
+    local train, test = data[1:2:end], data[2:2:end];
+    local examples = permutedims(hcat([vcat(encode(m), [label]) for (m, label) in train]...));
+    local nb = NaiveBayesLearner(DataSet(examples=examples, attributes=collect(1:13), target=13), continuous=false);
+    local accuracy = sum(predict(nb, encode(m)) == label for (m, label) in test) / length(test);
+    local labels = [label for (_, label) in train];
+    local majority = (count(==("spam"), labels) >= count(==("ham"), labels)) ? "spam" : "ham";
+    local baseline = sum(label == majority for (_, label) in test) / length(test);
+    @test accuracy > baseline;
 end

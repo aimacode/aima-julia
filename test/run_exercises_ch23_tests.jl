@@ -107,3 +107,206 @@ end
     # much better than a random order, right once in 6
     @test recovered / length(phrases) > 2 / 6;
 end
+
+# the probability that 'start' generates the words, for a PCFG given as a Dict lhs => [(rhs, p)]
+# whose symbols without rules are words, and whose right-hand sides may be empty; the spans are
+# 0-based fence posts, so that the span (i, j) covers the words i + 1 to j
+function inside_probability(rules::Dict, start::String, sentence::AbstractVector)
+    local nullable = Set{String}();
+    while (true)
+        local new = Set(lhs for (lhs, alts) in rules for (rhs, _) in alts if all(s in nullable for s in rhs));
+        issubset(new, nullable) && break;
+        union!(nullable, new);
+    end
+    local inside_memo = Dict{Tuple{String, Int64, Int64}, Float64}();
+    local sequence_memo = Dict{Tuple{Vector{String}, Int64, Int64}, Float64}();
+    local inside, sequence;
+    inside = function(symbol, i, j)
+        haskey(inside_memo, (symbol, i, j)) && return inside_memo[(symbol, i, j)];
+        local p = !haskey(rules, symbol) ? ((j == i + 1 && sentence[i + 1] == symbol) ? 1.0 : 0.0) :
+                                            sum((q * sequence(rhs, i, j) for (rhs, q) in rules[symbol]), init=0.0);
+        inside_memo[(symbol, i, j)] = p;
+        return p;
+    end
+    sequence = function(rhs, i, j)
+        isempty(rhs) && return (i == j) ? 1.0 : 0.0;
+        haskey(sequence_memo, (rhs, i, j)) && return sequence_memo[(rhs, i, j)];
+        local total = 0.0;
+        for k in i:j
+            (k == i && !(rhs[1] in nullable)) && continue;
+            (k == j && !all(s in nullable for s in rhs[2:end])) && continue;
+            local first = inside(rhs[1], i, k);
+            if (first != 0)
+                total = total + first * sequence(rhs[2:end], k, j);
+            end
+        end
+        sequence_memo[(rhs, i, j)] = total;
+        return total;
+    end
+    return inside(start, 0, length(sentence));
+end
+
+# the rules of the lines "p: LHS -> a b c" as a Dict lhs => [(rhs, p)]
+function pcfg(text::String)
+    local rules = Dict{String, Vector{Tuple{Vector{String}, Float64}}}();
+    for line in split(strip(text), "\n")
+        local p, rule = split(line, ":");
+        local lhs, rhs = split(rule, "->");
+        push!(get!(rules, String(strip(lhs)), Tuple{Vector{String}, Float64}[]), (map(String, split(rhs)), parse(Float64, p)));
+    end
+    return rules;
+end
+
+# the same grammar for the chart parser: a word in a rule becomes a category of its own
+function chart_grammar(rules::Dict)
+    local lexicon, syntax = Dict{String, Vector{String}}(), Dict{String, Vector{Vector{String}}}();
+    for (lhs, alts) in rules, (rhs, _) in alts
+        if (length(rhs) == 1 && !haskey(rules, rhs[1]))
+            push!(get!(lexicon, lhs, String[]), rhs[1]);
+        else
+            local new = String[];
+            for s in rhs
+                if (!haskey(rules, s))
+                    lexicon["W_" * s] = [s];
+                    s = "W_" * s;
+                end
+                push!(new, s);
+            end
+            push!(get!(syntax, lhs, Vector{String}[]), new);
+        end
+    end
+    return Grammar("test", syntax, lexicon);
+end
+
+parses(g::Grammar, phrase::String, category::String) = !isempty(parse_sentence(Chart(g), map(String, split(phrase)), category));
+
+# 23-Natural-Language-For-Communication/ex_2
+@testset "ch23_ex2" begin
+    local prior = Dict('A'=>0.6, 'B'=>0.4);
+    local A = Dict('A'=>Dict('A'=>0.7, 'B'=>0.3), 'B'=>Dict('A'=>0.2, 'B'=>0.8));
+    local O = Dict('A'=>Dict("x"=>0.9, "y"=>0.1), 'B'=>Dict("x"=>0.3, "y"=>0.7));
+    # S -> N_s with the prior; N_s -> w N_t emits w and moves to t; N_s -> w emits the last word
+    local rules = Dict{String, Vector{Tuple{Vector{String}, Float64}}}("S"=>[(["N_$s"], prior[s]) for s in "AB"]);
+    for s in "AB"
+        rules["N_$s"] = vcat([([w, "N_$t"], O[s][w] * A[s][t]) for w in ("x", "y") for t in "AB"],
+                            [([w], O[s][w]) for w in ("x", "y")]);
+    end
+    for n in 1:4, sentence in Iterators.product(fill(("x", "y"), n)...)
+        local f = [prior['A'] * O['A'][sentence[1]], prior['B'] * O['B'][sentence[1]]];
+        for w in sentence[2:end]
+            f = [sum(f[i] * A[s][t] for (i, s) in enumerate("AB")) * O[t][w] for t in "AB"];
+        end
+        @test inside_probability(rules, "S", collect(sentence)) ≈ sum(f);
+    end
+end
+
+const VP_PCFG = """
+0.1: VP -> Verb
+0.2: VP -> Copula Adjective
+0.5: VP -> Verb the Noun
+0.2: VP -> VP Adverb
+0.5: Verb -> is
+0.5: Verb -> shoots
+0.8: Copula -> is
+0.2: Copula -> seems
+0.5: Adjective -> unwell
+0.5: Adjective -> well
+0.5: Adverb -> well
+0.5: Adverb -> badly
+0.6: Noun -> duck
+0.4: Noun -> well
+""";
+
+# 23-Natural-Language-For-Communication/ex_3
+@testset "ch23_ex3" begin
+    local rules = pcfg(VP_PCFG);
+    local g = chart_grammar(rules);
+    for phrase in ["shoots the duck well well well", "seems the well well", "shoots the unwell well badly",
+                    "is well", "is well well", "seems unwell badly"]
+        @test (inside_probability(rules, "VP", split(phrase)) > 0) == parses(g, phrase, "VP");
+    end
+    @test inside_probability(rules, "VP", split("shoots the duck well well well")) > 0;
+    @test inside_probability(rules, "VP", split("seems the well well")) == 0;
+    @test inside_probability(rules, "VP", split("shoots the unwell well badly")) == 0;
+    # "is well" is a Copula Adjective, or a Verb Adverb
+    local is_well = 0.2 * 0.8 * 0.5 + 0.2 * (0.1 * 0.5) * 0.5;
+    @test inside_probability(rules, "VP", split("is well well")) ≈ 0.2 * is_well * 0.5;
+end
+
+const NP_PCFG = """
+0.6: NP -> Det AdjString Noun
+0.4: NP -> Det NounNounCompound
+0.5: AdjString -> Adj AdjString
+0.5: AdjString ->
+1.0: NounNounCompound -> Noun Noun
+0.8: Det -> the
+0.2: Det -> a
+0.5: Adj -> small
+0.5: Adj -> green
+0.6: Noun -> village
+0.4: Noun -> green
+""";
+
+# 23-Natural-Language-For-Communication/ex_4
+@testset "ch23_ex4" begin
+    local rules = pcfg(NP_PCFG);
+    local g = chart_grammar(rules);
+    for (phrase, possible) in [("a small green village", true), ("a green green green", true),
+                                ("a small village green", false), ("the green green", true)]
+        @test (inside_probability(rules, "NP", split(phrase)) > 0) == possible;
+        @test parses(g, phrase, "NP") == possible;
+    end
+    local adjective_noun = 0.6 * 0.8 * (0.5 * 0.5 * 0.5) * 0.4;
+    local compound = 0.4 * 0.8 * 1.0 * 0.4 * 0.4;
+    @test inside_probability(rules, "NP", split("the green green")) ≈ adjective_noun + compound;
+    # AdjString can repeat, so arbitrarily long noun phrases have a nonzero probability
+    @test inside_probability(rules, "NP", vcat(["the"], fill("small", 8), ["village"])) > 0;
+end
+
+# 23-Natural-Language-For-Communication/ex_12
+@testset "ch23_ex12" begin
+    local g = Grammar("agreement",
+                    Rules(["S"=>"NPplain VPplain | NP3 VP3", "NPplain"=>"PronounPlain",
+                            "NP3"=>"PronounThird | Article Noun", "VPplain"=>"VerbPlain NP | VerbPlain",
+                            "VP3"=>"VerbThird NP | VerbThird", "NP"=>"PronounObject | Article Noun"]),
+                    Lexicon(["PronounPlain"=>"I | you | we | they", "PronounThird"=>"he | she | it",
+                            "PronounObject"=>"me | you | him | her | it | us | them",
+                            "Article"=>"the | a", "Noun"=>"wumpus | pit", "VerbPlain"=>"smell | shoot",
+                            "VerbThird"=>"smells | shoots"]));
+    @test parses(g, "I smell the wumpus", "S") && parses(g, "it smells the pit", "S");
+    @test !parses(g, "I smells the wumpus", "S") && !parses(g, "it smell the pit", "S");
+end
+
+# the language a^n b^n c^n with the augmented grammar S(n) -> A(n) B(n) C(n), X(1) -> x,
+# X(SUCCESSOR(n)) -> x X(n): X(n) covers exactly n copies of x
+function anbncn(s::String)
+    run(x, t, n) = (length(t) >= n) && (t[1:n] == x^n);
+    return any(3 * n == length(s) && run("a", s, n) && run("b", s[(n + 1):end], n) && run("c", s[(2 * n + 1):end], n)
+                for n in 1:length(s));
+end
+
+# 23-Natural-Language-For-Communication/ex_14
+@testset "ch23_ex14" begin
+    for n in 1:5
+        @test anbncn("a"^n * "b"^n * "c"^n);
+        @test !anbncn("a"^n * "b"^(n + 1) * "c"^(n - 1));
+        @test !anbncn("a"^n * "c"^n * "b"^n);
+    end
+    # every other string of the same length is rejected
+    for n in 1:3
+        @test all(anbncn(join(t)) == (join(t) == "a"^n * "b"^n * "c"^n) for t in Iterators.product(fill("abc", 3 * n)...));
+    end
+end
+
+# 23-Natural-Language-For-Communication/ex_15
+@testset "ch23_ex15" begin
+    local g = Grammar("E1 agreement",
+                    Rules(["NP"=>"NounPlural | ArticleAny NounPlural | ArticleSg NounSg | AnSg NounSgVowel",
+                            "S"=>"NP Verb"]),
+                    Lexicon(["NounSg"=>"wumpus | pit", "NounSgVowel"=>"agent", "NounPlural"=>"agents | wumpuses | pits",
+                            "ArticleAny"=>"the", "ArticleSg"=>"a | the", "AnSg"=>"an", "Verb"=>"stinks"]));
+    for (phrase, ok) in [("agents", true), ("an agent", true), ("agent", false), ("an agents", false),
+                        ("a pit", true), ("the agents", true)]
+        @test parses(g, phrase, "NP") == ok;
+    end
+end
