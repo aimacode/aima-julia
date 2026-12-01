@@ -341,11 +341,9 @@ end
 
 function split_values_by_classes(ds::DataSet)
     local buckets::Dict = Dict();
-    local target_names::AbstractVector = ds.values[ds.target];
-
     for example in (ds.examples[i, :] for i in 1:size(ds.examples)[1])
-        local item::AbstractVector = collect(attribute for attribute in example
-                                            if (!(attribute in target_names)));
+        # remove the target from the item
+        local item::AbstractVector = collect(value for (i, value) in enumerate(example) if (i != ds.target));
         push!(get!(buckets, example[ds.target], []), item);
     end
 
@@ -353,24 +351,13 @@ function split_values_by_classes(ds::DataSet)
 end
 
 function find_means_and_deviations(ds::DataSet)
-    local target_names::AbstractVector = ds.values[ds.target];
-    local feature_numbers::Int64 = length(ds.inputs);
-    local item_buckets::Dict = split_values_by_classes(ds);
+    # the means and deviations of each class are indexed by the input attributes
     local means::Dict = Dict();
     local deviations::Dict = Dict();
-    local key_initial_value::AbstractVector = collect(0.0 for i in 1:feature_numbers);
-
-    for target_name in target_names
-        local features = collect(Array{Float64, 1}() for i in 1:feature_numbers);
-        for item in item_buckets[target_name]
-            for i in 1:feature_numbers
-                push!(features[i], item[i]);
-            end
-        end
-        for i in 1:feature_numbers
-            get!(means, target_name, copy(key_initial_value))[i] = mean(features[i]);
-            get!(deviations, target_name, copy(key_initial_value))[i] = std(features[i]);
-        end
+    for target_name in ds.values[ds.target]
+        local examples = ds.examples[ds.examples[:, ds.target] .== target_name, :];
+        means[target_name] = Dict(a => mean(Float64.(examples[:, a])) for a in ds.inputs);
+        deviations[target_name] = Dict(a => std(Float64.(examples[:, a])) for a in ds.inputs);
     end
     return means, deviations;
 end

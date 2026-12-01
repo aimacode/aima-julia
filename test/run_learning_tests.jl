@@ -81,6 +81,19 @@ means_dict, deviations_dict = find_means_and_deviations(iris_dataset);
 
 @test (deviations_dict["virginica"][1] ≈ 0.6358795932744321);
 
+# the inputs are not 1:n: means and deviations are indexed by attribute
+let ds = DataSet(examples=Any["A" 1 10; "A" 3 30; "B" 5 50; "B" 9 90], attributes=[1, 2, 3], target=1, inputs=[2, 3])
+    means, deviations = find_means_and_deviations(ds);
+    @test (means["A"][2] == 2) && (means["A"][3] == 20);
+    @test (means["B"][2] == 7) && (means["B"][3] == 70);
+    @test (deviations["B"][3] ≈ 10 * deviations["B"][2]);
+end
+
+# only the target is removed, not the values equal to a class name
+let buckets = split_values_by_classes(DataSet(examples=[0 1 1; 1 0 0], attributes=[1, 2, 3], target=3))
+    @test (buckets[1] == [[0, 1]]) && (buckets[0] == [[1, 0]]);
+end
+
 cpd = CountingProbabilityDistribution();
 
 for i in 1:10000
