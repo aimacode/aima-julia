@@ -109,5 +109,34 @@ end
 let (initial, transition) = letter_bigram_model(["a"])
     @test isempty(generate_markov_letters(MersenneTwister(207), 0, initial, transition));
     @test initial == Dict('a'=>1.0) && isempty(transition);
-    @test all(isequal('a'), generate_markov_letters(MersenneTwister(208), 10, initial, transition));
+    # with lambda = 10 a draw of no letters has probability e^-10, so the seeds below give some
+    for seed in 208:227
+        local letters = generate_markov_letters(MersenneTwister(seed), 10, initial, transition);
+        @test !isempty(letters) && all(isequal('a'), letters);
+    end
+end
+
+# OUPM: a single citation cites one of the papers
+for seed in 1:10
+    local (researchers, papers, citations) = generate_citation_world(MersenneTwister(seed), n_citations=1);
+    @test isempty(papers) || (length(citations) == 1 && any(citations[1].cited_paper === p for p in papers));
+end
+
+# NET-VISA: with a single station every detection is made there
+for seed in 1:5
+    local (events, detections) = generate_seismic_world(MersenneTwister(seed), [(10.0, 20.0)], T=36000.0);
+    @test !isempty(detections) && all(d.station == 1 for d in detections);
+end
+
+# RADAR: an aircraft detected with probability 1 gives a blip at every step of its track, with
+# probability 0 it gives none, and an exit probability of 1 ends every track after one step
+for seed in 1:5
+    local (aircraft, blips) = generate_radar_world(MersenneTwister(seed), 20, aircraft_rate=0.5, false_alarm_rate=0.0,
+                                                    detection_prob=(x -> 1.0));
+    @test !isempty(aircraft) && length(blips) == sum(length(a.track) for a in aircraft);
+    local (unseen, none) = generate_radar_world(MersenneTwister(seed), 20, aircraft_rate=0.5, false_alarm_rate=0.0,
+                                                detection_prob=(x -> 0.0));
+    @test !isempty(unseen) && isempty(none);
+    local (brief, _) = generate_radar_world(MersenneTwister(seed), 20, aircraft_rate=0.5, exit_prob=1.0);
+    @test !isempty(brief) && all(length(a.track) == 1 for a in brief);
 end
