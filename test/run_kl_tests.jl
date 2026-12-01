@@ -321,3 +321,21 @@ end
 let (clause, covered) = new_clause(small_family, ([Dict([map(expr, ("x", "Anne")), map(expr, ("y", "Peter"))])], []), expr("Parent(x, y)"))
     @test (clause[1] == expr("Parent(x, y)") && isempty(clause[2]) && length(covered) == 1);
 end
+
+# a single example: a positive one that the hypothesis covers keeps it, a negative one
+# that it covers specializes it until it is excluded
+@test (current_best_learning([Dict([("Pizza", "Yes"), ("Soda", "No"), ("GOAL", true)])], [Dict([Pair("Pizza", "Yes")])]) ==
+        [Dict([Pair("Pizza", "Yes")])]);
+let negative = Dict([("Pizza", "No"), ("Soda", "No"), ("GOAL", false)])
+    local h = current_best_learning([negative], [Dict([Pair("Pizza", "No")])]);
+    @test (!(h === nothing) && !guess_example_value(negative, h));
+end
+
+# the version space of no examples is empty here, since the hypotheses are built from
+# the attribute values of the examples, and contradictory examples leave no hypothesis
+@test (isempty(version_space_learning([])));
+@test (isempty(version_space_learning([Dict([("Pizza", "Yes"), ("GOAL", true)]), Dict([("Pizza", "Yes"), ("GOAL", false)])])));
+
+# examples that all have the same goal are determined by no attribute
+@test (minimal_consistent_determination([Dict([("Pizza", "Yes"), ("Soda", "No"), ("GOAL", false)]),
+                                        Dict([("Pizza", "No"), ("Soda", "Yes"), ("GOAL", false)])], Set(["Pizza", "Soda"])) == Set());

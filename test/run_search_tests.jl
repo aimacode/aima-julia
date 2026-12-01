@@ -514,7 +514,7 @@ let erratic = GraphProblemStochastic("State_1", ["State_7", "State_8"], aima.vac
     @test Set(get_result(erratic, "State_1", "Suck")) == Set(["State_5", "State_7"]);
 end
 
-# [Figure 4.22] the two ends of the one-dimensional state space have a single move
+# the two ends of the one-dimensional state space have a single move
 let problem = GraphProblem("State_1", "State_6", aima.one_dim_state_space)
     @test actions(problem, "State_1") == ["Right"] && actions(problem, "State_6") == ["Left"];
     @test sort(actions(problem, "State_3")) == ["Left", "Right"];
