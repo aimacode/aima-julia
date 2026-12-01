@@ -97,6 +97,22 @@ let rng = MersenneTwister(1), sarsa_agent = SARSALearningAgentProgram(aima.seque
     @test sarsa_agent.Q[((1, 2), (-1, 0))] <= 0.5;
 end
 
+# after a terminal state the next trial starts from scratch: every trial takes at least one action
+# from the initial state instead of ending at once, and the value of each terminal state is its reward
+for agent_type in (QLearningAgentProgram, SARSALearningAgentProgram)
+    local rng = MersenneTwister(1);
+    local env = aima.sequential_decision_environment;
+    local agent = agent_type(env, 5, 2, alpha=(n -> 60 / (59 + n)));
+    local from_initial() = sum(get(agent.N_sa, (env.initial, a), 0) for a in env.actions);
+    for i in 1:20
+        local before = from_initial();
+        run_single_trial(agent, env, rng=rng);
+        run_single_trial(agent, env, rng=rng);
+        @test from_initial() >= before + 2;
+    end
+    @test all(agent.Q[(t, nothing)] == reward(env, t) for t in env.terminal_states);
+end
+
 # [Section 22.3.1] the exploratory ADP agent learns the 4x3 world: it tries every action enough times,
 # and then the utilities of the states on the optimal path from (1, 1) approach those of value iteration
 # (the states off that path are seldom visited), and from (3, 3) it heads to the +1 in (3, 4)
