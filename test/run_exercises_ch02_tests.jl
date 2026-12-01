@@ -120,3 +120,147 @@ end
     local _, reflex_history = vacuum_history(ReflexVacuumAgent, "Clean", "Clean", aima.loc_A, T);
     @test book_score(reflex_history, move_cost=1) == 2 * T - T;
 end
+
+# The two-dimensional vacuum world of unknown geography: a room of the given size inside a border
+# of walls, with inner walls and dirt.
+function walled_room(width::Int64, height::Int64, inner_walls, dirt)
+    local env = VacuumEnvironment();
+    empty!(env.objects);
+    empty!(env.agents);
+    env.width, env.height = width, height;
+    add_walls(env);
+    for loc in inner_walls
+        add_object(env, Wall(), location=loc);
+    end
+    for loc in dirt
+        add_object(env, Dirt(), location=loc);
+    end
+    return env;
+end
+
+# the squares reachable from 'start' without crossing a wall
+function reachable(env, start)
+    local seen, frontier = Set([start]), [start];
+    while (!isempty(frontier))
+        local x, y = pop!(frontier);
+        for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1))
+            if (!(n in seen) && !some_objects_at(env, n, Wall))
+                push!(seen, n);
+                push!(frontier, n);
+            end
+        end
+    end
+    return seen;
+end
+
+# an agent program given by a function of the percept (status, bump)
+struct PerceptFunctionProgram <: AgentProgram
+    f::Function
+end
+
+aima.execute(p::PerceptFunctionProgram, percept::Tuple{Any, Any}) = p.f(percept);
+
+# Place an agent facing east at 'loc', run the environment for 'steps' steps and return the
+# set of the squares it visited.
+function run_and_track(env, agent, loc, steps::Int64)
+    agent.heading = (1, 0);
+    add_object(env, agent, location=loc);
+    local visited = Set([loc]);
+    for _ in 1:steps
+        aima.step(env);
+        push!(visited, agent.location);
+    end
+    return visited;
+end
+
+deterministic_reflex(percept) = (percept[1] == "Dirty") ? "Suck" : ((percept[2] == "Bump") ? "TurnRight" : "Forward");
+
+randomized_reflex(rng::AbstractRNG) =
+    percept -> (percept[1] == "Dirty") ? "Suck" : rand(rng, ["Forward", "Forward", "TurnLeft", "TurnRight"]);
+
+const room_layouts = [(6, 6, [], [(2, 2), (3, 3), (1, 4)]),
+                    (7, 5, [(3, 1), (3, 2)], [(4, 1), (2, 3), (5, 3)]),
+                    (8, 6, [(2, 2), (3, 2), (5, 3), (5, 4)], [(4, 3), (6, 1), (1, 4)])];
+
+@testset "ch02_ex14" begin
+    # 2-Intelligent-Agent/ex_14
+    local rng = MersenneTwister(14);
+    for (width, height, walls, dirt) in room_layouts
+        local env = walled_room(width, height, walls, dirt);
+        run_and_track(env, Agent(PerceptFunctionProgram(randomized_reflex(rng))), (1, 1), 3000);
+        @test !any(some_objects_at(env, d, Dirt) for d in dirt);
+    end
+    # the deterministic reflex agent only follows the walls of an empty room, so it never
+    # cleans the dirt in the middle
+    local env = walled_room(6, 6, [], [(2, 2)]);
+    local visited = run_and_track(env, Agent(PerceptFunctionProgram(deterministic_reflex)), (1, 1), 1000);
+    @test some_objects_at(env, (2, 2), Dirt);
+    @test !((2, 2) in visited);
+end
+
+# A reflex agent with state that uses only the dirt and bump percepts: it keeps its position
+# relative to the start by dead reckoning and explores depth first, backtracking along its path.
+function bump_only_explorer()
+    local headings = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+    local pos, heading = (0, 0), (1, 0);
+    local visited, blocked = Set([(0, 0)]), Set{Tuple{Int64, Int64}}();
+    local path, plan = Tuple{Int64, Int64}[], String[];
+    local pending = nothing;
+    local go = function(direction, backtracking)
+        # the left turns (TurnLeft turns by +1 in the list of headings) to face the direction
+        local d = mod(findfirst(==(direction), headings) - findfirst(==(heading), headings), 4);
+        plan = vcat((d == 3) ? ["TurnRight"] : fill("TurnLeft", d), ["Forward"]);
+        pending = (direction, backtracking);
+    end
+    local program;
+    program = function(percept)
+        local status, bump = percept;
+        (status == "Dirty") && return "Suck";
+        if (!isempty(plan))
+            local action = popfirst!(plan);
+            if (action == "TurnLeft")
+                heading = aima.utils.turn_heading(heading, 1);
+            elseif (action == "TurnRight")
+                heading = aima.utils.turn_heading(heading, -1);
+            end
+            return action;
+        end
+        if (pending !== nothing)
+            local direction, backtracking = pending;
+            pending = nothing;
+            local target = (pos[1] + direction[1], pos[2] + direction[2]);
+            if (bump == "Bump")
+                push!(blocked, target);
+            else
+                backtracking || push!(path, pos);
+                pos = target;
+                push!(visited, target);
+            end
+        end
+        for direction in headings
+            local n = (pos[1] + direction[1], pos[2] + direction[2]);
+            if (!(n in visited) && !(n in blocked))
+                go(direction, false);
+                return program(percept);
+            end
+        end
+        isempty(path) && return "NoOp";
+        local back = pop!(path);
+        go((back[1] - pos[1], back[2] - pos[2]), true);
+        return program(percept);
+    end
+    return program;
+end
+
+@testset "ch02_ex15" begin
+    # 2-Intelligent-Agent/ex_15
+    for (width, height, walls, dirt) in room_layouts
+        local env = walled_room(width, height, walls, dirt);
+        local cells = reachable(env, (1, 1));
+        # every reachable square is entered, every wall bumped and every square left at most a
+        # few times, each move needing at most 3 turns
+        local visited = run_and_track(env, Agent(PerceptFunctionProgram(bump_only_explorer())), (1, 1), 16 * length(cells));
+        @test visited == cells;
+        @test !any(some_objects_at(env, d, Dirt) for d in dirt);
+    end
+end

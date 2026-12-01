@@ -349,3 +349,52 @@ end
         @test expectiminimax(1, transformed) == move;
     end
 end
+
+# Star1-style alpha-beta for trees with chance nodes: a chance node is cut off as soon as the
+# outcomes seen so far, with the rest at the bounds [low, high] of the leaves, decide the comparison
+# with alpha or beta; 'counter' counts the leaves evaluated.
+function star_alpha_beta(g::ChanceTreeGame, s::Int64, alpha::Float64, beta::Float64, low::Float64, high::Float64, counter::Ref{Int64})
+    if (haskey(g.leaves, s))
+        counter[] = counter[] + 1;
+        return g.leaves[s];
+    elseif (haskey(g.outcomes, s))
+        local done, rest = 0.0, 1.0;
+        for (c, p) in g.outcomes[s]
+            rest = rest - p;
+            done = done + p * star_alpha_beta(g, c, -Inf, Inf, low, high, counter);
+            (done + rest * high <= alpha) && return done + rest * high;
+            (done + rest * low >= beta) && return done + rest * low;
+        end
+        return done;
+    end
+    local maximizing = (aima.to_move(g, s) == "MAX");
+    local v = maximizing ? -Inf : Inf;
+    for c in g.moves[s]
+        local value = star_alpha_beta(g, c, alpha, beta, low, high, counter);
+        if (maximizing)
+            v = max(v, value);
+            (v >= beta) && return v;
+            alpha = max(alpha, v);
+        else
+            v = min(v, value);
+            (v <= alpha) && return v;
+            beta = min(beta, v);
+        end
+    end
+    return v;
+end
+
+@testset "ch05_ex19" begin
+    # 5-Adversarial-Search/ex_19
+    local rng = MersenneTwister(19);
+    local pruned = 0;
+    for trial in 1:30
+        # fair coins and integer leaves between -2 and 2
+        local game = chance_tree(rand(rng, 2:3), () -> 0.5, i -> Float64(rand(rng, -2:2)));
+        local counter = Ref(0);
+        @test star_alpha_beta(game, 1, -Inf, Inf, -2.0, 2.0, counter) ≈ chance_tree_value(game, 1);
+        @test counter[] <= length(game.leaves);
+        pruned = pruned + length(game.leaves) - counter[];
+    end
+    @test pruned > 0;
+end
