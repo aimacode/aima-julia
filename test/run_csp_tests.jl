@@ -209,12 +209,12 @@ end
 
 # [Figure 6.8] min-conflicts finds a complete, consistent assignment of the map colorings and of the 8 queens
 let australia = MapColoringCSP(["R", "G", "B"], "SA: WA NT Q NSW V; NT: WA Q; NSW: Q V; T: ")
-    local solution = min_conflicts(australia);
+    local solution = min_conflicts(australia, rng=MersenneTwister(1));
     @test length(solution) == 7 && all(solution[a] != solution[b] for a in australia.vars for b in australia.neighbors[a]);
 end
 
 let queens = NQueensCSP(8)
-    local solution = min_conflicts(queens);
+    local solution = min_conflicts(queens, rng=MersenneTwister(1));
     @test length(solution) == 8;
     @test all(solution[i] != solution[j] && abs(solution[i] - solution[j]) != abs(i - j) for i in 1:8 for j in 1:8 if (i != j));
 end
