@@ -138,3 +138,52 @@ end
         @test medicate == ((world == "Disease") ? 1 : 0);
     end
 end
+
+# the successors of a blocks-world state, a set of ("On", b, x) and ("Clear", b) tuples, under the
+# single schema Move(b, x, y) whose effect Clear(x) holds when x is not the table and ~Clear(y)
+# when y is not
+function move_with_conditional_effects(state::Set, blocks::Vector{String})
+    local successors = Set[];
+    for b in blocks, x in vcat(blocks, ["Table"]), y in vcat(blocks, ["Table"])
+        if (length(Set([b, x, y])) == 3 && ("On", b, x) in state && ("Clear", b) in state && (y == "Table" || ("Clear", y) in state))
+            local new = union(setdiff(state, Set([("On", b, x)])), Set([("On", b, y)]));
+            (x != "Table") && push!(new, ("Clear", x));
+            (y != "Table") && delete!(new, ("Clear", y));
+            push!(successors, new);
+        end
+    end
+    return successors;
+end
+
+# the length of the shortest plan with the conditional-effect schema, by breadth-first search
+function conditional_plan_length(initial::Set, goal::Set, blocks::Vector{String})
+    local frontier, seen = [(initial, 0)], Set([initial]);
+    while (!isempty(frontier))
+        local state, depth = popfirst!(frontier);
+        if (issubset(goal, state))
+            return depth;
+        end
+        for child in move_with_conditional_effects(state, blocks)
+            if (!(child in seen))
+                push!(seen, child);
+                push!(frontier, (child, depth + 1));
+            end
+        end
+    end
+    return nothing;
+end
+
+# the On and Clear literals of a list as tuples
+literal_tuples(literals) = Set(Tuple(vcat([e.operator], [a.operator for a in e.arguments])) for e in map(expr, literals)
+                                if e.operator in ("On", "Clear"));
+
+@testset "ch11_ex10" begin
+    # 11-Planning-And-Acting-In-The-Real-World/ex_10
+    local problems = [(["On(C, A)", "On(A, Table)", "On(B, Table)", "Clear(C)", "Clear(B)"], ["On(A, B)", "On(B, C)"], ["A", "B", "C"]),
+                    (["On(A, B)", "On(B, Table)", "Clear(A)"], ["On(B, A)"], ["A", "B"])];
+    for (initial, goals, blocks) in problems
+        local two_schemas = solution(breadth_first_search(ForwardPlan(blocks_world_pddl(initial, goals, blocks))));
+        # the single schema with conditional effects needs as many steps as Move and MoveToTable
+        @test conditional_plan_length(literal_tuples(initial), literal_tuples(goals), blocks) == length(two_schemas);
+    end
+end
