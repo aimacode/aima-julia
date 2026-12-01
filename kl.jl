@@ -145,7 +145,7 @@ function generalizations(prior_examples::AbstractVector, h::AbstractVector)
         deleteat!(h_prime, disjunctions);
 
         if (check_all_consistency(prior_examples, h_prime))
-            append!(hypotheses, h_prime);
+            push!(hypotheses, h_prime);
         end
     end
 
@@ -153,6 +153,9 @@ function generalizations(prior_examples::AbstractVector, h::AbstractVector)
         local attribute_powerset::Set = setdiff!(generate_powerset(collect(keys(disjunction))), Set([()]));
         for attributes in attribute_powerset
             h_prime = copy(h[i]);
+            for attribute in attributes
+                delete!(h_prime, attribute);
+            end
 
             if (check_all_consistency(prior_examples, [h_prime]))
                 local h_prime_prime::AbstractVector = copy(h);
@@ -161,7 +164,7 @@ function generalizations(prior_examples::AbstractVector, h::AbstractVector)
             end
         end
     end
-    if ((length(hypotheses) == 0) || (hypotheses == [Dict()]))
+    if ((length(hypotheses) == 0) || (hypotheses == [[Dict()]]))
         hypotheses = add_or_examples(prior_examples, h);
     else
         append!(hypotheses, add_or_examples(prior_examples, h));
