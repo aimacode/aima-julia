@@ -277,7 +277,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md): every change comes with its tests in `te
 
 ## Authors
 
-In order of the lines they wrote in the current files: Mikhail Jin, Donato Meoli; see also [all the contributors](https://github.com/aimacode/aima-julia/graphs/contributors).
+In order of the lines they wrote in the current files: [Mikhail Jin](https://github.com/mikhail-j), [Donato Meoli](https://github.com/dmeoli); see also [all the contributors](https://github.com/aimacode/aima-julia/graphs/contributors).
 
 ## Other aimacode projects
 
