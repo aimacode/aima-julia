@@ -725,13 +725,16 @@ end
 
 
 Apply the Graphplan algorithm (Fig. 10.9) to the given planning problem 'gpp' and goal state 'goals'.
-Return the solution or 'nothing' on failure.
+Return the solution (the empty plan when the goals hold in the initial state) or 'nothing' on failure.
 """
 function graphplan(gpp::GraphPlanProblem, goals::Tuple)
     local goals_positive::AbstractVector = goals[1];
     local goals_negated::AbstractVector = goals[2];
     while (true)
         if (goal_test(gpp, goals_positive) && non_mutex_goals(gpp.graph, vcat(goals_positive, goals_negated), -1))
+            if (length(gpp.graph.levels) == 1)
+                return [];      # the goals hold in the initial state: the empty plan
+            end
             solution = extract_solution(gpp, goals_positive, goals_negated, -1);
             if (!(typeof(solution) <: Nothing))
                 return solution;
@@ -982,10 +985,14 @@ PlanningHighLevelActions) that reaches the goal from the initial state, or 'noth
 'hierarchy' maps the Expression of each high-level action to the array of its refinements (each
 an array of actions); the actions without refinements are primitive. A plan is refined at its
 first high-level action, with the refinements whose first action is applicable in the outcome of
-the primitive prefix of the plan. The knowledge base of the problem is not changed.
+the primitive prefix of the plan. When the goal holds in the initial state the plan is empty, as
+the refinement [] of Act in section 11.4. The knowledge base of the problem is not changed.
 """
 function hierarchical_search(problem::HighLevelPDDL, hierarchy::Dict)
     local initial = Set{Expression}(problem.kb.clauses);
+    if (problem.goal_test(FirstOrderLogicKnowledgeBase(collect(initial))))
+        return PlanningHighLevelAction[];   # the goal holds initially: the empty plan
+    end
     local frontier::FIFOQueue = FIFOQueue();
     push!(frontier, [first(problem.actions)]);
     while (length(frontier) != 0)
@@ -1175,10 +1182,13 @@ end
 Apply the hierarchical planning algorithm with angelic semantics (Fig. 11.11) to the given
 problem and return a primitive plan (an array of PlanningHighLevelActions), or 'nothing' on
 failure. A plan whose optimistic reachable set does not meet the goal is discarded, and a
-plan whose pessimistic reachable set meets it is committed to and decomposed. At top level,
-call it with [Act] as the initial plan.
+plan whose pessimistic reachable set meets it is committed to and decomposed; the plan is empty
+when the goal holds in the initial state. At top level, call it with [Act] as the initial plan.
 """
 function angelic_search(problem::AngelicPlanningProblem, hierarchy::Dict, initial_plan::AbstractVector)
+    if (problem.goal_test(problem.initial))
+        return [];      # the goal holds initially: the empty plan
+    end
     local frontier::FIFOQueue = FIFOQueue();
     push!(frontier, collect(initial_plan));
     while (true)
@@ -1585,13 +1595,18 @@ Planning as a constraint satisfaction problem (Section 10.4.3): for every horizo
 solution_length, a variable per stage holds the action taken and a Boolean variable per
 stage and ground fluent holds its value, under the constraints of the initial state, of the
 goals, of the preconditions and effects of the actions and of the frame axioms. Return the
-list of the actions of the first horizon whose n-ary CSP is solved, or nothing.
+list of the actions of the first horizon whose n-ary CSP is solved, or nothing; the plan
+lengths tried go from 0 to solution_length, as in SATPLAN (Fig. 7.22), so the empty plan is
+returned when the goals hold in the initial state, even for solution_length 0.
 """
 function CSPlan(problem::PDDL, solution_length::Int64; csp_solver::Function=ac_search_solver, arc_heuristic::Function=sat_up)
     local expanded_actions = expand_actions(problem);
     local fluents = expand_fluents(problem);
     local fluent_set = Set{Expression}(fluents);
     local initial = Set{Expression}(problem.kb.clauses);
+    if (all(holds_literal(g, initial) for g in problem.goals))
+        return Expression[];
+    end
     for horizon in 0:(solution_length - 1)
         local act_vars = [fluent_variable("action", stage) for stage in 0:horizon];
         local domains = Dict{Any, Set}();
@@ -1686,7 +1701,7 @@ function SATPlan(problem::PDDL, solution_length::Int64; sat_solver::Function=cdc
         end
     end
     return sat_plan(initial, transition, state -> all(holds_literal(g, state) for g in problem.goals),
-                    solution_length + 1, sat_solver=sat_solver);
+                    solution_length, sat_solver=sat_solver);
 end
 
 #=
