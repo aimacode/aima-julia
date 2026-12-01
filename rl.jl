@@ -295,10 +295,10 @@ end
 function execute(qlap::QLearningAgentProgram, percept::Tuple{Any, Any})
     local r_prime::Float64;
     s_prime, r_prime = update_state(qlap, percept);
+    if (s_prime in qlap.terminal_states)
+        qlap.Q[(s_prime, nothing)] = r_prime;
+    end
     if (!(qlap.state === nothing))
-        if (qlap.state in qlap.terminal_states)
-            qlap.Q[(qlap.state, nothing)] = r_prime;
-        end
         qlap.N_sa[(qlap.state, qlap.action)] = get!(qlap.N_sa, (qlap.state, qlap.action), 0) + 1;
         # Default value for Q keys is 0.0.
         get!(qlap.Q, (qlap.state, qlap.action), 0.0);
@@ -309,7 +309,8 @@ function execute(qlap::QLearningAgentProgram, percept::Tuple{Any, Any})
                                                                                     for a_prime in actions(qlap, s_prime))))
                                                     - qlap.Q[(qlap.state, qlap.action)])));
     end
-    if (!(qlap.state === nothing) && (qlap.state in qlap.terminal_states))
+    if (s_prime in qlap.terminal_states)
+        # the trial ends here: forget the state, so that the next percept starts a new trial
         qlap.state = nothing;
         qlap.action = nothing;
         qlap.reward = nothing;
@@ -453,16 +454,17 @@ function execute(sap::SARSALearningAgentProgram, percept::Tuple{Any, Any})
     # choose the next action by the exploration policy of the Q-learning agent
     local a_prime = argmax(collect(actions(q, s_prime)),
                             (a -> q.f(q, get!(q.Q, (s_prime, a), 0.0), get!(q.N_sa, (s_prime, a), 0))));
+    if (s_prime in q.terminal_states)
+        q.Q[(s_prime, nothing)] = r_prime;
+    end
     if (!(q.state === nothing))
-        if (q.state in q.terminal_states)
-            q.Q[(q.state, nothing)] = q.reward;
-        end
         q.N_sa[(q.state, q.action)] = get!(q.N_sa, (q.state, q.action), 0) + 1;
         local current = get!(q.Q, (q.state, q.action), 0.0);
         q.Q[(q.state, q.action)] = current + q.alpha(q.N_sa[(q.state, q.action)]) *
                                     (q.reward + q.gamma * get!(q.Q, (s_prime, a_prime), 0.0) - current);
     end
-    if (!(q.state === nothing) && (q.state in q.terminal_states))
+    if (s_prime in q.terminal_states)
+        # the trial ends here, as in the Q-learning agent
         q.state, q.action, q.reward = nothing, nothing, nothing;
     else
         q.state, q.action, q.reward = s_prime, a_prime, r_prime;
