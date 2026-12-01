@@ -276,7 +276,7 @@ function tell(kb::PropositionalDefiniteKnowledgeBase, e::Expression)
 end
 
 function ask(kb::PropositionalDefiniteKnowledgeBase, e::Expression)
-    if (pl_fc_entails(Expression("&", kb.clauses...,), e))
+    if (pl_fc_entails(kb, e))
         return Dict([]);
     else
         return false;
