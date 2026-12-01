@@ -231,12 +231,13 @@ function value_iteration(gmdp::GridMarkovDecisionProcess; epsilon::Float64=0.001
     end
 end
 
-function expected_utility(mdp::T, U::Dict, state::Tuple{Int64, Int64}, action::Tuple{Int64, Int64}) where {T <: AbstractMarkovDecisionProcess}
-    return sum((p * U[state_prime] for (p, state_prime) in transition_model(mdp, state, action)));
-end
+"""
+    expected_utility(mdp::T, U::Dict, state, action) where {T <: AbstractMarkovDecisionProcess}
 
-function expected_utility(mdp::T, U::Dict, state::Tuple{Int64, Int64}, action::Nothing) where {T <: AbstractMarkovDecisionProcess}
-    return sum((p * U[state_prime] for (p, state_prime) in transition_model(mdp, state, action)));
+Return the expected utility sum_s' P(s' | s, a) U(s') of the action in the state.
+"""
+function expected_utility(mdp::T, U::Dict, state, action) where {T <: AbstractMarkovDecisionProcess}
+    return sum((p * U[state_prime] for (p, state_prime) in transition_model(mdp, state, action)), init=0.0);
 end
 
 """
@@ -248,9 +249,7 @@ and the utility function 'U'.
 function optimal_policy(mdp::T, U::Dict) where {T <: AbstractMarkovDecisionProcess}
     local pi::Dict = Dict();
     for state in mdp.states
-        pi[state] = argmax(collect(actions(mdp, state)), (function(action::Union{Nothing, Tuple{Int64, Int64}})
-                                                                return expected_utility(mdp, U, state, action);
-                                                            end));
+        pi[state] = argmax(collect(actions(mdp, state)), (action -> expected_utility(mdp, U, state, action)));
     end
     return pi;
 end
@@ -285,22 +284,23 @@ function policy_evaluation(pi::Dict, U::Dict, gmdp::GridMarkovDecisionProcess; k
 end
 
 """
-    policy_iteration(mdp::T) where {T <: AbstractMarkovDecisionProcess}
+    policy_iteration(mdp::T; pi::Union{Nothing, Dict}=nothing, rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractMarkovDecisionProcess}
 
-Return a policy using the policy iteration algorithm (Fig. 17.7) given the Markov decision process 'mdp'.
+Return a policy using the policy iteration algorithm (Fig. 17.7) given the Markov decision process 'mdp',
+starting from the policy 'pi' (a random one drawn with 'rng' if it is not given). The action of a state
+changes only when another action has a strictly higher expected utility, so that ties do not make the
+iteration cycle.
 """
-function policy_iteration(mdp::T) where {T <: AbstractMarkovDecisionProcess}
+function policy_iteration(mdp::T; pi::Union{Nothing, Dict}=nothing, rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractMarkovDecisionProcess}
     local U::Dict = Dict(collect(Pair(state, 0.0) for state in mdp.states));
-    local pi::Dict = Dict(collect(Pair(state, rand(RandomDeviceInstance, collect(actions(mdp, state))))
-                                    for state in mdp.states));
+    pi = (pi === nothing) ? Dict(collect(Pair(state, rand(rng, collect(actions(mdp, state)))) for state in mdp.states)) : copy(pi);
     while (true)
         U = policy_evaluation(pi, U, mdp);
         local unchanged::Bool = true;
         for state in mdp.states
-            local action = argmax(collect(actions(mdp, state)), (function(action::Union{Nothing, Tuple{Int64, Int64}})
-                                                                    return expected_utility(mdp, U, state, action);
-                                                                end));
-            if (action != pi[state])
+            local action = argmax(collect(actions(mdp, state)), (action -> expected_utility(mdp, U, state, action)));
+            local current::Float64 = expected_utility(mdp, U, state, pi[state]);
+            if (expected_utility(mdp, U, state, action) > current + 1e-12 * max(1.0, abs(current)))
                 pi[state] = action;
                 unchanged = false;
             end
@@ -474,7 +474,7 @@ nodes over the observations, and the belief is updated by update_belief() along 
 """
 function pomdp_lookahead(pomdp::POMDP, belief::AbstractVector, depth::Int64)
     local utility, q;
-    utility = (b, d) -> (d == 0) ? 0.0 : maximum(q(b, a, d) for a in pomdp.actions);
+    utility = (b, d) -> (d <= 0) ? 0.0 : maximum(q(b, a, d) for a in pomdp.actions);
     q = function(b, action, d)
         local i = findfirst(isequal(action), pomdp.actions);
         local r = sum(b .* pomdp.rewards[i]);
