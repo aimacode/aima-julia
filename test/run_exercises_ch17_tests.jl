@@ -394,3 +394,38 @@ end
     @test iterated_dominance(pol, fed) == ([3], [1]);
     @test equilibria == [(3, 1)];
 end
+
+# the values of the two-player line game on the squares 1..n: A starts on 1 and wins on n, B starts
+# on n and wins on 1, a player may jump over the other one; a state is (player to move, a, b), and
+# value iteration alternates the max of A and the min of B until it is stable
+function line_game_values(n::Int64)
+    local moves = function(who, a, b)
+        local me, other = (who == 'A') ? (a, b) : (b, a);
+        local result = [];
+        for d in (-1, 1)
+            local t = me + d;
+            (t == other) && (t = t + d);
+            if (1 <= t <= n)
+                push!(result, (who == 'A') ? ('B', t, b) : ('A', a, t));
+            end
+        end
+        return result;
+    end
+    local states = [(w, a, b) for w in "AB" for a in 1:n for b in 1:n if a != b];
+    local terminal = Dict(s=>((s[2] == n) ? 1 : -1) for s in states if (s[2] == n || s[3] == 1));
+    local U = Dict(s=>get(terminal, s, 0) for s in states);
+    while (true)
+        local new = Dict(s=>(haskey(terminal, s) ? terminal[s] :
+                             ((s[1] == 'A') ? maximum : minimum)(U[t] for t in moves(s...))) for s in states);
+        (new == U) && return U;
+        U = new;
+    end
+end
+
+# 17-Making-Complex-Decision/ex_9
+@testset "ch17_ex9" begin
+    # A wins when n is even and loses when n is odd
+    for n in 3:7
+        @test line_game_values(n)[('A', 1, n)] == (iseven(n) ? 1 : -1);
+    end
+end

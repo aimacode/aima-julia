@@ -108,3 +108,64 @@ end
     local first_e2 = sum(0.5 * (sum(0.5 * last(best_action(agent, Dict("E1"=>e1, "E2"=>e2))) for e1 in (true, false))) for e2 in (true, false));
     @test first_e1 ≈ first_e2 ≈ both;
 end
+
+# the airport-siting decision network: the chance nodes AirTraffic, Litigation and Construction do
+# not depend on the site, and the utility adds the frugality, quietness and safety of the outcome
+function airport(; noise_weight::Float64=1.0, noise_scale::Float64=1.0, priors=(0.6, 0.3, 0.2))
+    local sites = ["North", "East", "West"];
+    local cost = Dict("North"=>20.0, "East"=>70.0, "West"=>60.0);
+    local noise = Dict("North"=>40.0, "East"=>10.0, "West"=>25.0);
+    local deaths = Dict("North"=>5.0, "East"=>8.0, "West"=>6.0);
+    local outcome = (site, w) -> (-(cost[site] + (w["Construction"] ? 30.0 : 0.0) + (w["Litigation"] ? 20.0 : 0.0)),
+                                  -noise_scale * noise[site] * (w["AirTraffic"] ? 2.0 : 1.0),
+                                  -deaths[site] * (w["AirTraffic"] ? 2.0 : 1.0));
+    local utility = (site, w) -> (o = outcome(site, w); o[1] + noise_weight * o[2] + o[3]);
+    local variables = ["AirTraffic", "Litigation", "Construction"];
+    local bn = BayesianNetwork([(v, "", p) for (v, p) in zip(variables, priors)]);
+    return InformationGatheringAgentProgram(bn, sites, utility, variables, variables, (v -> 0.0)), utility, sites;
+end
+
+meu(agent) = last(best_action(agent, Dict()));
+
+# 16-Making-Simple-Decisions/ex_18
+@testset "ch16_ex18" begin
+    local agent, utility, sites = airport();
+    # the action-utility table U(site, AirTraffic, Litigation, Construction), tabulated once
+    local table = Dict((site, a, l, c)=>utility(site, Dict("AirTraffic"=>a, "Litigation"=>l, "Construction"=>c))
+                       for site in sites for a in (true, false) for l in (true, false) for c in (true, false));
+    local tabled = InformationGatheringAgentProgram(agent.bn, sites,
+                                                    ((site, w) -> table[(site, w["AirTraffic"], w["Litigation"], w["Construction"])]),
+                                                    agent.utility_variables, agent.observable, (v -> 0.0));
+    @test first(best_action(tabled, Dict())) == first(best_action(agent, Dict()));
+    for site in sites
+        @test expected_utility(tabled, site, Dict()) ≈ expected_utility(agent, site, Dict());
+    end
+end
+
+# 16-Making-Simple-Decisions/ex_19
+@testset "ch16_ex19" begin
+    local agent, _, _ = airport();
+    local base = meu(agent);
+    local priors = [0.6, 0.3, 0.2];
+    local changes = Dict{String, Float64}();
+    for (k, v) in enumerate(agent.utility_variables)
+        local perturbed = copy(priors);
+        perturbed[k] = perturbed[k] + 0.01;
+        changes[v] = abs(meu(first(airport(priors=Tuple(perturbed)))) - base);
+    end
+    # for the best site (North) heavy air traffic costs 40 in noise and 5 in safety, more than
+    # construction (30) or litigation (20)
+    @test first(best_action(agent, Dict())) == "North";
+    @test argmax(changes) == "AirTraffic";
+    @test changes["AirTraffic"] ≈ 0.45 && changes["Construction"] ≈ 0.3 && changes["Litigation"] ≈ 0.2;
+end
+
+# 16-Making-Simple-Decisions/ex_22
+@testset "ch16_ex22" begin
+    local agent, _, _ = airport();
+    @test first(best_action(agent, Dict())) == "North";
+    # halving the noise keeps North, weighing the noise three times more moves the airport East
+    @test first(best_action(first(airport(noise_scale=0.5)), Dict())) == "North";
+    @test first(best_action(first(airport(noise_weight=3.0)), Dict())) == "East";
+    @test all(vpi(agent, v) >= -1e-12 for v in agent.utility_variables);
+end
