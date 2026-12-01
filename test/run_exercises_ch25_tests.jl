@@ -206,8 +206,11 @@ end
         local free = reachable(grid, (1, 1));
         (8, 8) in free || continue;
         tested = tested + 1;
-        local agent, state = OnlineDFSAgentProgram(Maze(grid, "1,1", "8,8")), (1, 1);
-        for _ in 1:(4 * length(free))
+        local maze = Maze(grid, "1,1", "8,8");
+        local agent, state = OnlineDFSAgentProgram(maze), (1, 1);
+        # each action is tried once and may be undone once by backtracking
+        local bound = 2 * sum(length(aima.actions(maze, join(c, ","))) for c in free);
+        for _ in 1:bound
             local action = execute(agent, join(state, ","));
             action === nothing && break;
             state = state .+ MAZE_MOVES[action];
