@@ -499,8 +499,10 @@ end
 
 function parse_sentence(chart::Chart, words::Array{String, 1}, categories::String)
     parse_words(chart, words, categories);
+    # the complete edges of the category that span all the words, from 1 to length(words) + 1
     return collect([i, j, categories, found, []]
-                    for (i, j, lhs, found, expects) in chart.chart[length(words)]);
+                    for (i, j, lhs, found, expects) in chart.chart[length(words) + 1]
+                    if ((i == 1) && (lhs == categories) && isempty(expects)));
 end
 
 function parse_sentence(chart::Chart, words::Array{String, 1})
@@ -995,6 +997,8 @@ and the content of the pages 'pages_content'.
 """
 function HITS(query::String, pages_index::Dict, pages_content::Dict)
     local pages::Dict = expand_pages(relevant_pages(query, pages_index, pages_content), pages_index);
+    # no page is relevant to the query, so there are no scores to compute
+    isempty(pages) && return pages;
     for p in values(pages)
         p.authority = 1.0;
         p.hub = 1.0;

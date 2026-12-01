@@ -261,3 +261,29 @@ end
 @test beam_search_parsing(["the", "wumpus", "is", "smelly"], aima.nlp.epsilon_0) == "S";
 @test astar_search_parsing(["the", "is", "wupus", "smelly"], aima.nlp.epsilon_0) === false;
 @test beam_search_parsing(["the", "is", "wupus", "smelly"], aima.nlp.epsilon_0) === false;
+
+# edge cases
+
+# CYK on no words fills nothing, on one word only the categories of the word
+@test isempty(cyk_parse(String[], aima.nlp.epsilon_probability_chomsky));
+
+let P = cyk_parse(["robot"], aima.nlp.epsilon_probability_chomsky)
+    @test length(P) > 0 && all(l == 1 for (X, i, l) in keys(P));
+end
+
+# a word the lexicon does not know: no category spans the sentence
+let P = cyk_parse(["the", "xyzzy"], aima.nlp.epsilon_probability_chomsky)
+    @test all(p == 0 for ((X, i, l), p) in P if l == 2);
+end
+
+# the chart parser finds no parse of a sentence out of the grammar, or of no words
+@test isempty(parse_sentence(Chart(aima.nlp.epsilon_0), "stench the is"));
+@test isempty(parse_sentence(Chart(aima.nlp.epsilon_0), String[]));
+
+# a tree of one word
+let t = parse_treebank("(NN dog)")
+    @test t.root == "NN" && tree_words(t) == ["dog"] && isempty(tree_traces(t));
+end
+
+# HITS on a query no page contains returns no pages
+@test isempty(HITS("philosophy", pages_index, pages_content));

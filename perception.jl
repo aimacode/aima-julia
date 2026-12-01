@@ -21,6 +21,8 @@ Return the array scaled linearly so that its minimum is 'range_min' and its maxi
 """
 function array_normalization(array::AbstractArray, range_min::Real, range_max::Real)
     local shifted = array .- minimum(array);
+    # a constant array has no range to scale, and is mapped to 'range_min'
+    iszero(maximum(shifted)) && return shifted .+ range_min;
     return shifted .* ((range_max - range_min) / maximum(shifted)) .+ range_min;
 end
 

@@ -84,3 +84,28 @@ let image = hcat(zeros(16, 8), fill(255.0, 16, 8)), features = hog(image, cell_s
     @test abs(norm(features) - 1) < 1e-3;
     @test features[[1, 10, 19, 28]] ≈ fill(0.5, 4) && count(!iszero, features) == 4;
 end
+
+# edge cases
+
+# a constant array is normalized to the minimum of the range, and a flat image has no edges
+@test array_normalization([3, 3, 3], 0, 1) == [0, 0, 0];
+@test all(iszero, laplacian_edge_detector(zeros(4, 4)));
+
+# a 1 x 1 kernel equal to 1 is the identity
+@test convolve2d([1 2; 3 4], ones(1, 1)) == [1 2; 3 4];
+
+# the optical flow with no shift allowed
+let pic = rand(MersenneTwister(4), 0:255, 6, 6)
+    @test sum_squared_difference(pic, pic, max_shift=0) == ((0, 0), 0.0);
+    @test sum_squared_difference(pic, circshift(pic, (1, 0)), max_shift=0)[1] == (0, 0);
+end
+
+@test gen_gray_scale_picture(3, 1) == zeros(3, 3);
+
+# a single area pools the maximum of the whole region
+let feature_map = reshape(collect(Float64, 1:24), 4, 6, 1)
+    @test pool_rois(feature_map, [[0.0, 0.0, 1.0, 1.0]], 1, 1) == [fill(24.0, 1, 1)];
+end
+
+# a constant image has no gradient, so its HOG descriptor is 0
+@test all(iszero, hog(fill(7.0, 16, 16), cell_size=8, bins=9, block_size=2));

@@ -312,7 +312,8 @@ Return the text encoded by a substitution cipher given a permutation of the alph
 """
 function encode_text(plaintext::String, code::String)
     local translations::Function = generate_translation_table(lowercase_alphabet * uppercase(lowercase_alphabet), code * uppercase(code));
-    return String(map(translations, collect(plaintext)));
+    # map() over the String itself, which also gives a String for the empty text
+    return map(translations, plaintext);
 end
 
 """
@@ -496,6 +497,8 @@ function execute_query(irs::T, query::String; n::Int64=10) where {T <: AbstractI
     end
     local query_words::AbstractVector = collect(word for word in extract_words(query)
                                                 if (!(word in irs.stop_words)));
+    # a query of stop words only matches no document
+    isempty(query_words) && return [];
     local shortest_word::String = argmin(query_words,
                                         (function(s::String)
                                             return length(get!(irs.index, s, Dict()));
