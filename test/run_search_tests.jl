@@ -80,7 +80,7 @@ end
     "depth_first_graph_search"      "<  10/  11/  24/B>"    "<  14/  15/  35/N>"    "<   2/   3/   8/WA>";
     "iterative_deepening_search"    "<   9/  24/  26/B>"    "< 430/1185/1184/N>"    "<   4/  13/  12/WA>";
     "depth_limited_search"          "<  53/  62/ 181/B>"    "< 392/1041/1151/N>"    "<  51/  57/ 153/WA>";
-    "recursive_best_first_search"   "<  12/  13/  37/B>"    "<8497/8498/23825/N>"   "<  10/  11/  38/WA>"];
+    "recursive_best_first_search"   "<   5/   6/  15/B>"    "<5667/5668/15882/N>"   "<  10/  11/  38/WA>"];
 
 # Initialize LRTAStarAgentProgram with an OnlineSearchProblem.
 
@@ -311,4 +311,113 @@ let problem = OnlineSearchProblem("State_3", "State_5", aima.one_dim_state_space
     end
     @test state == "State_5";
     @test actions_taken == ["Left", "Left", "Right", "Right", "Right", "Left", "Right", "Right"];
+end
+
+# Edge cases
+
+# the start is already the goal: every search returns the root, with no action and cost 0
+let aa = GraphProblem("A", "A", aima.romania)
+    for search in (breadth_first_tree_search, breadth_first_search, depth_first_graph_search, uniform_cost_search,
+                    depth_limited_search, iterative_deepening_search, astar_search, recursive_best_first_search,
+                    iterative_deepening_astar_search)
+        local node = search(aa);
+        @test node.state == "A" && solution(node) == [] && node.path_cost == 0.0;
+    end
+    @test solution(greedy_best_first_graph_search(aa, (n -> heuristic(aa, n)))) == [];
+    @test solution(sma_star_search(aa, 2)) == [];
+    @test depth_limited_search(aa, limit=0).state == "A";
+end
+
+# the root is a Node of depth 0, with no parent and a path of itself only
+let root = Node{String}("A")
+    @test root.depth == 0 && root.parent === nothing && length(path(root)) == 1 && solution(root) == [];
+end
+
+# a limit of 0 cuts off at once, and a directed graph without the goal makes the searches fail
+let ab = GraphProblem("A", "B", aima.romania),
+    dead_end = GraphProblem("X", "Z", Graph{String}(dict=Dict{String, Any}("X"=>Dict("Y"=>1)), directed=true))
+    @test depth_limited_search(ab, limit=0) == "cutoff";
+    @test depth_limited_search(dead_end) === nothing;
+    @test iterative_deepening_search(dead_end) === nothing;
+    @test breadth_first_search(dead_end) === nothing;
+    @test uniform_cost_search(dead_end) === nothing;
+    @test depth_first_graph_search(dead_end) === nothing;
+    @test iterative_deepening_astar_search(dead_end, h=((p, n) -> 0.0)) === nothing;
+end
+
+# N-queens: 1 queen is solved at once, 2 and 3 queens have no solution
+@test depth_first_tree_search(NQueensProblem(1)).state == [1];
+@test depth_first_tree_search(NQueensProblem(2)) === nothing;
+@test depth_first_tree_search(NQueensProblem(3)) === nothing;
+
+# the misplaced tiles do not count the blank, so the heuristic is admissible one move from the goal
+@test heuristic(eight_puzzle, Node{NTuple{9, Int64}}((1, 2, 3, 4, 5, 6, 7, 0, 8))) == 1.0;
+@test heuristic(eight_puzzle, Node{NTuple{9, Int64}}((1, 2, 3, 4, 5, 6, 7, 8, 0))) == 0.0;
+@test solution(astar_search(EightPuzzle((1, 2, 3, 4, 5, 6, 7, 8, 0)))) == [];
+
+# RBFS takes a memoized heuristic, as its signature says
+@test recursive_best_first_search(EightPuzzle((1, 2, 3, 4, 5, 6, 0, 7, 8)),
+                                    h=aima.utils.MemoizedFunction((p, n) -> heuristic(p, n))).path_cost == 2.0;
+
+# a traveling salesman with one city goes back to it at no cost
+let tsp = TravelingSalesman(Dict(1=>(0, 0)), initial=(1,))
+    local tour = astar_search(tsp);
+    @test tour.state == (1, 1) && tour.path_cost == 0.0;
+end
+
+# a jug level already reached, and one that cannot be reached (all the levels are even)
+@test solution(breadth_first_search(PourProblem((4, 0), [4], (4, 5)))) == [];
+@test breadth_first_search(PourProblem((0, 0), [3], (2, 4))) === nothing;
+
+# a grid whose start is the goal, and a 1 x 1 grid
+@test solution(astar_search(GridProblem((2, 2), (2, 2), 3, 3))) == [];
+@test actions(GridProblem((1, 1), (1, 1), 1, 1), (1, 1)) == [];
+
+# on a single cell the local searches stay where they are
+let one = PeakFindingProblem((1, 1), [[7]])
+    @test hill_climbing(one) == (1, 1);
+    @test simulated_annealing(one, rng=MersenneTwister(1)).state == (1, 1);
+    @test stochastic_hill_climbing(one, rng=MersenneTwister(1)) == (1, 1);
+    @test first_choice_hill_climbing(one, rng=MersenneTwister(1)) == (1, 1);
+    @test local_beam_search(one, k=3) == (1, 1);
+end
+
+# a start on the peak is a local maximum, and one restart is hill climbing from the new state
+let grid = [[1, 2, 3], [2, 3, 4], [3, 4, 5]]
+    @test hill_climbing(PeakFindingProblem((3, 3), grid)) == (3, 3);
+    @test random_restart_hill_climbing(PeakFindingProblem((1, 1), grid), (() -> (2, 1)), restarts=1) ==
+            hill_climbing(PeakFindingProblem((2, 1), grid));
+end
+
+# the genetic algorithm with 0 generations returns the fittest of the population, and a single
+# individual with no mutation stays as it is
+let rng = MersenneTwister(5)
+    @test genetic_algorithm([[0, 0], [1, 1], [1, 0]], sum, ngen=0, rng=rng) == [1, 1];
+    @test genetic_algorithm([[1, 0, 1]], sum, ngen=10, pmut=0.0, rng=rng) == [1, 0, 1];
+end
+
+# genetic_search evolves the successors of the initial state of a problem
+mutable struct BitFlips <: aima.utils.AbstractProblem
+    initial::Vector{Int64}
+end
+aima.actions(p::BitFlips, s::Vector{Int64}) = collect(1:length(s));
+aima.get_result(p::BitFlips, s::Vector{Int64}, i::Int64) = [(j == i) ? 1 - s[j] : s[j] for j in 1:length(s)];
+aima.value(p::BitFlips, s::Vector{Int64}) = sum(s);
+let best = genetic_search(BitFlips([0, 0, 0, 0]), ngen=50, pmut=0.2, rng=MersenneTwister(7))
+    @test length(best) == 4 && all(b in (0, 1) for b in best) && sum(best) >= 1;
+end
+
+# an AND-OR search from a goal state needs no plan
+@test and_or_graph_search(GraphProblemStochastic("State_7", ["State_7", "State_8"], aima.vacuum_world)) == [];
+
+# the online DFS agent started at the goal does nothing
+let problem = OnlineSearchProblem("State_5", "State_5", aima.one_dim_state_space, aima.one_dim_state_space_least_costs)
+    @test execute(OnlineDFSAgentProgram(problem), "State_5") === nothing;
+end
+
+# a problem-solving agent whose problem has no solution does nothing
+let dead_end = Graph{String}(dict=Dict{String, Any}("X"=>Dict("Y"=>1)), directed=true),
+    program = SimpleProblemSolvingAgentProgram(formulate_goal=(state -> "Z"),
+                                                formulate_problem=((state, goal) -> GraphProblem(state, goal, dead_end)))
+    @test execute(program, "X") === nothing && isempty(program.seq);
 end

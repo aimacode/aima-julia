@@ -175,3 +175,62 @@ let env = WumpusEnvironment(), explorer = Explorer(RandomAgentProgram(["Forward"
     run(env, steps=5);
     @test !explorer.alive && explorer.location == (3, 1) && explorer.performance == -1002;
 end
+
+# Edge cases
+
+# a table without the percept sequence, or an empty table, gives no action
+let program = TableDrivenAgentProgram()
+    @test execute(program, (aima.loc_A, "Dirty")) == "NoOp";
+end
+let agent = TableDrivenVacuumAgent()
+    for p in [(aima.loc_A, "Clean"), (aima.loc_B, "Clean"), (aima.loc_A, "Clean"), (aima.loc_B, "Clean")]
+        execute(agent.program, p);
+    end
+    # a sequence longer than any in the table
+    @test execute(agent.program, (aima.loc_A, "Clean")) == "NoOp";
+end
+
+# a random agent with a single action always takes it
+let program = RandomAgentProgram(["Suck"])
+    @test all(execute(program, (aima.loc_A, "Clean")) == "Suck" for _ in 1:10);
+end
+
+# in a world already clean the model-based agent looks at the other square, then stops
+let env = TrivialVacuumEnvironment(), agent = ModelBasedVacuumAgent()
+    env.status[aima.loc_A] = "Clean";
+    env.status[aima.loc_B] = "Clean";
+    add_object(env, agent, location=aima.loc_A);
+    run(env, steps=5);
+    @test agent.location == aima.loc_B && agent.performance == -1.0;
+    # while the reflex agent keeps moving
+    local reflex = ReflexVacuumAgent();
+    delete_object(env, agent);
+    add_object(env, reflex, location=aima.loc_A);
+    run(env, steps=5);
+    @test reflex.performance == -5.0;
+end
+
+# sucking a clean square scores nothing, and running 0 steps changes nothing
+let env = TrivialVacuumEnvironment(), agent = Agent(RandomAgentProgram(["Suck"]))
+    env.status[aima.loc_A] = "Clean";
+    add_object(env, agent, location=aima.loc_A);
+    run(env, steps=0);
+    @test agent.performance == 0.0;
+    run(env, steps=3);
+    @test agent.performance == 0.0 && env.status[aima.loc_A] == "Clean";
+end
+
+# an environment without agents is done
+@test is_done(TrivialVacuumEnvironment()) && is_done(XYEnvironment());
+
+# the wumpus world: climbing out away from [1, 1] does nothing, and with no arrow left shooting costs only the step
+let env = WumpusEnvironment(), explorer = Explorer(RandomAgentProgram(["Forward"]))
+    add_object(env, explorer);
+    explorer.location = (2, 1);
+    execute_action(env, explorer, "Climb");
+    @test !is_done(env) && explorer.performance == -1;
+    execute_action(env, explorer, "Shoot");
+    @test explorer.performance == -1 - 1 - 9;
+    execute_action(env, explorer, "Shoot");
+    @test explorer.performance == -1 - 1 - 9 - 1 && !env.scream;
+end
