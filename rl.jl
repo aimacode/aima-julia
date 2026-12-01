@@ -434,7 +434,7 @@ end
 
     it explores as the Q-learning agent, but its update bootstraps on the Q-value of the action that
 
-    it actually takes in the next state instead of the best one.
+    it takes in the next state instead of the best one.
 
 =#
 mutable struct SARSALearningAgentProgram <: AgentProgram
@@ -598,7 +598,7 @@ end
     linear_evaluation_player(weights::AbstractVector, features::Function; depth::Int64=0)
 
 Return a player (a function of the game and the state that returns a move) that chooses its move
-by alpha-beta search cut off after 'depth' replies (with depth 0, it just looks one move ahead),
+by alpha-beta search cut off after 'depth' replies (with depth 0, one move ahead),
 evaluating the states with the linear function from the point of view of the player to move.
 """
 function linear_evaluation_player(weights::AbstractVector, features::Function; depth::Int64=0)
