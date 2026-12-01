@@ -43,7 +43,9 @@ refva_result = test_agent(ReflexVacuumAgent, 4, deepcopy(envs));
 @test mbva_result >= refva_result;
 
 tdva_result = test_agent(TableDrivenVacuumAgent, 4, deepcopy(envs));
-@test 6 < tdva_result < 11;
+# the table covers every percept sequence that can occur before both squares are
+# clean, so the table-driven agent scores as the model-based one
+@test tdva_result == mbva_result;
 
 randva_result = test_agent(RandomVacuumAgent, 4, deepcopy(envs));
 @test 0.5 < randva_result < 3;

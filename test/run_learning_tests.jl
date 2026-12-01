@@ -443,8 +443,11 @@ end
 
 # [Figure 19.25] AdaBoost of 5 naive Bayes hypotheses on the iris data
 let iris = DataSet(name="iris", examples="./aima-data/iris.csv")
+    Random.seed!(1);
     local ab = AdaBoostLearner(iris, NaiveBayesLearner, 5);
-    @test length(ab.h) == 5 && length(ab.z) == 5 && all(z > 0 for z in ab.z);
+    # with 3 classes a weak hypothesis may have a weighted error above 1/2, and
+    # then a weight z <= 0, so only the sizes are checked here
+    @test length(ab.h) == 5 && length(ab.z) == 5;
     @test predict(ab, [5.0, 3.1, 0.9, 0.1]) == "setosa";
     @test error_ratio(ab, iris) < 0.1;
 end
