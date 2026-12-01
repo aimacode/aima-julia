@@ -106,3 +106,40 @@ end
 
 # a player with no patience (discount 0) gets nothing when he does not move first
 @test all(alternating_offers_bargaining(0.5, 0.0) .≈ (1, 0));
+
+# two equal strategies dominate each other in no way, so iterated dominance keeps both, and a
+# constant zero-sum game has its value with some mixed strategies
+let payoff = [3 1; 3 1; 0 0]
+    @test iterated_dominance(payoff, -payoff) == ([1, 2], [2]);
+    local value, row_strategy, col_strategy = solve_zero_sum_game([2 2; 2 2]);
+    @test value ≈ 2 && sum(row_strategy) ≈ 1 && sum(col_strategy) ≈ 1 && all(row_strategy .>= 0) && all(col_strategy .>= 0);
+end
+
+# a game where every coalition is worth nothing gives every player a Shapley value of 0, and a
+# dummy player that adds nothing to any coalition gets 0 too
+@test all(v == 0 for v in values(shapley_value([1, 2, 3], (c -> 0.0))));
+@test shapley_value([1, 2], (c -> (1 in c) ? 4.0 : 0.0)) == Dict(1=>4.0, 2=>0.0);
+
+# the three-player majority game (a coalition of two or more is worth 1) has an empty core: no division
+# of the grand coalition gives every pair at least 1
+let majority(c) = (length(c) >= 2) ? 1.0 : 0.0
+    @test !is_in_core([1, 2, 3], majority, Dict(1=>1 / 3, 2=>1 / 3, 3=>1 / 3));
+    @test !is_in_core([1, 2, 3], majority, Dict(1=>1.0, 2=>0.0, 3=>0.0));
+    @test !is_in_core([1, 2, 3], majority, Dict(1=>0.5, 2=>0.5, 3=>0.0));
+end
+
+# contract net: a tie between two bids goes to the first agent
+@test contract_net(["paint"], ["ann", "bob"], ((a, t) -> 5)) == Dict("paint"=>("ann", 5));
+@test contract_net(["paint"], ["bob", "ann"], ((a, t) -> 5), select=argmax) == Dict("paint"=>("bob", 5));
+
+# the Vickrey auction: a single bidder pays its own bid, a tie goes to the first bidder in sorted
+# order at the tied price, and without bids nothing is sold
+@test vickrey_auction(Dict("ann"=>10)) == ("ann", 10);
+@test vickrey_auction(Dict("bob"=>10, "ann"=>10)) == ("ann", 10);
+@test vickrey_auction(Dict()) == (nothing, nothing);
+
+# voting: no ballots elect nobody, and ties go to the candidate seen first
+@test plurality_winner([]) === nothing && borda_winner([]) === nothing && condorcet_winner([]) === nothing;
+@test plurality_winner([["a", "b"], ["b", "a"]]) == "a" && plurality_winner([["b", "a"], ["a", "b"]]) == "b";
+@test borda_winner([["a", "b"], ["b", "a"]]) == "a";
+@test condorcet_winner([["a", "b"], ["b", "a"]]) === nothing;

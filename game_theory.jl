@@ -182,9 +182,13 @@ end
     plurality_winner(preferences::AbstractVector)
 
 Return the candidate ranked first by the most voters (section 18.4); each ballot lists the
-candidates from the most to the least preferred.
+candidates from the most to the least preferred. Ties go to the candidate that first appears at
+the top of a ballot, and no ballots elect 'nothing'.
 """
 function plurality_winner(preferences::AbstractVector)
+    if (isempty(preferences))
+        return nothing;
+    end
     local candidates = unique(first(ballot) for ballot in preferences);
     return argmax(candidates, (c -> count(ballot -> first(ballot) == c, preferences)));
 end
@@ -193,9 +197,13 @@ end
     borda_winner(preferences::AbstractVector)
 
 Return the winner of the Borda count (section 18.4): with k candidates, each voter gives k points
-to its first choice, k - 1 to the second, down to 1 to the last.
+to its first choice, k - 1 to the second, down to 1 to the last. Ties go to the candidate listed
+first on the first ballot, and no ballots elect 'nothing'.
 """
 function borda_winner(preferences::AbstractVector)
+    if (isempty(preferences))
+        return nothing;
+    end
     local scores = Dict();
     for ballot in preferences, (rank, candidate) in enumerate(ballot)
         scores[candidate] = get(scores, candidate, 0) + length(ballot) - rank + 1;
@@ -207,9 +215,12 @@ end
     condorcet_winner(preferences::AbstractVector)
 
 Return the candidate that beats every other in the pairwise majority comparisons (section 18.4),
-or 'nothing' if the majority preference is cyclic (Condorcet's paradox).
+or 'nothing' if the majority preference is cyclic (Condorcet's paradox) or there are no ballots.
 """
 function condorcet_winner(preferences::AbstractVector)
+    if (isempty(preferences))
+        return nothing;
+    end
     local candidates = collect(first(preferences));
     local beats = (a, b) -> count(ballot -> findfirst(isequal(a), ballot) < findfirst(isequal(b), ballot), preferences) > length(preferences) / 2;
     local i = findfirst(a -> all(a == b || beats(a, b) for b in candidates), candidates);
@@ -220,9 +231,13 @@ end
     vickrey_auction(bids::Dict)
 
 Return the winner of the sealed-bid second-price auction (section 18.4) and the price it pays,
-the second highest bid.
+the second highest bid; a single bidder pays its own bid, a tie goes to the first bidder in
+sorted order at the tied price, and without bids nothing is sold, (nothing, nothing).
 """
 function vickrey_auction(bids::Dict)
+    if (isempty(bids))
+        return nothing, nothing;
+    end
     local ranked = sort(collect(values(bids)), rev=true);
     local winner = argmax(sort(collect(keys(bids))), (b -> bids[b]));
     return winner, (length(ranked) > 1) ? ranked[2] : ranked[1];
