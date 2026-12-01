@@ -421,3 +421,24 @@ let dead_end = Graph{String}(dict=Dict{String, Any}("X"=>Dict("Y"=>1)), directed
                                                 formulate_problem=((state, goal) -> GraphProblem(state, goal, dead_end)))
     @test execute(program, "X") === nothing && isempty(program.seq);
 end
+
+# [Exercises 25.3 and 25.4] the configuration space of the two sliding blocks
+let problem = SlidingManipulatorsProblem((-0.5, 7), (-0.5, -7))
+    @test aima.sliding_manipulators_free((0, 2)) && !aima.sliding_manipulators_free((1.5, -1.5));
+    @test aima.sliding_manipulators_distance((-0.5, 7)) == 5 && aima.sliding_manipulators_distance((5, 6)) == 5;
+    @test problem.potential((0.0, 2.0)) == Inf;
+    @test value(problem, (-0.5, -7.0)) == -1 / 25;
+    @test sort(actions(problem, (-0.5, 2.0))) == [(-0.5, 0.0), (0.0, 0.5), (0.5, 0.0)];   # B cannot go down
+    @test actions(problem, (10.0, 10.0)) == [(-0.5, 0.0), (0.0, -0.5)];
+end
+
+# [Exercise 3.9] the shortest path among polygons, and the agent that localises itself from the
+# vertices it sees
+let square = PolygonObstacle([(1, 1), (3, 1), (3, 3), (1, 3)])
+    local problem = PolygonNavigationProblem((0, 2), (4, 2), [square]);
+    @test !((4.0, 2.0) in actions(problem, (0.0, 2.0))) && (1.0, 1.0) in actions(problem, (0.0, 2.0));
+    @test isapprox(astar_search(problem).path_cost, 2 * sqrt(2) + 2);
+    local program = PolygonNavigationAgentProgram([square], (4, 2));
+    local action = execute(program, [(1.0, -1.0), (1.0, 1.0)]);
+    @test program.state == (0.0, 2.0) && action in [(1.0, -1.0), (1.0, 1.0)];
+end

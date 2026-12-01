@@ -1,6 +1,8 @@
 
 using Statistics;
 
+using Random;
+
 import Base: run;
 
 export AgentProgram,
@@ -14,6 +16,7 @@ export AgentProgram,
         Agent, Wumpus, Explorer,
         isAlive, setAlive,
         Obstacle, Wall, PolygonObstacle, ContinuousWorld, add_obstacle,
+        polygon_entry, polygon_contains, PolygonWorld, visible_vertices,
         Dirt, Gold, Pit, Arrow,
         execute, rule_match, interpret_input, update_state,
         TableDrivenVacuumAgent,
@@ -1045,4 +1048,153 @@ Add to the world the polygonal obstacle with the vertices 'coordinates'.
 function add_obstacle(e::ContinuousWorld, coordinates::AbstractVector)
     push!(e.objects, PolygonObstacle(coordinates));
     nothing;
+end
+
+# The geometric tests of a PolygonObstacle assume a convex polygon.
+
+# the sides of the polygon, as pairs of consecutive vertices
+polygon_edges(o::PolygonObstacle) = zip(o.coordinates, vcat(o.coordinates[2:end], o.coordinates[1:1]));
+
+# 1 if the vertices go counterclockwise, -1 otherwise
+polygon_orientation(o::PolygonObstacle) =
+    (sum((x1 * y2 - x2 * y1) for ((x1, y1), (x2, y2)) in polygon_edges(o)) > 0) ? 1 : -1;
+
+"""
+    polygon_entry(o::PolygonObstacle, p, q; eps=1e-9)
+
+Return the fraction t of the segment p -> q at which it first enters the interior of the convex
+polygon, or nothing if it never does (touching a side or a vertex is not entering).
+"""
+function polygon_entry(o::PolygonObstacle, p, q; eps::Float64=1e-9)
+    # p + t (q - p) is inside iff a + t b > 0 for every side (Cyrus-Beck clipping)
+    local orientation = polygon_orientation(o);
+    local d = (q[1] - p[1], q[2] - p[2]);
+    local lo, hi = 0.0, 1.0;
+    for ((x1, y1), (x2, y2)) in polygon_edges(o)
+        local ex, ey = x2 - x1, y2 - y1;
+        local a = orientation * (ex * (p[2] - y1) - ey * (p[1] - x1));
+        local b = orientation * (ex * d[2] - ey * d[1]);
+        if (abs(b) < 1e-12)
+            if (a <= eps)
+                return nothing;
+            end
+        elseif (b > 0)
+            lo = max(lo, (eps - a) / b);
+        else
+            hi = min(hi, (eps - a) / b);
+        end
+    end
+    return (lo < hi - 1e-9) ? lo : nothing;
+end
+
+"""
+    polygon_contains(o::PolygonObstacle, point)
+
+Return whether the point is strictly inside the convex polygon.
+"""
+function polygon_contains(o::PolygonObstacle, point)
+    local orientation = polygon_orientation(o);
+    return all(orientation * ((x2 - x1) * (point[2] - y1) - (y2 - y1) * (point[1] - x1)) > 1e-9
+                for ((x1, y1), (x2, y2)) in polygon_edges(o));
+end
+
+#=
+
+    PolygonWorld is the navigation problem of exercise 3.9 as an environment (exercise 4.12):
+
+    convex polygonal obstacles and a fixed goal. The percept is the array of the positions,
+
+    relative to the agent, of the visible vertices, and an action is a vector: the agent moves
+
+    along it until it first meets an obstacle. With probability 'error' the agent ends instead
+
+    at another visible vertex chosen at random by 'rng' (or does not move, if there is none). An
+
+    agent at the goal that returns the zero vector gains 1000 and is teleported to a random point
+
+    outside the obstacles; every unit of distance costs 1. The environment counts the goals
+
+    reached and the distance travelled.
+
+=#
+mutable struct PolygonWorld <: Environment
+    objects::Array{EnvironmentObject, 1}
+    agents::Array{Agent, 1}
+    width::Float64
+    height::Float64
+    goal::Tuple{Float64, Float64}
+    error::Float64
+    rng::AbstractRNG
+    goals_reached::Int64
+    distance::Float64
+
+    function PolygonWorld(polygons::AbstractVector, goal; width::Real=10, height::Real=10, error::Real=0.0,
+                        rng::AbstractRNG=RandomDeviceInstance)
+        local world = new(EnvironmentObject[], Agent[], Float64(width), Float64(height),
+                        (Float64(goal[1]), Float64(goal[2])), Float64(error), rng, 0, 0.0);
+        for polygon in polygons
+            push!(world.objects, PolygonObstacle(polygon));
+        end
+        return world;
+    end
+end
+
+# the PolygonObstacles of the world and all their vertices
+polygon_obstacles(e::PolygonWorld) = PolygonObstacle[o for o in e.objects if (o isa PolygonObstacle)];
+
+polygon_vertices(e::PolygonWorld) = [v for o in polygon_obstacles(e) for v in o.coordinates];
+
+# can one go from p to q in a straight line without entering an obstacle?
+polygon_visible(obstacles::AbstractVector, p, q) = all(polygon_entry(o, p, q) === nothing for o in obstacles);
+
+"""
+    visible_vertices(e::PolygonWorld, p)
+
+Return the vertices of the obstacles that can be seen from the point p.
+"""
+visible_vertices(e::PolygonWorld, p) = [v for v in polygon_vertices(e) if polygon_visible(polygon_obstacles(e), p, v)];
+
+# a random point of the world that is not inside an obstacle
+function random_location(e::PolygonWorld)
+    while (true)
+        local point = (rand(e.rng) * e.width, rand(e.rng) * e.height);
+        if (!any(polygon_contains(o, point) for o in polygon_obstacles(e)))
+            return point;
+        end
+    end
+end
+
+default_location(e::PolygonWorld, obj::EnvironmentObject) = random_location(e);
+
+function percept(e::PolygonWorld, a::EnvironmentAgent)
+    local (x, y) = a.location;
+    return [(vx - x, vy - y) for (vx, vy) in visible_vertices(e, a.location)];
+end
+
+execute_action(e::PolygonWorld, a::EnvironmentAgent, action::Nothing) = nothing;
+
+function execute_action(e::PolygonWorld, a::EnvironmentAgent, action::Tuple{Any, Any})
+    local p = a.location;
+    if (action[1] == 0 && action[2] == 0)
+        if (distance2(p, e.goal) < 1e-12)
+            a.performance = a.performance + 1000;
+            e.goals_reached = e.goals_reached + 1;
+            a.location = random_location(e);
+        end
+        return nothing;
+    end
+    local q = (p[1] + action[1], p[2] + action[2]);
+    if (rand(e.rng) < e.error)
+        local others = [v for v in visible_vertices(e, p) if (distance2(v, q) > 1e-12 && v != p)];
+        # the index is drawn from a float, the same on every version of Julia
+        q = isempty(others) ? p : others[min(length(others), 1 + floor(Int64, rand(e.rng) * length(others)))];
+    end
+    local entries = [t for t in (polygon_entry(o, p, q) for o in polygon_obstacles(e)) if (t !== nothing)];
+    local t = minimum(vcat([1.0], entries));
+    local destination = (p[1] + t * (q[1] - p[1]), p[2] + t * (q[2] - p[2]));
+    local travelled = distance(p, destination);
+    a.performance = a.performance - travelled;
+    e.distance = e.distance + travelled;
+    a.location = destination;
+    return nothing;
 end
