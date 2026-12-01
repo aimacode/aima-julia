@@ -118,9 +118,10 @@ end
 struct RandomAgentProgram <: AgentProgram
     isTracing::Bool
     actions::Array{String, 1}
+    rng::AbstractRNG
 
-    function RandomAgentProgram(actions::Array{String, 1}; trace::Bool=false)
-        return new(Bool(trace), deepcopy(actions));
+    function RandomAgentProgram(actions::Array{String, 1}; trace::Bool=false, rng::AbstractRNG=RandomDeviceInstance)
+        return new(Bool(trace), deepcopy(actions), rng);
     end
 end
 
@@ -426,10 +427,10 @@ Return an action by using the given random agent program 'ap' and percept 'perce
 when the program has no actions.
 """
 function execute(ap::RandomAgentProgram, percept::Tuple{Any, Any})
-    return isempty(ap.actions) ? "NoOp" : rand(RandomDeviceInstance, ap.actions);
+    return isempty(ap.actions) ? "NoOp" : rand(ap.rng, ap.actions);
 end
 
-execute(ap::RandomAgentProgram, percept::AbstractVector) = isempty(ap.actions) ? "NoOp" : rand(RandomDeviceInstance, ap.actions);
+execute(ap::RandomAgentProgram, percept::AbstractVector) = isempty(ap.actions) ? "NoOp" : rand(ap.rng, ap.actions);
 
 function rule_match(state, rules::Array{Rule, 1})
     for element in rules
@@ -554,8 +555,8 @@ end
 Return an agent that randomly chooses one of the possible actions in the
 vacuum environment.
 """
-function RandomVacuumAgent()
-    return Agent(RandomAgentProgram(["Right", "Left", "Suck", "NoOp"]));
+function RandomVacuumAgent(; rng::AbstractRNG=RandomDeviceInstance)
+    return Agent(RandomAgentProgram(["Right", "Left", "Suck", "NoOp"], rng=rng));
 end
 
 # Declare Environment as a supertype for Environment implementations
