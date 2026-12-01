@@ -35,6 +35,7 @@ export Problem, InstrumentedProblem,
         EightPuzzle, NPuzzle, find_blank_square, check_solvability,
         DisjointSets, make_set!, union!, TravelingSalesman,
         PourProblem, directions4, directions8, PeakFindingProblem, GridProblem, passable,
+        SlidingManipulatorsProblem, PolygonNavigationProblem, PolygonNavigationAgentProgram,
         GraphProblemStochastic, vacuum_world,
         stochastic_hill_climbing, first_choice_hill_climbing, random_restart_hill_climbing,
         local_beam_search, simulated_annealing_full,
@@ -1160,12 +1161,13 @@ function sma_star_search(problem::T, memory::Int64; h::Union{Nothing, Function}=
 end
 
 """
-    hill_climbing(problem::T) where {T <: AbstractProblem}
+    hill_climbing(problem::T; rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractProblem}
 
 Return a state that is a local maximum for the given problem 'problem' by using
-the hill-climbing search algorithm (Fig. 4.2) on the initial state of the problem.
+the hill-climbing search algorithm (Fig. 4.2) on the initial state of the problem, the ties
+among the best neighbors broken at random by 'rng'.
 """
-function hill_climbing(problem::T) where {T <: AbstractProblem}
+function hill_climbing(problem::T; rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractProblem}
     local current_node = Node{typeof(problem.initial)}(problem.initial);
     while (true)
         local neighbors = expand(current_node, problem);
@@ -1175,7 +1177,7 @@ function hill_climbing(problem::T) where {T <: AbstractProblem}
         local neighbor = argmax_random_tie(neighbors,
                                             (function(n::Node,; p::AbstractProblem=problem)
                                                 return value(p, n.state);
-                                            end));
+                                            end), rng=rng);
         if (value(problem, neighbor.state) <= value(problem, current_node.state))
             break;
         end
@@ -2411,6 +2413,199 @@ get_result(problem::GridProblem, state::Tuple{Int64, Int64}, action::String) =
 goal_test(problem::GridProblem, state::Tuple{Int64, Int64}) = (state == problem.goal);
 
 heuristic(problem::GridProblem, node::Node) = Float64(sum(abs.(node.state .- problem.goal)));
+
+#=
+
+    SlidingManipulatorsProblem is the configuration space of two square blocks of side 2 of
+
+    exercises 25.3 and 25.4: A slides along the x-axis and B along the y-axis, both between
+
+    -'limit' and 'limit', and a configuration (x, y) gives the centres of A, at (x, 0), and of B,
+
+    at (0, y). The blocks may touch but not overlap. The space is discretised with the given
+
+    step, and hill climbing descends the potential, by default that of exercise 25.4:
+
+    D(A, Goal)^2 + D(B, Goal)^2 + 1 / D(A, B)^2.
+
+=#
+struct SlidingManipulatorsProblem <: AbstractProblem
+    initial::Tuple{Float64, Float64}
+    goal::Tuple{Float64, Float64}
+    step::Float64
+    limit::Float64
+    potential::Function
+
+    function SlidingManipulatorsProblem(initial, goal; step::Real=0.5, potential::Union{Nothing, Function}=nothing, limit::Real=10)
+        local g = (Float64(goal[1]), Float64(goal[2]));
+        return new((Float64(initial[1]), Float64(initial[2])), g, Float64(step), Float64(limit),
+                    (potential === nothing) ? (state -> sliding_manipulators_potential(g, state)) : potential);
+    end
+end
+
+# the blocks do not overlap (touching is allowed)
+sliding_manipulators_free(state) = (abs(state[1]) >= 2 || abs(state[2]) >= 2);
+
+# the distance between the closest points of A and B
+sliding_manipulators_distance(state) = hypot(max(0, abs(state[1]) - 2), max(0, abs(state[2]) - 2));
+
+"""
+    sliding_manipulators_potential(goal, state)
+
+Return D(A, Goal)^2 + D(B, Goal)^2 + 1 / D(A, B)^2, infinite when the blocks touch.
+"""
+function sliding_manipulators_potential(goal, state)
+    local d = sliding_manipulators_distance(state);
+    return (state[1] - goal[1])^2 + (state[2] - goal[2])^2 + ((d > 0) ? 1 / d^2 : Inf);
+end
+
+# move A or B by one step, staying on the rods and in free space
+function actions(problem::SlidingManipulatorsProblem, state::Tuple{Float64, Float64})
+    local moves = [(problem.step, 0.0), (-problem.step, 0.0), (0.0, problem.step), (0.0, -problem.step)];
+    return [m for m in moves if (all(abs(c) <= problem.limit for c in state .+ m) && sliding_manipulators_free(state .+ m))];
+end
+
+get_result(problem::SlidingManipulatorsProblem, state::Tuple{Float64, Float64}, action::Tuple{Float64, Float64}) = state .+ action;
+
+goal_test(problem::SlidingManipulatorsProblem, state::Tuple{Float64, Float64}) = (state == problem.goal);
+
+# hill climbing maximises, so the value is minus the potential
+value(problem::SlidingManipulatorsProblem, state::Tuple{Float64, Float64}) = -problem.potential(state);
+
+#=
+
+    PolygonNavigationProblem is the shortest path between two points of a plane with convex
+
+    polygonal obstacles (exercise 3.9): the states are the start, the goal and the vertices of
+
+    the obstacles, and an action goes straight to a state that is visible from the current one.
+
+=#
+struct PolygonNavigationProblem <: AbstractProblem
+    initial::Tuple{Float64, Float64}
+    goal::Tuple{Float64, Float64}
+    obstacles::Vector{PolygonObstacle}
+    points::Vector{Tuple{Float64, Float64}}
+
+    function PolygonNavigationProblem(initial, goal, obstacles::AbstractVector)
+        local g = (Float64(goal[1]), Float64(goal[2]));
+        return new((Float64(initial[1]), Float64(initial[2])), g, obstacles,
+                    vcat([g], [v for o in obstacles for v in o.coordinates]));
+    end
+end
+
+actions(problem::PolygonNavigationProblem, state::Tuple{Float64, Float64}) =
+    [q for q in problem.points if (q != state && polygon_visible(problem.obstacles, state, q))];
+
+get_result(problem::PolygonNavigationProblem, state::Tuple{Float64, Float64}, action::Tuple{Float64, Float64}) = action;
+
+goal_test(problem::PolygonNavigationProblem, state::Tuple{Float64, Float64}) = (state == problem.goal);
+
+path_cost(problem::PolygonNavigationProblem, cost::Float64, state1::Tuple{Float64, Float64}, action, state2::Tuple{Float64, Float64}) =
+    cost + distance(state1, state2);
+
+heuristic(problem::PolygonNavigationProblem, node::Node) = distance(node.state, problem.goal);
+
+#=
+
+    PolygonNavigationAgentProgram is a problem-solving agent for the PolygonWorld (exercise 4.12).
+
+    It knows the obstacles and the goal but not its own position, which it finds by matching the
+
+    percept (the visible vertices, relative to itself) with the map; it then follows the shortest
+
+    path to the goal, and at the goal returns the zero vector. When it finds itself where it did
+
+    not plan to be (a motion error), it recovers by one of three schemes: "back" goes back to where
+
+    the failed move started and resumes the old plan, "route" heads for the closest point of the
+
+    old route and resumes from there, and "replan" plans a new route to the goal. The agent writes
+
+    its commentary in 'log'.
+
+=#
+mutable struct PolygonNavigationAgentProgram <: AgentProgram
+    obstacles::Vector{PolygonObstacle}
+    goal::Tuple{Float64, Float64}
+    recovery::String
+    tolerance::Float64
+    vertices::Vector{Tuple{Float64, Float64}}
+    state::Union{Nothing, Tuple{Float64, Float64}}
+    route::Vector{Tuple{Float64, Float64}}          # the points still to visit
+    expected::Union{Nothing, Tuple{Float64, Float64}}   # where the last move should have taken the agent
+    previous::Union{Nothing, Tuple{Float64, Float64}}   # where the last move started
+    log::Vector{String}
+
+    function PolygonNavigationAgentProgram(obstacles::AbstractVector, goal; recovery::String="replan", tolerance::Float64=1e-6)
+        return new(obstacles, (Float64(goal[1]), Float64(goal[2])), recovery, tolerance,
+                    [v for o in obstacles for v in o.coordinates], nothing, [], nothing, nothing, String[]);
+    end
+end
+
+"""
+    update_state(program::PolygonNavigationAgentProgram, percept::AbstractVector)
+
+Localise: return the position p such that the vertices visible from p, relative to p, are
+exactly the percept (each location is assumed to have a different view).
+"""
+function update_state(program::PolygonNavigationAgentProgram, percept::AbstractVector)
+    if (isempty(percept))
+        return program.state;
+    end
+    local seen = sort(percept);
+    for v in program.vertices
+        local p = (v[1] - seen[1][1], v[2] - seen[1][2]);
+        local view = sort([(w[1] - p[1], w[2] - p[2]) for w in program.vertices
+                            if (polygon_visible(program.obstacles, p, w))]);
+        if (length(view) == length(seen) && all(distance(a, b) < program.tolerance for (a, b) in zip(view, seen)))
+            return p;
+        end
+    end
+    return program.state;
+end
+
+# the points after start on the shortest path from start to goal
+function polygon_path(program::PolygonNavigationAgentProgram, start, goal)
+    local node = astar_search(PolygonNavigationProblem(start, goal, program.obstacles));
+    return (node === nothing) ? Tuple{Float64, Float64}[] : [n.state for n in path(node)][2:end];
+end
+
+polygon_at(program::PolygonNavigationAgentProgram, p, q) = (q !== nothing && distance(p, q) < program.tolerance);
+
+# rebuild the route after a motion error, by the chosen scheme
+function recover(program::PolygonNavigationAgentProgram, position)
+    local old = vcat([program.expected], program.route);
+    if (program.recovery == "back")
+        program.route = vcat(polygon_path(program, position, program.previous), old);
+    elseif (program.recovery == "route")
+        local closest = argmin([distance(position, q) for q in old]);
+        program.route = vcat(polygon_path(program, position, old[closest]), old[(closest + 1):end]);
+    else
+        program.route = polygon_path(program, position, program.goal);
+    end
+    push!(program.log, string("motion error: at ", position, " instead of ", program.expected, ", ", program.recovery));
+    nothing;
+end
+
+function execute(program::PolygonNavigationAgentProgram, percept::AbstractVector)
+    program.state = update_state(program, percept);
+    local position = program.state;
+    if (polygon_at(program, position, program.goal))
+        push!(program.log, "at the goal");
+        program.route, program.expected = Tuple{Float64, Float64}[], nothing;
+        return (0.0, 0.0);
+    end
+    if (program.expected !== nothing && !polygon_at(program, position, program.expected))
+        recover(program, position);
+    end
+    if (isempty(program.route))
+        push!(program.log, string("localised at ", position, ", planning"));
+        program.route = polygon_path(program, position, program.goal);
+    end
+    program.previous, program.expected = position, popfirst!(program.route);
+    return (program.expected[1] - position[1], program.expected[2] - position[2]);
+end
 
 #=
 

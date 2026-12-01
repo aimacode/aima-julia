@@ -234,3 +234,26 @@ let env = WumpusEnvironment(), explorer = Explorer(RandomAgentProgram(["Forward"
     execute_action(env, explorer, "Shoot");
     @test explorer.performance == -1 - 1 - 9 - 1 && !env.scream;
 end
+
+# an agent program that does nothing, to move an agent by hand
+struct IdleAgentProgram <: AgentProgram end
+
+aima.execute(::IdleAgentProgram, percept) = nothing;
+
+# [Exercise 4.12] a PolygonObstacle clips segments, and the PolygonWorld moves an agent along a
+# vector until the first obstacle, rewards it at the goal and teleports it outside the obstacles
+let square = PolygonObstacle([(1, 1), (3, 1), (3, 3), (1, 3)])
+    @test polygon_contains(square, (2, 2)) && !polygon_contains(square, (1, 2)) && !polygon_contains(square, (4, 2));
+    @test isapprox(polygon_entry(square, (0, 2), (4, 2)), 0.25);
+    @test polygon_entry(square, (1, 1), (3, 1)) === nothing && polygon_entry(square, (0, 0), (1, 1)) === nothing;
+    local world = PolygonWorld([[(1, 1), (3, 1), (3, 3), (1, 3)]], (4, 2), rng=MersenneTwister(1));
+    local agent = Agent(IdleAgentProgram());
+    add_object(world, agent, location=(0.0, 2.0));
+    @test sort(percept(world, agent)) == [(1.0, -1.0), (1.0, 1.0)];
+    execute_action(world, agent, (4, 0));   # stopped by the square
+    @test all(isapprox.(agent.location, (1.0, 2.0))) && isapprox(agent.performance, -1.0);
+    agent.location = (4.0, 2.0);
+    execute_action(world, agent, (0, 0));   # at the goal: reward and teleport
+    @test world.goals_reached == 1 && isapprox(agent.performance, 999.0);
+    @test agent.location != (4.0, 2.0) && !polygon_contains(square, agent.location);
+end

@@ -218,3 +218,18 @@ end
         @test state == (8, 8);
     end
 end
+
+@testset "ch25_ex4" begin
+    # 25-Robotics/ex_4
+    local start, goal = (-0.5, 7.0), (-0.5, -7.0);
+    local plain = SlidingManipulatorsProblem(start, goal);
+    # rewards A for leaving B's path (|x| >= 2.5) while B has not gone past A
+    local out_of_the_way(state) = plain.potential(state) + ((state[2] > -2) ? 10 * max(0, 2.5 - abs(state[1])) : 0);
+    local helped = SlidingManipulatorsProblem(start, goal, potential=out_of_the_way);
+    for seed in 0:19   # hill_climbing breaks ties at random
+        local stuck = hill_climbing(plain, rng=MersenneTwister(seed));
+        @test stuck != goal && stuck[2] > 2;   # B stops above A
+        @test all(value(plain, get_result(plain, stuck, a)) < value(plain, stuck) for a in actions(plain, stuck));
+        @test hill_climbing(helped, rng=MersenneTwister(seed)) == goal;
+    end
+end

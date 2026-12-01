@@ -375,3 +375,56 @@ cell_name(c) = string(c[1], ",", c[2]);
     end
     @test state == cell_name(grid_goal);
 end
+
+# the world of exercise 3.9, with the goal in the top right corner
+const polygon_world_obstacles = [[(2, 1), (4, 1), (4, 4), (2, 4)], [(5, 2), (7, 3), (6, 6)], [(1, 5), (3, 5), (3, 7), (1, 7)]];
+
+const polygon_world_goal = (8.0, 7.0);
+
+# run the agent until it has reached the goal 'episodes' times; return the world, the agent, its
+# program and, per episode, the start and the distance travelled
+function navigate(error::Float64, recovery::String, seed::Int64; episodes::Int64=20, max_steps::Int64=1000)
+    local world = PolygonWorld(polygon_world_obstacles, polygon_world_goal, error=error, rng=MersenneTwister(seed));
+    local program = PolygonNavigationAgentProgram(aima.polygon_obstacles(world), polygon_world_goal, recovery=recovery);
+    local agent = Agent(program);
+    add_object(world, agent);
+    local runs, start, travelled = [], agent.location, 0.0;
+    for _ in 1:max_steps
+        world.goals_reached == episodes && break;
+        local goals = world.goals_reached;
+        aima.step(world);
+        if (world.goals_reached > goals)
+            push!(runs, (start, world.distance - travelled));
+            start, travelled = agent.location, world.distance;
+        end
+    end
+    return world, agent, program, runs;
+end
+
+@testset "ch04_ex12" begin
+    # 4-Beyond-Classical-Search/ex_12
+    local world, agent, program, runs = navigate(0.0, "replan", 12);
+    @test world.goals_reached == 20 && length(runs) == 20;
+    @test isapprox(agent.performance, 1000 * 20 - world.distance);
+    for (start, travelled) in runs   # each run is a shortest path from where the agent landed
+        local best = astar_search(PolygonNavigationProblem(start, polygon_world_goal, aima.polygon_obstacles(world))).path_cost;
+        @test isapprox(travelled, best, atol=1e-6) && travelled >= aima.utils.distance(start, polygon_world_goal) - 1e-9;
+    end
+    # with motion errors every recovery scheme still reaches the goal every time
+    local totals = Dict{String, Float64}();
+    for recovery in ("back", "route", "replan")
+        local runs_with_two_errors = 0;
+        totals[recovery] = 0.0;
+        for seed in 0:9
+            local world, agent, program, runs = navigate(0.3, recovery, seed);
+            @test world.goals_reached == 20;
+            @test isapprox(agent.performance, 1000 * 20 - world.distance);
+            totals[recovery] = totals[recovery] + world.distance;
+            local episodes = split(join(program.log, " "), "at the goal");
+            runs_with_two_errors = runs_with_two_errors + count(e -> length(findall("motion error", e)) >= 2, episodes);
+        end
+        @test runs_with_two_errors > 0;   # the agent overcomes two motion errors in a run
+    end
+    # going back to where the error happened costs more than replanning from where one is
+    @test totals["replan"] < totals["back"];
+end
