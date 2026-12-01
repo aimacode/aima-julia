@@ -611,23 +611,23 @@ end
 mutable struct PermutationCipherDecoder
     P_words::UnigramWordModel
     P1::UnigramWordModel
-    P2::NgramWordModel
+    P2::CountingProbabilityDistribution
     character_domain::Set
     ciphertext::String
 
     function PermutationCipherDecoder(training_text::String)
         return new(UnigramWordModel(extract_words(training_text)),
                     UnigramWordModel(collect(training_text)),
-                    NgramWordModel(2, extract_words(training_text)));
+                    CountingProbabilityDistribution(bigrams(training_text)));
     end
 end
 
 """
     score_text(pcd::PermutationCipherDecoder, code::AbstractVector)
 
-Return a score for the given code 'code' by obtaining the product of word scores, 1-gram scores,
-and 2-gram scores. Since these values can get very small, this function will use the logarithms
-of the scores to calculate the result.
+Return a score for the given code 'code' from the product of word scores, 1-gram scores,
+and 2-gram scores. Since this product can get very small, the score is its negated logarithm
+(lower is better).
 """
 function score_text(pcd::PermutationCipherDecoder, code::AbstractVector)
     local full_code::Dict = Dict(code);
@@ -640,10 +640,11 @@ function score_text(pcd::PermutationCipherDecoder, code::AbstractVector)
                                         return full_code[c];
                                     end),
                                     pcd.ciphertext));
-    local log_P::Float64 = (sum((log(pcd.P_words[word]) + 1e-20) for word in extract_words(text)) +
+    local log_P::Float64 = (sum((log(pcd.P_words[word] + 1e-20) for word in extract_words(text))) +
                             sum((log(pcd.P1[c] + 0.00001) for c in text)) +
                             sum((log(pcd.P2[bigram] + 1e-10) for bigram in bigrams(text))));
-    return -exp(log_P);
+    # the negated log probability: lower is better, as the search minimizes it
+    return -log_P;
 end
 
 """
