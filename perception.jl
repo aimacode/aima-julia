@@ -42,6 +42,14 @@ function convolve2d(image::AbstractMatrix, kernel::AbstractMatrix)
     return full[(r + 1):(r + n1), (c + 1):(c + n2)];
 end
 
+# the convolution of the image padded by replicating its border pixels, so that the frame of the
+# image does not show up as an edge (zero padding makes a step at the border of a bright image)
+function convolve2d_replicated(image::AbstractMatrix, kernel::AbstractMatrix)
+    local (n1, n2), r = size(image), maximum(size(kernel));
+    local padded = image[clamp.((1 - r):(n1 + r), 1, n1), clamp.((1 - r):(n2 + r), 1, n2)];
+    return convolve2d(padded, kernel)[(r + 1):(r + n1), (r + 1):(r + n2)];
+end
+
 """
     gaussian_kernel_2d(size=3, sigma=0.5)
 
@@ -60,8 +68,8 @@ Return the edges of the image (section 25.3.1), found by the differences of the 
 in the two directions and normalized in [0, 255].
 """
 function gradient_edge_detector(image::AbstractMatrix)
-    local y_edges = convolve2d(image, [1 -1]);
-    local x_edges = convolve2d(image, reshape([1, -1], 2, 1));
+    local y_edges = convolve2d_replicated(image, [1 -1]);
+    local x_edges = convolve2d_replicated(image, reshape([1, -1], 2, 1));
     return array_normalization(x_edges .+ y_edges, 0, 255);
 end
 
@@ -75,7 +83,7 @@ function gaussian_derivative_edge_detector(image::AbstractMatrix)
     local g = gaussian_kernel_2d();
     local x_filter = convolve2d(g, [1 -1]);
     local y_filter = convolve2d(g, reshape([1, -1], 2, 1));
-    return array_normalization(convolve2d(image, x_filter) .+ convolve2d(image, y_filter), 0, 255);
+    return array_normalization(convolve2d_replicated(image, x_filter) .+ convolve2d_replicated(image, y_filter), 0, 255);
 end
 
 """
@@ -84,7 +92,7 @@ end
 Return the edges of the image found by the Laplacian filter, normalized in [0, 255].
 """
 function laplacian_edge_detector(image::AbstractMatrix)
-    return array_normalization(convolve2d(image, [0 -1 0; -1 4 -1; 0 -1 0]), 0, 255);
+    return array_normalization(convolve2d_replicated(image, [0 -1 0; -1 4 -1; 0 -1 0]), 0, 255);
 end
 
 """
@@ -171,7 +179,8 @@ of its cluster. The centers start equally spaced between the darkest and the bri
 """
 function group_contour_detection(image::AbstractMatrix, cluster_num::Int64=2; iterations::Int64=10)
     local pixels = vec(Float64.(image));
-    local centers = collect(range(minimum(pixels), stop=maximum(pixels), length=cluster_num));
+    # the centers start evenly spaced over the intensities (a single one at the darkest)
+    local centers = (cluster_num == 1) ? [minimum(pixels)] : collect(range(minimum(pixels), stop=maximum(pixels), length=cluster_num));
     local labels = ones(Int64, length(pixels));
     for k in 1:iterations
         labels = [argmin(abs.(centers .- p)) for p in pixels];

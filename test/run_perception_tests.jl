@@ -87,9 +87,12 @@ end
 
 # edge cases
 
-# a constant array is normalized to the minimum of the range, and a flat image has no edges
+# a constant array is normalized to the minimum of the range, and a flat image has no edges, also
+# along its border, and neither has an image of a single pixel
 @test array_normalization([3, 3, 3], 0, 1) == [0, 0, 0];
-@test all(iszero, laplacian_edge_detector(zeros(4, 4)));
+for detector in (gradient_edge_detector, gaussian_derivative_edge_detector, laplacian_edge_detector)
+    @test all(iszero, detector(fill(7.0, 4, 4))) && all(iszero, detector(fill(7.0, 1, 1)));
+end
 
 # a 1 x 1 kernel equal to 1 is the identity
 @test convolve2d([1 2; 3 4], ones(1, 1)) == [1 2; 3 4];
@@ -109,3 +112,15 @@ end
 
 # a constant image has no gradient, so its HOG descriptor is 0
 @test all(iszero, hog(fill(7.0, 16, 16), cell_size=8, bins=9, block_size=2));
+
+# segmentation into a single region gives every pixel the mean intensity, and a constant image stays
+# one region whatever the number of clusters
+@test group_contour_detection([1.0 5.0; 3.0 7.0], 1) == fill(4.0, 2, 2);
+@test group_contour_detection(fill(9.0, 3, 3), 2) == fill(9.0, 3, 3);
+
+# ROI pooling of no regions gives no pooled maps
+@test isempty(pool_rois(reshape(collect(Float64, 1:24), 4, 6, 1), [], 1, 1));
+
+# an image of a single cell has no full block, so its HOG descriptor is the histogram of the cell:
+# a horizontal gradient of 1 in each of the 64 pixels, all in the first bin
+@test hog(repeat(collect(0.0:7.0)', 8, 1), cell_size=8, bins=9, block_size=2) == vcat([64.0], zeros(8));
