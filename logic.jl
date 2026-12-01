@@ -2473,11 +2473,13 @@ added. Return true when the empty clause is derived, false when the clauses are 
 more than max_clauses have been generated.
 """
 function fol_resolution(clauses::AbstractVector, query::Expression; equality::Bool=false, max_clauses::Int64=5000)
-    local usable = Expression[c for c in clauses if (!is_tautology(c))];
+    # the input clauses are factored too, or a refutation that needs a factor of them is missed
+    local usable = Expression[d for c in clauses for d in vcat([c], fol_factors(c)) if (!is_tautology(d))];
     local seen = Set{String}(canonical_clause(c) for c in usable);
     local negated = make_clause([negate_literal(c) for c in conjuncts(query)]);
     local support = Expression[negated];
-    push!(seen, canonical_clause(negated));
+    append!(support, [d for d in fol_factors(negated) if (!(canonical_clause(d) in seen))]);
+    union!(seen, Set(canonical_clause(d) for d in support));
     while (length(support) != 0)
         sort!(support, by=(c -> length(disjuncts(c))));
         local given = popfirst!(support);
