@@ -2,7 +2,8 @@
 export PassiveADPAgentMDP, PassiveADPAgentProgram,
         PassiveTDAgentProgram, QLearningAgentProgram,
         PassiveDUEAgentProgram, estimate_U, SARSALearningAgentProgram, ExploratoryADPAgentProgram,
-        take_single_action, run_single_trial;
+        take_single_action, run_single_trial,
+        tic_tac_toe_features, linear_evaluation, linear_evaluation_player, td_self_play;
 
 #=
 
@@ -540,4 +541,108 @@ function execute(eadpap::ExploratoryADPAgentProgram, percept::Tuple{Any, Any})
         eadpap.action = argmax(a -> optimistic_value(eadpap, s_prime, a), collect(eadpap.actions));
     end
     return eadpap.action;
+end
+
+#=
+
+    Exercise 21.9: TD learning of an evaluation function by self-play.
+
+=#
+
+"""
+    tic_tac_toe_features(state::TicTacToeState)
+
+Return the features of a tic-tac-toe state, for an evaluation from the point of view of X: the
+number of lines holding one X and no O, and one O and no X; who holds the centre; and the number
+of lines holding two X and no O, and two O and no X, counted separately when X and when O is to
+move (a pair of the player to move wins at once).
+"""
+function tic_tac_toe_features(state::TicTacToeState)
+    local lines = vcat([[(x, y) for x in 1:3] for y in 1:3],
+                        [[(x, y) for y in 1:3] for x in 1:3],
+                        [[(i, i) for i in 1:3], [(i, 4 - i) for i in 1:3]]);
+    local f = zeros(Float64, 8);
+    local turn::Int64 = (state.turn == "X") ? 0 : 2;
+    for line in lines
+        local marks = [get(state.board, square, nothing) for square in line];
+        local x, o = count(==("X"), marks), count(==("O"), marks);
+        if ((x, o) == (1, 0))
+            f[1] += 1;
+        elseif ((x, o) == (0, 1))
+            f[2] += 1;
+        elseif ((x, o) == (2, 0))
+            f[5 + turn] += 1;
+        elseif ((x, o) == (0, 2))
+            f[6 + turn] += 1;
+        end
+    end
+    f[3] = Float64(get(state.board, (2, 2), nothing) == "X");
+    f[4] = Float64(get(state.board, (2, 2), nothing) == "O");
+    return f;
+end
+
+"""
+    linear_evaluation(game::T, weights::AbstractVector, features::Function, state) where {T <: AbstractGame}
+
+Return the utility of the state for the first player: the true one in a terminal state, the
+linear function weights . features(state) otherwise.
+"""
+function linear_evaluation(game::T, weights::AbstractVector, features::Function, state) where {T <: AbstractGame}
+    if (terminal_test(game, state))
+        return Float64(utility(game, state, to_move(game, game.initial)));
+    end
+    return sum(weights .* features(state));
+end
+
+"""
+    linear_evaluation_player(weights::AbstractVector, features::Function; depth::Int64=0)
+
+Return a player (a function of the game and the state that returns a move) that chooses its move
+by alpha-beta search cut off after 'depth' replies (with depth 0, it just looks one move ahead),
+evaluating the states with the linear function from the point of view of the player to move.
+"""
+function linear_evaluation_player(weights::AbstractVector, features::Function; depth::Int64=0)
+    return (function(game::AbstractGame, state)
+                local sign::Float64 = (to_move(game, state) == to_move(game, game.initial)) ? 1.0 : -1.0;
+                local evaluate = (s -> sign * linear_evaluation(game, weights, features, s));
+                if (depth == 0)
+                    return argmax(collect(actions(game, state)), (move -> evaluate(result(game, state, move))));
+                end
+                return alphabeta_search(state, game, d=depth, evaluation_fn=evaluate);
+            end);
+end
+
+"""
+    td_self_play(game::T, features::Function; episodes::Int64=2000, alpha::Float64=0.01, epsilon::Float64=0.1, weights::Union{Nothing, AbstractVector}=nothing, rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractGame}
+
+Return the weights of a linear evaluation function learned by two reinforcement learning agents
+that share it and play each other (Exercise 21.9). After every move the weights take the
+generalized TD step of Equation 21.13 (with gamma = 1) towards the evaluation of the next state,
+theta_i <- theta_i + alpha (R + U(s') - U(s)) dU(s)/dtheta_i where U(s) = theta . f(s), and the
+game gives a reward only when it ends, the utility of the final state for the first player,
+which is then the value of s'. Each agent moves greedily on the current evaluation, or at random
+with probability 'epsilon'.
+"""
+function td_self_play(game::T, features::Function; episodes::Int64=2000, alpha::Float64=0.01, epsilon::Float64=0.1,
+                    weights::Union{Nothing, AbstractVector}=nothing, rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractGame}
+    local theta::Vector{Float64} = (weights === nothing) ? zeros(Float64, length(features(game.initial))) : Float64.(weights);
+    for episode in 1:episodes
+        local state = game.initial;
+        while (!terminal_test(game, state))
+            local moves = collect(actions(game, state));
+            local move;
+            if (rand(rng) < epsilon)
+                # a uniform choice from rand(rng), which gives the same numbers on every Julia version
+                move = moves[min(floor(Int64, rand(rng) * length(moves)) + 1, length(moves))];
+            else
+                move = linear_evaluation_player(theta, features)(game, state);
+            end
+            local successor = result(game, state, move);
+            local f = features(state);
+            local delta::Float64 = linear_evaluation(game, theta, features, successor) - linear_evaluation(game, theta, features, state);
+            theta = theta .+ (alpha * delta) .* f;
+            state = successor;
+        end
+    end
+    return theta;
 end

@@ -287,3 +287,28 @@ end
 
 # HITS on a query no page contains returns no pages
 @test isempty(HITS("philosophy", pages_index, pages_content));
+
+# to_cnf_grammar: the rules of each symbol become binary, the probabilities still sum to 1, and
+# the sentences keep their probabilities
+let cnf = to_cnf_grammar(aima.nlp.epsilon_probability)
+    for (lhs, alternatives) in cnf.rules
+        @test all(length(rhs) == 2 for (rhs, _) in alternatives);
+        @test isapprox(sum(p for (_, p) in alternatives) + sum((p for (_, p) in get(cnf.lexicon, lhs, [])), init=0.0), 1.0);
+    end
+    @test !any("S" in rhs for alternatives in values(cnf.rules) for (rhs, _) in alternatives);
+    # NP -> Pronoun [0.2], Pronoun -> you [0.4]: NP -> you [0.08]
+    @test isapprox(Dict(cnf.lexicon["NP"])["you"], 0.08);
+    # S -> NP VP [0.6], NP -> you [0.08], VP -> is [0.3 * 0.5]
+    @test isapprox(cyk_parse(["you", "is"], cnf)[("S", 1, 2)], 0.6 * 0.08 * 0.15);
+end
+
+# a word inside a longer right-hand side gets a symbol of its own
+let g = to_cnf_grammar(Grammar("G", Rules(["S"=>"NP likes NP"]), Lexicon(["NP"=>"John | Mary"])))
+    @test g.lexicon["W_likes"] == ["likes"] && g.rules["S"] == [["NP", "W_likes_NP"]];
+    @test g.rules["W_likes_NP"] == [["W_likes", "NP"]];
+    @test !isempty(parse_sentence(Chart(g), "John likes Mary")) && isempty(parse_sentence(Chart(g), "John Mary"));
+end
+
+# a cycle of unit rules has no Chomsky Normal Form with the same probabilities
+@test_throws ErrorException to_cnf_grammar(ProbabilityGrammar("loop", ProbabilityRules(["S"=>"A [1]", "A"=>"B [0.5] | x [0.5]", "B"=>"A [1]"]),
+                                                            ProbabilityLexicon(["A"=>"x [1]"])));
