@@ -1,5 +1,7 @@
 using Test;
 
+using Random;
+
 using aima;
 
 #The following CSP tests are from the aima-python doctest
@@ -241,3 +243,51 @@ let solution = ac_solver(aima.send_more_money)
     local value(word) = foldl((n, c) -> 10 * n + digit(c), word; init=0);
     @test (value("SEND"), value("MORE"), value("MONEY")) == (9567, 1085, 10652);
 end
+
+# Edge cases
+
+# one color: an isolated region is colored, two neighbors are not, by every solver
+let single = MapColoringCSP(["R"], Dict("A"=>[]))
+    @test backtracking_search(single) == Dict("A"=>"R") && min_conflicts(MapColoringCSP(["R"], Dict("A"=>[]))) == Dict("A"=>"R");
+    @test tree_csp_solver(MapColoringCSP(["R"], Dict("A"=>[]))) == Dict("A"=>"R");
+end
+
+for inference in (no_inference, forward_checking, maintain_arc_consistency)
+    @test backtracking_search(MapColoringCSP(["R"], "A: B"), inference=inference) === nothing;
+end
+
+# an empty domain makes every arc consistency algorithm fail, and AC-3 reports it
+let make() = CSP(["A", "B"], CSPDict(Dict("A"=>[1], "B"=>[1])), CSPDict(parse_neighbors("A: B")), (X, x, Y, y) -> x != y)
+    @test AC3(make()) == false && AC3b(make())[1] == false && AC4(make())[1] == false;
+    local problem = make();
+    support_pruning(problem);
+    @test forward_checking(problem, "A", 1, Dict{Any, Any}("A"=>1), []) == false && isempty(problem.current_domains["B"]);
+end
+
+# a single queen, and no solution for 2 and 3 queens
+@test backtracking_search(NQueensCSP(1)) == Dict(1=>1);
+@test backtracking_search(NQueensCSP(2)) === nothing && backtracking_search(NQueensCSP(3)) === nothing;
+
+# the least constraining value comes first: with WA red, red is the last value for its neighbor SA
+let australia = MapColoringCSP(["R", "G", "B"], "SA: WA NT Q NSW V; NT: WA Q; NSW: Q V; T: ")
+    @test least_constraining_values(australia, "SA", Dict{Any, Any}("WA"=>"R")) == ["G", "B", "R"];
+    # SA has one legal value left with WA red and NT green, so it has the fewest remaining values
+    @test minimum_remaining_values(australia, Dict{Any, Any}("WA"=>"R", "NT"=>"G")) == "SA";
+end
+
+# min-conflicts with a seeded generator gives the same result twice
+@test min_conflicts(NQueensCSP(8), rng=MersenneTwister(3)) == min_conflicts(NQueensCSP(8), rng=MersenneTwister(3));
+
+# an already solved Sudoku is its own solution
+let solved = "483921657967345821251876493548132976729564138136798245372689514814253769695417382"
+    local sudoku = SudokuCSP(solved);
+    local solution = backtracking_search(sudoku);
+    @test solution !== nothing && length(solution) == 81 && solution == infer_assignment(SudokuCSP(solved));
+end
+
+# an n-ary CSP with a single variable and no constraint, and with an empty domain
+@test complete_and_consistent(NaryCSP(Dict("a" => Set([1])), Constraint[]), ac_solver(NaryCSP(Dict("a" => Set([1])), Constraint[])));
+@test ac_solver(NaryCSP(Dict("a" => Set{Int64}(), "b" => Set([1])), [Constraint(("a", "b"), all_diff_constraint)])) === nothing;
+
+# one color for two neighbors is unsatisfiable as SAT too
+@test cdcl_satisfiable(MapColoringSAT(["R"], "A: B")) === false;

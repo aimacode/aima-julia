@@ -358,3 +358,25 @@ let plan = partial_order_planner(socks_and_shoes_pddl())
     # every causal link goes from an earlier step to a later one
     @test all(aima.pop_reachable(plan.orderings, a, b) for (a, p, b) in plan.causal_links);
 end
+
+# Edge cases
+
+# goals that already hold: the plan is empty for every planner
+let solved() = blocks_world_pddl(["On(A, B)", "On(B, Table)", "Clear(A)"], ["On(A, B)"], ["A", "B"])
+    @test solution(astar_search(ForwardPlan(solved()), h=ignore_delete_lists_heuristic)) == [];
+    @test solution(astar_search(BackwardPlan(solved()), h=ignore_delete_lists_heuristic)) == [];
+    @test SATPlan(solved(), 0) == [];
+    @test linearize(partial_order_planner(solved())) == [];
+    @test ignore_delete_lists_heuristic(ForwardPlan(solved()), Node{Set{Expression}}(ForwardPlan(solved()).initial)) == 0;
+end
+
+# a goal that no action achieves: the relaxed heuristic is infinite and the search fails
+let unreachable() = blocks_world_pddl(["On(A, Table)", "On(B, Table)", "Clear(A)", "Clear(B)"], ["On(A, C)"], ["A", "B"])
+    local problem = ForwardPlan(unreachable());
+    @test ignore_delete_lists_heuristic(problem, Node{Set{Expression}}(problem.initial)) == Inf;
+    @test breadth_first_search(problem) === nothing;
+    @test SATPlan(unreachable(), 2) === nothing;
+end
+
+# an empty plan reaches only the initial state
+@test angelic_reach(Set([expr("A")]), []) == Set([Set([expr("A")])]);
