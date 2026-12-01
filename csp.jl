@@ -455,6 +455,9 @@ Search the given problem by using the min-conflicts algorithm (Fig. 6.8) and ret
 if any are found, with the random choices made by 'rng'.
 """
 function min_conflicts(problem::T; max_steps::Int64=100000, rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractCSP}
+    if (any(isempty(problem.domains[var]) for var in problem.vars))
+        return nothing;     # a variable with an empty domain admits no complete assignment
+    end
     local current::Dict = Dict();
     for var in problem.vars
         val = min_conflicts_value(problem, var, current, rng=rng);
