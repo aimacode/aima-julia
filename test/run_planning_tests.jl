@@ -380,3 +380,99 @@ end
 
 # an empty plan reaches only the initial state
 @test angelic_reach(Set([expr("A")]), []) == Set([Set([expr("A")])]);
+
+# the standard problems with their goals added to the initial state are solved by the empty plan,
+# and without the actions that achieve their goals they have no plan
+solved_pddl(p::PDDL) = PDDL(vcat(p.kb.clauses, p.goals), p.actions, p.goal_test, goals=p.goals);
+without_actions(p::PDDL, names) = PDDL(p.kb.clauses, [a for a in p.actions if !(a.name in names)], p.goal_test, goals=p.goals);
+
+for planning_problem in (air_cargo_pddl, spare_tire_pddl, three_block_tower_pddl, have_cake_and_eat_cake_too_pddl)
+    local problem = solved_pddl(planning_problem());
+    @test goal_test(problem);
+    @test solution(astar_search(ForwardPlan(problem), h=ignore_delete_lists_heuristic)) == [];
+    @test solution(astar_search(BackwardPlan(problem), h=ignore_delete_lists_heuristic)) == [];
+    @test CSPlan(problem, 0) == [] && CSPlan(problem, 2) == [];
+    @test linearize(partial_order_planner(problem)) == [];
+end
+# SATPlan takes more than a minute on the solved air cargo problem
+@test SATPlan(solved_pddl(spare_tire_pddl()), 0) == [] && SATPlan(solved_pddl(have_cake_and_eat_cake_too_pddl()), 0) == [];
+
+for (planning_problem, names) in ((air_cargo_pddl, ["Unload"]), (spare_tire_pddl, ["PutOn"]),
+                                (three_block_tower_pddl, ["Move"]), (have_cake_and_eat_cake_too_pddl, ["Bake"]))
+    local problem = without_actions(planning_problem(), names);
+    @test astar_search(ForwardPlan(problem), h=ignore_delete_lists_heuristic) === nothing;
+    @test astar_search(BackwardPlan(problem), h=ignore_delete_lists_heuristic) === nothing;
+    @test partial_order_planner(problem) === nothing;
+end
+@test CSPlan(without_actions(spare_tire_pddl(), ["PutOn"]), 3) === nothing;
+@test SATPlan(without_actions(spare_tire_pddl(), ["PutOn"]), 3) === nothing;
+
+# CSPlan with 0 steps: only the empty plan, which fails when the goals do not hold initially
+@test CSPlan(have_cake_and_eat_cake_too_pddl(), 0) === nothing;
+
+# [Figure 10.9] GRAPHPLAN: a goal that holds in the initial state needs the empty plan, an
+# unreachable one fails when the graph levels off
+@test graphplan(GraphPlanProblem(spare_tire_pddl(), FirstOrderLogicKnowledgeBase([expr("At(Flat, Trunk)")])),
+                ([expr("At(Spare, Trunk)")], [])) == [];
+@test graphplan(GraphPlanProblem(spare_tire_pddl(), FirstOrderLogicKnowledgeBase([expr("At(Flat, Trunk)")])),
+                ([expr("At(Spare, Moon)")], [])) === nothing;
+
+# [Figure 11.10] doubles tennis: the goal already holds, or a player that is not on the court can't act
+let tennis = doubles_tennis_pddl()
+    local solved = PDDL(vcat(tennis.kb.clauses, map(expr, ["Returned(Ball)", "At(A, RightNet)", "At(A, LeftNet)"])),
+                        tennis.actions, tennis.goal_test);
+    @test goal_test(solved);
+    @test_throws ErrorException execute_action(tennis, expr("Go(C, LeftBaseLine, RightBaseLine)"));
+    @test !goal_test(tennis);
+end
+
+# Planning-Problem: an unknown action, and an action whose preconditions do not hold, are errors
+@test_throws ErrorException execute_action(doubles_tennis_pddl(), expr("Fly(A, B, C)"));
+@test_throws ErrorException execute_action(air_cargo_pddl(), expr("Unload(C1, P1, JFK)"));
+
+# [Figure 11.1] job-shop scheduling: without an engine hoist no engine can be added, with 30 lug nuts
+# only one car gets its wheels, a job group of a single action runs it, and no job order constrains
+# an action that is in no job group
+let shop = job_shop_scheduling_pddl()
+    shop.resources["EngineHoists"] = 0;
+    @test_throws ErrorException execute_action(shop, shop.jobs[1][1]);
+    local nuts = job_shop_scheduling_pddl();
+    nuts.resources["LugNuts"] = 30;
+    for j in 1:3
+        execute_action(nuts, nuts.jobs[1][j]);
+    end
+    execute_action(nuts, nuts.jobs[2][1]);
+    @test_throws ErrorException execute_action(nuts, nuts.jobs[2][2]);
+    @test !goal_test(nuts);
+    local engine = job_shop_scheduling_pddl().jobs[1][1];
+    local single = HighLevelPDDL(Expression[], [engine], (kb -> !isempty(ask(kb, expr("Has(C1, E1)")))), jobs=[[engine]],
+                                resources=Dict("EngineHoists"=>1));
+    execute_action(single, engine);
+    @test goal_test(single) && engine.completed;
+    @test check_job_order(job_shop_scheduling_pddl().jobs[1][2], Array{Array{PlanningHighLevelAction, 1}, 1}());
+    @test goal_test(HighLevelPDDL(Expression[], PlanningHighLevelAction[], (kb -> true)));
+end
+
+# [Figure 11.5] hierarchical search: a goal that holds initially needs the empty plan; an HLA without
+# refinements in the library, or with refinements of another name, has none
+let drive = angelic_primitive_action("Drive(Home, SFOLongTermParking)", ["At(Home)", "Have(Car)"], ["At(SFOLongTermParking)"], ["At(Home)"]),
+    shuttle = angelic_primitive_action("Shuttle(SFOLongTermParking, SFO)", ["At(SFOLongTermParking)"], ["At(SFO)"], ["At(SFOLongTermParking)"]),
+    go = angelic_primitive_action("Go(Home, SFO)", ["At(Home)"], ["At(SFO)"], ["At(Home)"]),
+    hierarchy = Dict(expr("Go(Home, SFO)")=>[[drive, shuttle]]),
+    at_sfo(kb) = (expr("At(SFO)") in kb.clauses)
+    @test hierarchical_search(HighLevelPDDL(map(expr, ["At(SFO)", "Have(Car)"]), [go], at_sfo), hierarchy) == [];
+    @test hierarchical_search(HighLevelPDDL(map(expr, ["At(SFO)", "At(Home)", "Have(Car)"]), [go], at_sfo), hierarchy) == [];
+    local problem = HighLevelPDDL(map(expr, ["At(Home)"]), [go], at_sfo);
+    local empty_library = Dict("HLA"=>String[], "steps"=>[], "precondition_positive"=>[], "precondition_negated"=>[],
+                                "effect_add_list"=>[], "effect_delete_list"=>[]);
+    @test isempty(refinements(go, problem, empty_library));
+    local other = Dict("HLA"=>["Fly(SFO, Honolulu)"], "steps"=>[["Fly(SFO, Honolulu)"]], "precondition_positive"=>[["At(SFO)"]],
+                        "precondition_negated"=>[[]], "effect_add_list"=>[["At(Honolulu)"]], "effect_delete_list"=>[["At(SFO)"]]);
+    @test isempty(refinements(go, problem, other));
+end
+
+# [Figure 11.11] angelic search: a goal that holds initially needs the empty plan
+let go = AngelicHighLevelAction(expr("Go(Home, SFO)"), (Array{Expression, 1}([expr("At(Home)")]), Array{Expression, 1}()),
+                                ["At(SFO)", "~At(Home)"], ["At(SFO)", "~At(Home)"])
+    @test angelic_search(AngelicPlanningProblem(map(expr, ["At(SFO)"]), [expr("At(SFO)")]), Dict(), [go]) == [];
+end
