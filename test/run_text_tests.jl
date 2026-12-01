@@ -182,6 +182,15 @@ pd = PermutationCipherDecoder(canonicalize_text(flatland));
 
 @test (decode_text(pd, "aba") in ("ded", "did", "ece", "ele", "eme", "ere", "eve", "eye", "iti", "mom", "ses", "tat", "tit"));
 
+# the letter bigrams are known to the model, and the score of a long text does not underflow:
+# the identity code scores better (lower) than a code swapping two frequent letters
+@test (pd.P2[('t', 'h')] > 0);
+
+pd.ciphertext = canonicalize_text(first(flatland, 5000));
+pd.character_domain = Set(c for c in pd.ciphertext if (c != ' '));
+
+@test (0 != score_text(pd, []) < score_text(pd, [('e', 't'), ('t', 'e')]));
+
 # Base.Test tests for generating arrays of bigrams
 @test (bigrams("this") == [('t', 'h'), ('h', 'i'), ('i', 's')]);
 
