@@ -999,13 +999,14 @@ function HITS(query::String, pages_index::Dict, pages_content::Dict)
         p.authority = 1.0;
         p.hub = 1.0;
     end
+    # a fresh detector for each query, measuring the convergence on the pages of the query
     local convergence::ConvergenceDetector = ConvergenceDetector();
-    while (detect_convergence(convergence, pages_index))
-        local authority::Dict = Dict(collect(Pair(p, pages[p].authority) for p in pages));
-        local hub::Dict = Dict(collect(Pair(p, pages[p].hub) for p in pages));
+    while (!detect_convergence(convergence, pages))
+        local authority::Dict = Dict(collect(Pair(address, p.authority) for (address, p) in pages));
+        local hub::Dict = Dict(collect(Pair(address, p.hub) for (address, p) in pages));
         for p in values(pages)
-            p.authority = sum(hub[x] for x in get_inlinks(p, pages_index));
-            p.hub = sum(authority[x] for x in get_outlinks(p, pages_index, pages_content));
+            p.authority = sum((hub[x] for x in get_inlinks(p, pages_index) if haskey(hub, x)), init=0.0);
+            p.hub = sum((authority[x] for x in get_outlinks(p, pages_index, pages_content) if haskey(authority, x)), init=0.0);
         end
         normalize_pages(pages);
     end

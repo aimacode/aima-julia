@@ -228,6 +228,18 @@ hubs = [page_A.hub, page_B.hub, page_C.hub, page_D.hub, page_E.hub, page_F.hub];
 
 @test (reduce(max, hubs) == page_E.hub);
 
+# HITS iterates until convergence: D is a better authority than A, E a better hub than B
+@test (page_D.authority > page_A.authority) && (page_E.hub > page_B.hub);
+
+# convergence is measured on the pages of the query: many other indexed pages,
+# whose scores never change, must not stop the iterations early
+let scores() = [x for p in (page_A, page_B, page_C, page_D, page_E, page_F) for x in (p.authority, p.hub)],
+    expected = scores(),
+    others = Dict(string("X", i) => Page(string("X", i)) for i in 1:1000)
+    HITS("inherit", merge(pages_index, others), merge(pages_content, Dict(a => "" for a in keys(others))));
+    @test scores() ≈ expected;
+end
+
 
 # [Figure 23.8] the annotated Penn Treebank tree and its traces
 @test join(tree_words(sentence_tree), " ") == "Her eyes were glazed as if she did n't hear or even see him .";
