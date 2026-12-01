@@ -315,9 +315,12 @@ transition = Dict([Pair("A", Dict([Pair("Left", "A"), Pair("Right", "B")])),
                     Pair("B", Dict([Pair("Left", "A"), Pair("Right", "C")])),
                     Pair("C", Dict([Pair("Left", "B"), Pair("Right", "C")]))]);
 
-@test (typeof(sat_plan("A", transition,"C", 2)) <: Nothing);
+# T_max is inclusive (Fig. 7.22, for t = 0 to T_max): C is two moves from A
+@test (typeof(sat_plan("A", transition,"C", 1)) <: Nothing);
 
-@test sat_plan("A", transition, "B", 3) == ["Right"];
+@test sat_plan("A", transition, "C", 2) == ["Right", "Right"];
+
+@test sat_plan("A", transition, "B", 2) == ["Right"];
 
 @test sat_plan("C", transition, "A", 3) == ["Left", "Left"];
 
@@ -708,3 +711,71 @@ end
 
 # inconsistent literals: a breeze with no pit possible around it
 @test_throws ArgumentError wumpus_models(2, Dict(breeze(1, 1)=>true, pit(1, 2)=>false, pit(2, 1)=>false));
+
+# TT-ENTAILS: the empty knowledge base (TRUE) entails only valid sentences
+@test tt_entails(Expression("TRUE"), expr("P | ~P")) && !tt_entails(Expression("TRUE"), expr("P"));
+
+# DPLL and CDCL: no clauses are satisfied by the empty model, the empty clause by none, with every
+# branching heuristic
+for heuristic in (no_branching_heuristic, moms, momsf, posit, dlis, dlcs, jw, jw2, zm)
+    @test dpll_satisfiable(Expression("TRUE"), branching_heuristic=heuristic) == Dict();
+    @test dpll_satisfiable(Expression("FALSE"), branching_heuristic=heuristic) === false;
+end
+@test cdcl_satisfiable(Expression("TRUE")) == Dict() && cdcl_satisfiable(Expression("FALSE")) === false;
+for strategy in (no_restart, luby, glucose)
+    @test cdcl_satisfiable(Expression("TRUE"), restart_strategy=strategy) == Dict();
+    @test cdcl_satisfiable(expr("P & ~P"), restart_strategy=strategy) === false;
+end
+
+# Restart-Strategies: with no clause learnt since the last restart glucose does not restart
+@test !glucose(0, 0, Int64[], 0) && !no_restart(0, 0, Int64[], 0);
+
+# DPLL-Branching-Heuristics: ties go to the first of the symbols
+@test moms([expr("A"), expr("B")], [expr("A | B")]) == (expr("A"), true);
+@test moms([expr("B"), expr("A")], [expr("A | B")]) == (expr("B"), true);
+@test first(dlis([expr("B"), expr("A")], [expr("A | B")])) == expr("B");
+
+# WALKSAT with p = 1 flips a random symbol of an unsatisfied clause at every step, and still finds
+# the only model of these clauses
+for seed in 1:10
+    @test walksat([expr("A | B"), expr("~A")], p=1.0, max_flips=1000, rng=MersenneTwister(seed)) ==
+            Dict(expr("A")=>false, expr("B")=>true);
+end
+
+# [Figure 7.22] SATPLAN: T_max = 0 tries the empty plan, a solution when the goal holds initially
+let transition = Dict("A" => Dict("Right" => "B"), "B" => Dict("Left" => "A"))
+    @test sat_plan("A", transition, "A", 0) == [];
+    @test sat_plan("A", transition, "B", 0) === nothing;
+    @test sat_plan("A", transition, "B", 1) == ["Right"];
+end
+
+# the map coloring of a single region with a single color, and of no region at all
+@test cdcl_satisfiable(MapColoringSAT(["R"], Dict("A"=>[]))) == Dict(expr("A_R")=>true);
+@test MapColoringSAT(["R"], Dict{String, Vector{String}}()) == Expression("TRUE");
+
+# FOL-BC-ASK proves nothing that the knowledge base does not entail
+@test isempty(fol_bc_ask(FirstOrderLogicKnowledgeBase([expr("P(A)")]), expr("P(B)")));
+@test isempty(fol_bc_ask(FirstOrderLogicKnowledgeBase(map(expr, ["P(x) ==> Q(x)", "P(A)"])), expr("Q(B)")));
+
+# Subst leaves the variables that the substitution does not bind
+@test substitute(Dict(expr("x")=>expr("A")), expr("P(y)")) == expr("P(y)");
+@test substitute(Dict(expr("x")=>expr("A")), expr("P(x, y)")) == expr("P(A, y)");
+
+# Convert-to-CNF-FOL of a sentence already in CNF leaves it as it is
+@test fol_to_conjunctive_normal_form(expr("P(A) & (Q(B) | R(C))")) == expr("P(A) & (Q(B) | R(C))");
+@test to_conjunctive_normal_form(expr("P & (Q | R)")) == expr("P & (Q | R)");
+
+# FOL-Resolution: a contradictory knowledge base entails every sentence, also one unrelated to it
+@test fol_resolution([expr("P(A)"), expr("~P(A)")], expr("P(A)"));
+@test fol_resolution([expr("P(A)"), expr("~P(A)")], expr("Q(B)"));
+@test fol_resolution([expr("P(x)"), expr("~P(A) | R(y)"), expr("~R(B)")], expr("Q(B)"));
+@test !fol_resolution([expr("P(A)"), expr("~P(B)")], expr("Q(B)"));
+
+# Subsumption keeps the first of two variants, and a clause that does not subsume a longer one
+@test subsumption([expr("P(x)"), expr("P(y)")]) == [expr("P(x)")];
+@test subsumption([expr("P(x) | Q(x)"), expr("P(A)")]) == [expr("P(x) | Q(x)"), expr("P(A)")];
+@test subsumption([expr("P(A) | Q(A)"), expr("P(x)")]) == [expr("P(x)")];
+
+# Propositional-Logic-Sentence: a single symbol is its own only proposition symbol, without variables
+@test proposition_symbols(expr("P")) == [expr("P")] && isempty(variables(expr("P")));
+@test pl_true(expr("P"), model=Dict(expr("P")=>false)) == false;
