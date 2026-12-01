@@ -380,7 +380,7 @@ end
 
 function find_mutex_links(level::PlanningLevel)
     # Inconsistent effects condition between 2 action schemas at a given level
-    for positive_effect in level.next_state_links_positive
+    for positive_effect in keys(level.next_state_links_positive)
         negated_effect = positive_effect;
         if (haskey(level.next_state_links_negated, negated_effect))
             for a in level.next_state_links_positive[positive_effect]
@@ -393,7 +393,7 @@ function find_mutex_links(level::PlanningLevel)
         end
     end
     # Inference condition between 2 action schemas at a given level
-    for positive_precondition in level.current_state_links_positive
+    for positive_precondition in keys(level.current_state_links_positive)
         negated_effect = positive_precondition;
         if (haskey(level.next_state_links_negated, negated_effect))
             for a in level.current_state_links_positive[positive_precondition]
@@ -405,7 +405,7 @@ function find_mutex_links(level::PlanningLevel)
             end
         end
     end
-    for negated_precondition in level.current_state_links_negated
+    for negated_precondition in keys(level.current_state_links_negated)
         positive_effect = negated_precondition;
         if (haskey(level.next_state_links_positive, positive_effect))
             for a in level.next_state_links_positive[positive_effect]
@@ -418,7 +418,7 @@ function find_mutex_links(level::PlanningLevel)
         end
     end
     # Competing needs condition between 2 action schemas
-    for positive_precondition in level. current_state_links_positive
+    for positive_precondition in keys(level.current_state_links_positive)
         negated_precondition = positive_precondition;
         if (haskey(level.current_state_links_negated, negated_precondition))
             for a in level.current_state_links_positive[positive_precondition]
@@ -435,7 +435,7 @@ function find_mutex_links(level::PlanningLevel)
     for pair in level.mutex_links
         collected_pair::AbstractVector = collect(pair);
         next_state_1 = level.next_action_links[collected_pair[1]];
-        if (length(sorted_pair) == 2)
+        if (length(collected_pair) == 2)
             next_state_2 = level.next_action_links[collected_pair[2]];
         else
             next_state_2 = level.next_action_links[collected_pair[1]];

@@ -1,0 +1,198 @@
+using Test;
+
+using aima;
+
+# Exercises of chapter 10 (Classical Planning), by the ids of aima-exercises
+
+schema(name, positive, negated, add, delete) =
+    PlanningAction(expr(name), (Expression[map(expr, positive)...], Expression[map(expr, negated)...]),
+                    (Expression[map(expr, add)...], Expression[map(expr, delete)...]));
+
+function goals_pddl(initial::AbstractVector, actions::AbstractVector, goals::AbstractVector)
+    local goal_literals = Expression[map(expr, goals)...];
+    local initial_literals = Expression[(i isa Expression ? i : expr(i)) for i in initial];
+    return PDDL(initial_literals, PlanningAction[actions...],
+                kb -> all(g in kb.clauses for g in goal_literals), goals=goal_literals);
+end
+
+# the states that the plan goes through from the initial state, or nothing if some action of
+# the plan is not applicable when it is executed
+function plan_states(problem::PDDL, plan)
+    local ground = Dict(Expression(a.name, a.arguments) => a for a in expand_actions(problem));
+    local state = Set{Expression}(problem.kb.clauses);
+    local states = [state];
+    for step in plan
+        local action = ground[step];
+        if (!(all(p in state for p in action.precondition_positive) && !any(p in state for p in action.precondition_negated)))
+            return nothing;
+        end
+        state = union(setdiff(state, action.effect_delete_list), action.effect_add_list);
+        push!(states, state);
+    end
+    return states;
+end
+
+reaches_goals(problem::PDDL, plan) =
+    ((states = plan_states(problem, plan)) !== nothing) && all(g in states[end] for g in problem.goals);
+
+forward_plan(problem::PDDL) = solution(astar_search(ForwardPlan(problem), h=ignore_delete_lists_heuristic));
+
+@testset "ch10_ex1" begin
+    # 10-Classical-Planning/ex_1
+    # a robot with one hand carries the objects O1 and O2 from the room R1 to the room R2
+    local problem = goals_pddl(["RobotAt(R1)", "At(O1, R1)", "At(O2, R1)", "EmptyHand",
+                                "Object(O1)", "Object(O2)", "Room(R1)", "Room(R2)"],
+                                [schema("Go(x, y)", ["RobotAt(x)", "Room(x)", "Room(y)"], [], ["RobotAt(y)"], ["RobotAt(x)"]),
+                                schema("Pick(o, r)", ["At(o, r)", "RobotAt(r)", "EmptyHand", "Object(o)", "Room(r)"], [],
+                                        ["Holding(o)"], ["At(o, r)", "EmptyHand"]),
+                                schema("Drop(o, r)", ["Holding(o)", "RobotAt(r)", "Object(o)", "Room(r)"], [],
+                                        ["At(o, r)", "EmptyHand"], ["Holding(o)"])],
+                                ["At(O1, R2)", "At(O2, R2)"]);
+    local plan = forward_plan(problem);
+    @test reaches_goals(problem, plan) && length(plan) == 7;
+    # the robot never holds two objects
+    @test all(count(e -> e.operator == "Holding", s) <= 1 for s in plan_states(problem, plan));
+end
+
+@testset "ch10_ex3" begin
+    # 10-Classical-Planning/ex_3
+    local problem = air_cargo_pddl();
+    local facts = problem.kb.clauses;
+    local has(e) = (e in facts);
+    local objects = unique(a for c in facts for a in c.arguments);
+    local expected = Set(Expression("Fly", (p, from, to)) for p in objects for from in objects for to in objects
+                        if (from != to && has(Expression("Plane", (p,))) && has(Expression("At", (p, from))) &&
+                            has(Expression("Airport", (from,))) && has(Expression("Airport", (to,)))));
+    local fly = Set(a for a in aima.actions(ForwardPlan(problem), Set{Expression}(facts)) if a.operator == "Fly");
+    @test fly == expected;
+    @test fly == Set(map(expr, ["Fly(P1, SFO, JFK)", "Fly(P2, JFK, SFO)"]));
+end
+
+@testset "ch10_ex4" begin
+    # 10-Classical-Planning/ex_4
+    # the monkey at A, the box at B and the bananas hanging high at C
+    local problem = goals_pddl(["At(Monkey, A)", "At(Box, B)", "At(Bananas, C)", "Height(Monkey, Low)", "Height(Box, Low)",
+                                "Height(Bananas, High)", "Pushable(Box)", "Climbable(Box)", "Location(A)", "Location(B)", "Location(C)"],
+                                [schema("Go(x, y)", ["At(Monkey, x)", "Height(Monkey, Low)", "Location(x)", "Location(y)"], [],
+                                        ["At(Monkey, y)"], ["At(Monkey, x)"]),
+                                schema("Push(b, x, y)", ["At(Monkey, x)", "At(b, x)", "Pushable(b)", "Height(Monkey, Low)", "Location(y)"], [],
+                                        ["At(b, y)", "At(Monkey, y)"], ["At(b, x)", "At(Monkey, x)"]),
+                                schema("ClimbUp(b, x)", ["At(Monkey, x)", "At(b, x)", "Climbable(b)", "Height(Monkey, Low)"], [],
+                                        ["On(Monkey, b)", "Height(Monkey, High)"], ["Height(Monkey, Low)"]),
+                                schema("Grasp(b, x, h)", ["At(Monkey, x)", "At(b, x)", "Height(Monkey, h)", "Height(b, h)"], [],
+                                        ["Have(Monkey, b)"], [])],
+                                ["Have(Monkey, Bananas)"]);
+    local plan = forward_plan(problem);
+    @test reaches_goals(problem, plan);
+    @test map(a -> a.operator, plan) == ["Go", "Push", "ClimbUp", "Grasp"];
+end
+
+@testset "ch10_ex5" begin
+    # 10-Classical-Planning/ex_5
+    # Shakey in a corridor C joined to the rooms R1, R2 and R3, the light switch of R1 off,
+    # and the boxes Box1 and Box2 in R1, which Shakey can push only from a lit place
+    local rooms = ["R1", "R2", "R3"];
+    local initial = vcat(["At(Shakey, R3)", "At(Box1, R1)", "At(Box2, R1)", "Box(Box1)", "Box(Box2)", "Switch(S1, R1)", "Off(S1)",
+                        "On(Shakey, Floor)", "Lit(C)", "Lit(R2)", "Lit(R3)"],
+                        [string("Door(", r, ", C)") for r in rooms], [string("Door(C, ", r, ")") for r in rooms]);
+    local problem = goals_pddl(initial,
+                                [schema("Go(x, y)", ["At(Shakey, x)", "Door(x, y)", "On(Shakey, Floor)"], [], ["At(Shakey, y)"], ["At(Shakey, x)"]),
+                                schema("Push(b, x, y)", ["At(Shakey, x)", "At(b, x)", "Box(b)", "Door(x, y)", "On(Shakey, Floor)", "Lit(x)"], [],
+                                        ["At(Shakey, y)", "At(b, y)"], ["At(Shakey, x)", "At(b, x)"]),
+                                schema("TurnOn(s, r)", ["Switch(s, r)", "At(Shakey, r)", "Off(s)"], [], ["Lit(r)"], ["Off(s)"])],
+                                ["At(Box2, R2)"]);
+    local plan = forward_plan(problem);
+    # every action is applicable when it is executed, and Box2 ends in R2
+    @test plan_states(problem, plan) !== nothing && reaches_goals(problem, plan);
+    @test expr("TurnOn(S1, R1)") in plan;
+end
+
+@testset "ch10_ex8" begin
+    # 10-Classical-Planning/ex_8
+    local blocks = ["A", "B", "C"];
+    local initial = ["On(C, A)", "On(A, Table)", "On(B, Table)", "Clear(C)", "Clear(B)"];
+    local goals = ["On(A, B)", "On(B, C)"];
+    local sussman() = blocks_world_pddl(initial, goals, blocks);
+    local plans = [forward_plan(sussman()),
+                    reverse(solution(astar_search(BackwardPlan(sussman()), h=ignore_delete_lists_heuristic))),
+                    linearize(partial_order_planner(sussman())),
+                    SATPlan(sussman(), 3)];
+    for plan in plans
+        @test reaches_goals(sussman(), plan) && length(plan) == 3;
+    end
+    # the plans of the two subgoals, each found from the state the other one leaves, undo the
+    # first subgoal in either order
+    for (first_goal, second_goal) in ((goals[1], goals[2]), (goals[2], goals[1]))
+        local problem = blocks_world_pddl(initial, [first_goal], blocks);
+        local state = plan_states(problem, forward_plan(problem))[end];
+        @test expr(first_goal) in state;
+        local literals = [e for e in state if e.operator != "Block"];
+        local second = blocks_world_pddl(literals, [second_goal], blocks);
+        local final = plan_states(second, forward_plan(second))[end];
+        @test expr(second_goal) in final && !(expr(first_goal) in final);
+    end
+end
+
+@testset "ch10_ex10" begin
+    # 10-Classical-Planning/ex_10
+    local problem = air_cargo_pddl();
+    local graph = PlanningGraph(problem, FirstOrderLogicKnowledgeBase(Expression[]));
+    for i in 1:2
+        expand_graph(graph);
+    end
+    @test Set(graph.levels[1].current_state_positive) == Set(problem.kb.clauses);
+    for i in 1:(length(graph.levels) - 1)
+        @test issubset(Set(graph.levels[i].current_state_positive), Set(graph.levels[i + 1].current_state_positive));
+        # a mutex relation is an unordered pair
+        @test all(length(m) <= 2 for m in graph.levels[i].mutex_links);
+    end
+    # Fly(P1, SFO, JFK) deletes At(P1, SFO), a precondition of Load(C1, P1, SFO): they interfere
+    @test Set([expr("Load(C1, P1, SFO)"), expr("Fly(P1, SFO, JFK)")]) in graph.levels[1].mutex_links;
+    # and it deletes At(P1, SFO), which the persistence action keeps: inconsistent effects
+    @test Set([Expression("Persistence", expr("At(P1, SFO)")), expr("Fly(P1, SFO, JFK)")]) in graph.levels[1].mutex_links;
+    # the two planes fly independently
+    @test !(Set([expr("Fly(P1, SFO, JFK)"), expr("Fly(P2, JFK, SFO)")]) in graph.levels[1].mutex_links);
+end
+
+@testset "ch10_ex11" begin
+    # 10-Classical-Planning/ex_11
+    for make in (spare_tire_pddl, have_cake_and_eat_cake_too_pddl)
+        local problem = make();
+        local graph = PlanningGraph(problem, FirstOrderLogicKnowledgeBase(Expression[]));
+        expand_graph(graph);
+        while (Set(graph.levels[end].current_state_positive) != Set(graph.levels[end - 1].current_state_positive))
+            expand_graph(graph);
+        end
+        local graph_level(atom) = findfirst(l -> atom in l.current_state_positive, graph.levels) - 1;
+        # the depth at which breadth-first search first reaches a state with the atom
+        local fp = ForwardPlan(problem);
+        local depth = Dict{Expression, Int64}(a=>0 for a in fp.initial);
+        local frontier, seen, d = [fp.initial], Set([fp.initial]), 0;
+        while (!isempty(frontier))
+            d = d + 1;
+            local next = [];
+            for s in frontier, a in aima.actions(fp, s)
+                local t = aima.get_result(fp, s, a);
+                if (!(t in seen))
+                    push!(seen, t);
+                    push!(next, t);
+                    for atom in t
+                        haskey(depth, atom) || (depth[atom] = d);
+                    end
+                end
+            end
+            frontier = next;
+        end
+        local graph_atoms = Set(graph.levels[end].current_state_positive);
+        # an atom missing from the levelled-off graph is never reached
+        for atom in expand_fluents(problem)
+            if (!(atom in graph_atoms))
+                @test !haskey(depth, atom);
+            end
+        end
+        # the level of an atom is at most the length of the shortest plan that achieves it
+        for (atom, k) in depth
+            @test atom in graph_atoms && graph_level(atom) <= k;
+        end
+    end
+end

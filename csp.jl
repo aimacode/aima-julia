@@ -207,8 +207,8 @@ end
 
 function suppose(problem::T, key, val) where {T <: AbstractCSP}
     support_pruning(problem);
-    local removals::AbstractVector = collect(Pair(key, a) for a in problem.current_domains[key]
-                                            if (a != val));
+    # a vector of Any, since the values of the other variables pruned later may have other types
+    local removals::AbstractVector = Any[Pair(key, a) for a in problem.current_domains[key] if (a != val)];
     problem.current_domains[key] = [val];
     return removals;
 end
@@ -275,7 +275,7 @@ function AC3(problem::T; queue::Union{Nothing, AbstractVector}=nothing, removals
         local X_i = getindex(X, 1);
         local X_j = getindex(X, 2);
         if (revise(problem, X_i, X_j, removals))
-            if (!haskey(problem.current_domains, X_i))
+            if (length(problem.current_domains[X_i]) == 0)
                 return false;
             end
             for X_k in problem.neighbors[X_i]
@@ -332,9 +332,9 @@ function unordered_domain_values(problem::T, var, assignment::Dict) where {T <: 
 end
 
 function least_constraining_values(problem::T, var, assignment::Dict) where {T <: AbstractCSP}
-    return sort!(deepcopy(choices(problem, var)),
-                lt=(function(val)
-                       return nconflicts(problem, var, val, assignment);                                 
+    return sort(collect(choices(problem, var)),
+                by=(function(val)
+                        return nconflicts(problem, var, val, assignment);
                     end));
 end
 
@@ -436,30 +436,28 @@ function different_values_constraint(A::T1, a::T2, B::T1, b::T2) where {T1, T2}
     return (a != b);
 end
 
-function min_conflicts_value(problem::T, var::String, current_assignment::Dict) where {T <: AbstractCSP}
-    return argmin_random_tie(problem.domains[var],
-                            (function(val)
-                                return nconflicts(problem, var, val, current_assignment);
-                            end));
-end
+"""
+    min_conflicts_value(problem, var, current_assignment; rng=RandomDeviceInstance)
 
-function min_conflicts_value(problem::T, var::Int64, current_assignment::Dict) where {T <: AbstractCSP}
-    return argmin_random_tie(problem.domains[var],
-                            (function(val)
-                                return nconflicts(problem, var, val, current_assignment);
-                            end));
+Return a value of 'var' with the fewest conflicts in the current assignment, ties broken at
+random by 'rng'.
+"""
+function min_conflicts_value(problem::T, var, current_assignment::Dict; rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractCSP}
+    local values = collect(problem.domains[var]);
+    local conflicts = [nconflicts(problem, var, val, current_assignment) for val in values];
+    return rand(rng, values[conflicts .== minimum(conflicts)]);
 end
 
 """
-    min_conflicts(problem)
+    min_conflicts(problem; max_steps=100000, rng=RandomDeviceInstance)
 
 Search the given problem by using the min-conflicts algorithm (Fig. 6.8) and return the solution
-if any are found.
+if any are found, with the random choices made by 'rng'.
 """
-function min_conflicts(problem::T; max_steps::Int64=100000) where {T <: AbstractCSP}
+function min_conflicts(problem::T; max_steps::Int64=100000, rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractCSP}
     local current::Dict = Dict();
     for var in problem.vars
-        val = min_conflicts_value(problem, var, current);
+        val = min_conflicts_value(problem, var, current, rng=rng);
         assign(problem, var, val, current);
     end
     for i in 1:max_steps
@@ -467,8 +465,8 @@ function min_conflicts(problem::T; max_steps::Int64=100000) where {T <: Abstract
         if (length(conflicted) == 0)
             return current;
         end
-        local var = rand(RandomDeviceInstance, conflicted);
-        local val = min_conflicts_value(problem, var, current);
+        local var = rand(rng, conflicted);
+        local val = min_conflicts_value(problem, var, current, rng=rng);
         assign(problem, var, val, current);
     end
     return nothing;

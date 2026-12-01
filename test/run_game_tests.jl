@@ -1,5 +1,7 @@
 using Test;
 
+using Random;
+
 using aima;
 
 #The following game tests are from the aima-python doctest
@@ -161,4 +163,43 @@ let game = TakeAwayGame("4,MAX")
     @test play_game(game, alphabeta_player, alphabeta_player) == 1;
     # from 3 stones every move loses
     @test play_game(TakeAwayGame("3,MAX"), alphabeta_player, alphabeta_player) == -1;
+end
+
+# Edge cases
+
+# a single legal move is the decision of every search, and wins at once
+let game = TakeAwayGame("1,MAX")
+    @test minimax_decision("1,MAX", game) == "1" && alphabeta_full_search("1,MAX", game) == "1";
+    @test alphabeta_search("1,MAX", game) == "1" && random_player(game, "1,MAX") == "1";
+    @test play_game(game, random_player, random_player) == 1;
+end
+
+# when every move loses, the ties go to the first move
+let game = TakeAwayGame("3,MAX")
+    @test minimax_decision("3,MAX", game) == "1" && alphabeta_full_search("3,MAX", game) == "1";
+    @test iterative_deepening_alphabeta_search("3,MAX", game, max_depth=1) == "1";
+end
+
+# a tic-tac-toe board with one square left (no line is complete): every search plays it, and
+# the game is a draw
+let ttt = TicTacToeGame(), state = ttt.initial
+    for move in [(1, 1), (1, 2), (1, 3), (2, 2), (2, 1), (2, 3), (3, 2), (3, 1)]
+        state = aima.result(ttt, state, move);
+    end
+    @test aima.actions(ttt, state) == [(3, 3)] && !aima.terminal_test(ttt, state);
+    @test minimax_decision(state, ttt) == (3, 3) && alphabeta_search(state, ttt, d=0) == (3, 3);
+    @test monte_carlo_tree_search(state, ttt, N=10, rng=MersenneTwister(1)) == (3, 3);
+    local final = aima.result(ttt, state, (3, 3));
+    @test aima.terminal_test(ttt, final) && aima.utility(ttt, final, "X") == 0 && aima.utility(ttt, final, "O") == 0;
+end
+
+# the empty board is not terminal and worth 0; a move on an occupied square leaves the state unchanged
+let ttt = TicTacToeGame(), state = aima.result(ttt, ttt.initial, (2, 2))
+    @test !aima.terminal_test(ttt, ttt.initial) && aima.utility(ttt, ttt.initial, "X") == 0;
+    @test aima.result(ttt, state, (2, 2)) === state;
+end
+
+# with no move left, expectiminimax returns nothing
+let game = CoinGame("S")
+    @test expectiminimax("T2", game) === nothing;
 end

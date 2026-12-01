@@ -1,0 +1,140 @@
+using Test;
+
+using aima;
+
+# Exercises of chapter 11 (Planning and Acting in the Real World), by the ids of aima-exercises
+
+primitive(action::String, positive::Vector{String}, add::Vector{String}, delete::Vector{String}) =
+    PlanningHighLevelAction(expr(action), (Expression[map(expr, positive)...], Expression[]),
+                            (Expression[map(expr, add)...], Expression[map(expr, delete)...]));
+
+# the result of a sequence of actions, or nothing if one of them is not applicable
+function run_sequence(state::Set{Expression}, plan::AbstractVector)
+    for action in plan
+        if (!aima.angelic_applicable(action, state))
+            return nothing;
+        end
+        state = aima.angelic_result(action, state);
+    end
+    return state;
+end
+
+@testset "ch11_ex3" begin
+    # 11-Planning-And-Acting-In-The-Real-World/ex_3
+    # the preconditions of an HLA with one refinement are those of its steps not achieved by an
+    # earlier step, its effects the literals added (deleted) and not deleted (added) later
+    local function summarize(name::String, steps::AbstractVector)
+        local pre, add, del = Set{Expression}(), Set{Expression}(), Set{Expression}();
+        for s in steps
+            union!(pre, setdiff(Set(s.precondition_positive), add));
+            add = union(setdiff(add, s.effect_delete_list), s.effect_add_list);
+            del = union(setdiff(del, s.effect_add_list), s.effect_delete_list);
+        end
+        return PlanningHighLevelAction(expr(name), (collect(pre), Expression[]), (collect(add), collect(del)));
+    end
+    local drive = primitive("Drive(Home, Parking)", ["At(Home)", "Have(Car)"], ["At(Parking)"], ["At(Home)"]);
+    local shuttle = primitive("Shuttle(Parking, SFO)", ["At(Parking)"], ["At(SFO)"], ["At(Parking)"]);
+    local hla = summarize("Go(Home, SFO)", [drive, shuttle]);
+    @test Set(hla.precondition_positive) == Set(map(expr, ["At(Home)", "Have(Car)"]));
+    local literals = map(expr, ["At(Home)", "Have(Car)", "At(Parking)", "At(SFO)", "Have(Cash)"]);
+    # every state, i.e., every subset of the literals
+    for bits in 0:(2^length(literals) - 1)
+        local state = Set(l for (i, l) in enumerate(literals) if (bits >> (i - 1)) & 1 == 1);
+        local expected = run_sequence(state, [drive, shuttle]);
+        @test run_sequence(state, [hla]) == expected;
+    end
+end
+
+@testset "ch11_ex5" begin
+    # 11-Planning-And-Acting-In-The-Real-World/ex_5
+    local drive = primitive("Drive(Home, SFOLongTermParking)", ["At(Home)", "Have(Car)"], ["At(SFOLongTermParking)"], ["At(Home)"]);
+    local shuttle = primitive("Shuttle(SFOLongTermParking, SFO)", ["At(SFOLongTermParking)"], ["At(SFO)"], ["At(SFOLongTermParking)"]);
+    local fly = primitive("Fly(SFO, Honolulu)", ["At(SFO)", "Have(Cash)"], ["At(Honolulu)"], ["At(SFO)"]);
+    local go = AngelicHighLevelAction(expr("Go(Home, SFO)"), (Expression[expr("At(Home)")], Expression[]),
+                                    ["At(SFO)", "~At(Home)", "\$-Have(Cash)"], ["At(SFO)", "~At(Home)"]);
+    local act = AngelicHighLevelAction(expr("Act"), (Expression[], Expression[]),
+                                    ["\$+At(Honolulu)", "\$-At(Home)", "\$-Have(Cash)"], String[]);
+    local h = AngelicHighLevelAction(expr("H"), (Expression[], Expression[]), ["\$\$A", "\$-B"], ["\$-B"]);
+    for initial in (["At(Home)", "Have(Car)", "Have(Cash)"], ["At(Home)", "Have(Cash)"], ["At(Home)"], ["B"])
+        local state = Set{Expression}(map(expr, initial));
+        for plan in ([go], [go, fly], [act], [drive, shuttle, fly], [go, act], [h], [h, h], [go, h])
+            @test issubset(angelic_reach(state, plan, optimistic=false), angelic_reach(state, plan));
+        end
+    end
+end
+
+@testset "ch11_ex7" begin
+    # 11-Planning-And-Acting-In-The-Real-World/ex_7
+    # swap the values of R1 and R2 with the third register R3
+    local goals = map(expr, ["Value(R1, B)", "Value(R2, A)"]);
+    local problem = PDDL(map(expr, ["Value(R1, A)", "Value(R2, B)", "Value(R3, C)", "Register(R1)", "Register(R2)", "Register(R3)"]),
+                        [PlanningAction(expr("Assign(v, w, x, y)"), (map(expr, ["Value(v, x)", "Value(w, y)", "Register(v)", "Register(w)"]), Expression[]),
+                                        (Expression[expr("Value(v, y)")], Expression[expr("Value(v, x)")]))],
+                        kb -> all(g in kb.clauses for g in goals), goals=goals);
+    local plan = solution(breadth_first_search(ForwardPlan(problem)));
+    @test length(plan) == 3 && all(a.operator == "Assign" for a in plan);
+    local state = Set{Expression}(problem.kb.clauses);
+    local ground = Dict(Expression(a.name, a.arguments) => a for a in expand_actions(problem));
+    for step in plan
+        state = union(setdiff(state, ground[step].effect_delete_list), ground[step].effect_add_list);
+    end
+    @test all(g in state for g in goals);
+end
+
+# the medication problem: the patient is either dehydrated or has the disease D; Drink cures
+# the dehydration, Medicate cures D but gives a side effect to a dehydrated patient, and Test
+# perceives whether D is present; a belief state is the sorted list of the possible worlds
+const medication_worlds = Dict("Dehydrated"=>Dict("Drink"=>"Cured", "Medicate"=>"SideEffect"),
+                                "Disease"=>Dict("Drink"=>"Disease", "Medicate"=>"Cured"),
+                                "Cured"=>Dict("Drink"=>"Cured", "Medicate"=>"Cured"),
+                                "SideEffect"=>Dict("Drink"=>"SideEffect", "Medicate"=>"SideEffect"));
+
+belief(worlds) = join(sort(unique(worlds)), ",");
+
+medication_step(world::String, action::String) = (action == "Test") ? world : medication_worlds[world][action];
+
+struct MedicationProblem <: AbstractProblem
+    initial::String
+    sensing::Bool
+end
+
+aima.actions(p::MedicationProblem, s::String) = p.sensing ? ["Test", "Drink", "Medicate"] : ["Drink", "Medicate"];
+aima.goal_test(p::MedicationProblem, s::String) = (s == "Cured");
+function aima.get_result(p::MedicationProblem, s::String, a::String)
+    local worlds = split(s, ",");
+    if (!p.sensing)
+        return belief([medication_step(String(w), a) for w in worlds]);
+    end
+    # the percept of Test splits the belief state into the worlds with and without D
+    local groups = (a == "Test") ? [filter(w -> w == "Disease", worlds), filter(w -> w != "Disease", worlds)] : [worlds];
+    return [belief([medication_step(String(w), a) for w in g]) for g in groups if !isempty(g)];
+end
+
+@testset "ch11_ex14" begin
+    # 11-Planning-And-Acting-In-The-Real-World/ex_14
+    local plan = solution(breadth_first_search(MedicationProblem(belief(["Dehydrated", "Disease"]), false)));
+    @test plan == ["Drink", "Medicate"];
+    # the sensorless plan cures the patient in both possible worlds, with no side effect
+    for world in ("Dehydrated", "Disease")
+        @test foldl(medication_step, plan; init=world) == "Cured";
+    end
+end
+
+@testset "ch11_ex15" begin
+    # 11-Planning-And-Acting-In-The-Real-World/ex_15
+    local plan = and_or_graph_search(MedicationProblem(belief(["Dehydrated", "Disease"]), true));
+    @test plan !== nothing && plan[1] == "Test";
+    # execute the conditional plan in each world, following the branch of the belief state that
+    # holds the world, and count the Medicate actions
+    for world in ("Dehydrated", "Disease")
+        local state, medicate, step = world, 0, plan;
+        while (!isempty(step))
+            local action, branches = step[1], step[2];
+            state = medication_step(state, action);
+            medicate = medicate + (action == "Medicate");
+            step = only(v for (k, v) in branches if state in split(k, ","));
+        end
+        @test state == "Cured";
+        @test medicate == ((world == "Disease") ? 1 : 0);
+    end
+end
