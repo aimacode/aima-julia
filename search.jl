@@ -980,8 +980,8 @@ function RBFS(problem::T1, node::T2, flmt::Float64, h::MemoizedFunction) where {
         return node, 0.0;
     end
     local successors = expand(node, problem);
-    if (length(successors) == 0);
-        return node, Inf;
+    if (length(successors) == 0)
+        return nothing, Inf;
     end
     for successor in successors
         successor.f = max(successor.path_cost + eval_memoized_function(h, problem, successor), node.f);
@@ -989,7 +989,9 @@ function RBFS(problem::T1, node::T2, flmt::Float64, h::MemoizedFunction) where {
     while (true)
         sort!(successors, lt=(function(n1::Node, n2::Node)return isless(n1.f, n2.f);end));
         local best::Node = successors[1];
-        if (best.f > flmt)
+        # an infinite f-value means that every successor failed: with the infinite f-limit of the
+        # root the test best.f > f_limit of Fig. 3.26 would never hold
+        if ((best.f > flmt) || (best.f == Inf))
             return nothing, best.f;
         end
         local alternative::Float64;
@@ -2352,6 +2354,7 @@ mutable struct PeakFindingProblem <: AbstractProblem
     directions::Vector{Pair{String, Tuple{Int64, Int64}}}
 
     function PeakFindingProblem(initial::Tuple{Int64, Int64}, grid::AbstractMatrix; directions::AbstractVector=directions4)
+        checkbounds(Bool, grid, initial...) || error("PeakFindingProblem(): the initial state ", initial, " is not on the grid!");
         return new(initial, Matrix(grid), directions);
     end
 end
