@@ -256,7 +256,7 @@ for inference in (no_inference, forward_checking, maintain_arc_consistency)
     @test backtracking_search(MapColoringCSP(["R"], "A: B"), inference=inference) === nothing;
 end
 
-# an empty domain makes every arc consistency algorithm fail, and AC-3 reports it
+# a domain emptied by arc consistency makes every arc consistency algorithm fail, and AC-3 reports it
 let make() = CSP(["A", "B"], CSPDict(Dict("A"=>[1], "B"=>[1])), CSPDict(parse_neighbors("A: B")), (X, x, Y, y) -> x != y)
     @test AC3(make()) == false && AC3b(make())[1] == false && AC4(make())[1] == false;
     local problem = make();
@@ -291,3 +291,82 @@ end
 
 # one color for two neighbors is unsatisfiable as SAT too
 @test cdcl_satisfiable(MapColoringSAT(["R"], "A: B")) === false;
+
+# an initially empty domain: the arc consistency algorithms wipe out the domain of its neighbor,
+# and every solver fails
+let make() = CSP(["A", "B"], CSPDict(Dict("A"=>Int64[], "B"=>[1, 2])), CSPDict(parse_neighbors("A: B")), (X, x, Y, y) -> x != y)
+    @test AC3(make()) == false && AC3b(make())[1] == false && AC4(make())[1] == false;
+    for inference in (no_inference, forward_checking, maintain_arc_consistency)
+        @test backtracking_search(make(), inference=inference) === nothing;
+    end
+    @test min_conflicts(make(), rng=MersenneTwister(1)) === nothing;
+    @test tree_csp_solver(make()) === nothing;
+end
+@test ac_search_solver(NaryCSP(Dict("a" => Set{Int64}(), "b" => Set([1])), [Constraint(("a", "b"), all_diff_constraint)])) === nothing;
+
+# a single variable without constraints keeps its only value under every algorithm
+let make() = CSP(["A"], CSPDict(Dict("A"=>[7])), CSPDict(Dict("A"=>[])), (X, x, Y, y) -> x != y)
+    local problem = make();
+    @test AC3(problem) && problem.current_domains["A"] == [7];
+    @test AC3b(make()) == (true, 0) && AC4(make()) == (true, 0);
+    for inference in (no_inference, forward_checking, maintain_arc_consistency)
+        @test backtracking_search(make(), inference=inference) == Dict("A"=>7);
+    end
+    @test ac_solver(NaryCSP(Dict("a" => Set([4])), Constraint[])) == Dict("a"=>4);
+    @test ac_search_solver(NaryCSP(Dict("a" => Set([4])), Constraint[])) == Dict("a"=>4);
+end
+
+# AC-3 keeps the domains of a CSP that is already arc consistent
+let australia = MapColoringCSP(["R", "G", "B"], "SA: WA NT Q NSW V; NT: WA Q; NSW: Q V; T: ")
+    @test AC3(australia) && all(sort(australia.current_domains[v]) == ["B", "G", "R"] for v in australia.vars);
+end
+
+# a CSP without variables is solved by the empty assignment
+let empty = CSP(String[], CSPDict(Dict{String, Vector{Int64}}()), CSPDict(Dict{String, Vector{String}}()), (X, x, Y, y) -> true)
+    @test backtracking_search(empty) == Dict() && AC3(empty);
+end
+@test ac_solver(NaryCSP(Dict{Any, Set}(), Constraint[])) == Dict() && ac_search_solver(NaryCSP(Dict{Any, Set}(), Constraint[])) == Dict();
+
+# [Figure 6.8] min-conflicts: with max_steps = 0 the loop never runs, so even a solved CSP fails;
+# one step returns the initial assignment when it is a solution
+@test min_conflicts(MapColoringCSP(["R"], Dict("A"=>[])), max_steps=0, rng=MersenneTwister(1)) === nothing;
+@test min_conflicts(MapColoringCSP(["R"], Dict("A"=>[])), max_steps=1, rng=MersenneTwister(1)) == Dict("A"=>"R");
+
+# a Sudoku with two equal digits in its first row has no solution
+@test backtracking_search(SudokuCSP("11" * repeat(".", 79))) === nothing && AC3(SudokuCSP("11" * repeat(".", 79))) == false;
+
+# the arc heuristics break ties by the order of the queue: dom_j_up takes the first arc whose X_j
+# has the smallest domain, sat_up the first constraint of the smallest scope
+let problem = CSP(["A", "B", "C", "D"], CSPDict(Dict("A"=>[1, 2, 3], "B"=>[1], "C"=>[2], "D"=>[1, 2, 3])),
+                    CSPDict(parse_neighbors("A: B C D")), (X, x, Y, y) -> x != y)
+    support_pruning(problem);
+    local queue = Set{Any}([("A", "B"), ("A", "C"), ("A", "D")]);
+    @test dom_j_up(problem, queue) == first(a for a in queue if a[2] in ("B", "C"));
+    local c1, c2, c3 = Constraint(("a", "b"), ==), Constraint(("b", "c"), ==), Constraint(("a", "b", "c"), (x, y, z) -> true);
+    local to_do = Set{Any}([("a", c3), ("a", c1), ("b", c2)]);
+    @test sat_up(to_do) == first(p for p in to_do if length(p[2].scope) == 2);
+end
+
+# [Section 6.2.5] splitting a domain of one value leaves it whole in one half, and no values in both
+let (d1, d2) = partition_domain(Set([5]))
+    @test union(d1, d2) == Set([5]) && isempty(intersect(d1, d2));
+end
+@test partition_domain(Set{Int64}()) == (Set{Any}(), Set{Any}());
+@test domain_splitting(ACSolver(NaryCSP(Dict("a" => Set([4])), Constraint[]))) == Dict("a"=>4);
+
+# a crossword with a single word slot: no word of its length, and a single word that fits
+@test ac_solver(Crossword([["_", "_", "_"]], Set(["at"]))) === nothing;
+let solution = ac_solver(Crossword([["_", "_", "_"]], Set(["cat"])))
+    @test solution == Dict(crossword_cell(0, 0)=>'c', crossword_cell(0, 1)=>'a', crossword_cell(0, 2)=>'t');
+end
+
+# a Kakuro of a single cell takes the digit of its clues, and has no solution when they disagree
+@test ac_solver(Kakuro([Any["*", [3, ""]], Any[["", 3], "_"]])) == Dict(kakuro_cell(1, 1)=>3);
+@test ac_solver(Kakuro([Any["*", [3, ""]], Any[["", 4], "_"]])) === nothing;
+@test ac_solver(Kakuro([Any["*", [10, ""]], Any[["", 10], "_"]])) === nothing;
+
+# [Figure 6.2] T W O + T W O = F O U R has no solution with F = 2, since the carry F is 0 or 1
+let constraints = aima.two_two_four.constraints, domains = copy(aima.two_two_four.domains)
+    domains["F"] = Set([2]);
+    @test ac_solver(NaryCSP(domains, constraints)) === nothing;
+end
