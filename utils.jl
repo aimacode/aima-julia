@@ -547,7 +547,7 @@ function argmin(seq::T, fn::Function) where {T <: Vector}
     return best_element;
 end
 
-function argmin_random_tie(seq::T, fn::Function) where {T <: Vector}
+function argmin_random_tie(seq::T, fn::Function; rng::AbstractRNG=RandomDeviceInstance) where {T <: Vector}
     local best_score = fn(seq[1]);
     local n::Int64 = 0;
     local best_element = seq[1];
@@ -558,7 +558,7 @@ function argmin_random_tie(seq::T, fn::Function) where {T <: Vector}
             best_score = element_score;
         elseif (element_score == best_score)
             n = n + 1;
-            if (rand(RandomDeviceInstance, 1:n) == 1)
+            if (rand(rng, 1:n) == 1)
                 best_element = element;
             end
         end
@@ -585,7 +585,7 @@ function argmax(seq::T, fn::Function) where {T <: Vector}
     return best_element;
 end
 
-function argmax_random_tie(seq::T, fn::Function) where {T <: Vector}
+function argmax_random_tie(seq::T, fn::Function; rng::AbstractRNG=RandomDeviceInstance) where {T <: Vector}
     local best_score = fn(seq[1]);
     local n::Int64 = 1;
     local best_element = seq[1];
@@ -596,7 +596,7 @@ function argmax_random_tie(seq::T, fn::Function) where {T <: Vector}
             best_score = element_score;
         elseif (element_score == best_score)
             n = n + 1;
-            if (rand(RandomDeviceInstance, 1:n) == 1)
+            if (rand(rng, 1:n) == 1)
                 best_element = element;
             end
         end
