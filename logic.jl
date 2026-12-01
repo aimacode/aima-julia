@@ -1109,7 +1109,7 @@ that satisfies the clauses if possible and returns 'nothing' on failure.
 function walksat(clauses::Array{Expression, 1}; p::Float64=0.5, max_flips::Int64=10000)
     local symbols::Set{Expression} = Set{Expression}(reduce(vcat,
                                                             collect(collect(symbol for symbol in proposition_symbols(clause))
-                                                                    for clause in clauses)));
+                                                                    for clause in clauses); init=Expression[]));
     local model::Dict{Expression, Bool} = Dict(collect(Pair(symbol, rand(RandomDeviceInstance, [true, false]))
                                                         for symbol in symbols));
     for i in 1:max_flips
@@ -2671,7 +2671,7 @@ function is_number(n::String)   # Not to be confused with isnumeric() from Julia
                                             return c == '.';
                                         end), n);
             if (period_count == 1)
-                local decimal_index::UInt64 = UInt64(search(n, '.'));
+                local decimal_index::UInt64 = UInt64(something(findfirst('.', n), 0));
                 if (decimal_index == UInt64(0))
                     error("is_number(): Could not find decimal point!");
                 else
@@ -2709,7 +2709,7 @@ function differentiate(y::Expression, x::Expression)
         elseif ((operator == "-") && (length(y.arguments) == 1))
             return Expression("-", differentiate(u, x));
         elseif (operator == "-")
-            return ExpressioN("-", differentiate(u, x), differentiate(v, x));
+            return Expression("-", differentiate(u, x), differentiate(v, x));
         elseif (operator == "*")
             return Expression("+",
                             Expression("*", u, differentiate(v, x)),
@@ -2720,18 +2720,14 @@ function differentiate(y::Expression, x::Expression)
                                         Expression("*", v, differentiate(u, x)),
                                         Expression("*", u, differentiate(v, x))),
                             Expression("*", v, v));
-        elseif ((operator == "^") && is_number(x.operator))
+        elseif ((operator == "^") && is_number(v.operator))
             return Expression("*",
-                                Expression("^",
-                                            Expression("*", v, u),
-                                            Expression("-", v, Expression("1"))),
+                                Expression("*", v, Expression("^", u, Expression("-", v, Expression("1")))),
                                 differentiate(u, x));
         elseif (operator == "^")
             return Expression("+",
                                 Expression("*",
-                                            Expression("^",
-                                                        Expression("*", v, u),
-                                                        Expression("-", v, Expression("1"))),
+                                            Expression("*", v, Expression("^", u, Expression("-", v, Expression("1")))),
                                             differentiate(u, x)),
                                 Expression("*",
                                             Expression("*",
@@ -2767,7 +2763,7 @@ function simplify(x::Expression)
             return Expression("0");
         end
     elseif ((operator == "-") && (length(arguments) == 1))
-        if ((u.operator == "-") && (length(arguments) == 1))
+        if ((u.operator == "-") && (length(u.arguments) == 1))
             return u.arguments[1];
         end
     elseif (operator == "-")
@@ -2776,8 +2772,6 @@ function simplify(x::Expression)
         elseif (u == Expression("0"))
             return Expression("-", v);
         elseif (u == v)
-            return Expression("0");
-        elseif ((u == Expression("-", v)) || (v == Expression("-", u)))
             return Expression("0");
         end
     elseif (operator == "*")
@@ -2798,7 +2792,7 @@ function simplify(x::Expression)
         elseif (u == v)
             return Expression("1");
         elseif ((u == Expression("-", v)) || (v == Expression("-", u)))
-            return Expression("0");
+            return Expression("-", Expression("1"));
         end
     elseif (operator == "^")
         if (u == Expression("0"))
@@ -2808,7 +2802,7 @@ function simplify(x::Expression)
         elseif (u == Expression("1"))
             return Expression("1");
         elseif (v == Expression("1"))
-            return v;
+            return u;
         end
     elseif (operator == "log")
         if (u == Expression("1"))

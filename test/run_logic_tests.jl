@@ -546,3 +546,115 @@ let env = WumpusEnvironment(dimrow=2, wumpus=(2, 2), gold=(2, 1), pits=[]),
     @test is_done(env) && explorer.alive && any(x -> x isa Gold, explorer.holding);
     @test explorer.performance == 1000 - 6;
 end
+
+# Edge cases
+
+# TT-ENTAILS: FALSE entails everything, everything entails TRUE, and a sentence without symbols
+@test tt_entails(Expression("FALSE"), expr("P & ~P"));
+@test tt_entails(expr("P"), Expression("TRUE"));
+@test tt_true(Expression("TRUE")) && !tt_true(Expression("FALSE"));
+
+# PL-RESOLUTION: the empty knowledge base proves only valid sentences, an inconsistent one proves anything
+@test pl_resolution(PropositionalKnowledgeBase(), expr("P | ~P"));
+@test !pl_resolution(PropositionalKnowledgeBase(), expr("P"));
+@test pl_resolution(PropositionalKnowledgeBase(expr("P")), expr("P"));
+@test pl_resolution(PropositionalKnowledgeBase(expr("P & ~P")), expr("Q"));
+
+# PL-FC-ENTAILS?: an empty knowledge base entails nothing, a known fact is entailed at once
+@test !pl_fc_entails(PropositionalDefiniteKnowledgeBase(), expr("Q"));
+@test pl_fc_entails(PropositionalDefiniteKnowledgeBase(expr("Q")), expr("Q"));
+
+# DPLL-SATISFIABLE? and CDCL on a single literal
+@test dpll_satisfiable(expr("P")) == Dict(expr("P") => true) && dpll_satisfiable(expr("~P")) == Dict(expr("P") => false);
+@test cdcl_satisfiable(expr("P")) == Dict(expr("P") => true) && cdcl_satisfiable(expr("~P")) == Dict(expr("P") => false);
+let model = dpll_satisfiable(expr("P | ~P"))
+    @test model != false && pl_true(expr("P | ~P"), model=model);
+end
+
+# DPLL-Branching-Heuristics on a single symbol
+for heuristic in (moms, momsf, posit, dlis, dlcs, jw, jw2, zm)
+    @test first(heuristic([expr("A")], [expr("A")])) == expr("A");
+end
+
+# Restart-Strategies: the Luby sequence starts at 1
+@test aima.luby_sequence(1) == 1;
+
+# WALKSAT: no clauses give the empty model, no flips give no model
+@test walksat(Expression[]) == Dict();
+@test walksat([expr("P")], max_flips=0) === nothing;
+let model = walksat([expr("P")])
+    @test model == Dict(expr("P") => true);
+end
+
+# SATPLAN: the goal is the initial state, so the plan is empty
+@test isempty(sat_plan("A", Dict("A" => Dict("Left" => "A", "Right" => "B"), "B" => Dict("Left" => "A", "Right" => "B")), "A", 3));
+
+# Convert-to-CNF of a literal and of a clause
+@test to_conjunctive_normal_form(expr("P")) == expr("P");
+@test to_conjunctive_normal_form(expr("~P")) == expr("~P");
+@test to_conjunctive_normal_form(expr("A | B")) == expr("A | B");
+
+# Propositional-Logic-Sentence: TRUE and FALSE in the empty model, a symbol without a value
+@test pl_true(Expression("TRUE")) == true && pl_true(Expression("FALSE")) == false;
+@test pl_true(expr("P")) === nothing;
+
+# UNIFY: occurs check, different predicates, different arities, failure carried over
+@test unify(expr("x"), expr("F(x)"), Dict()) === nothing;
+@test unify(expr("P(x)"), expr("Q(x)"), Dict()) === nothing;
+@test unify(expr("P(x, y)"), expr("P(A)"), Dict()) === nothing;
+@test unify(expr("x"), expr("A"), nothing) === nothing;
+
+# Unify-MM: different arities
+@test unify_mm(expr("P(x, y)"), expr("P(A)")) === nothing;
+
+# Subst: the empty substitution changes nothing
+@test substitute(Dict(), expr("P(x, F(y))")) == expr("P(x, F(y))");
+
+# FOL-FC-ASK and FOL-BC-ASK on an empty knowledge base, and on a known ground fact
+@test isempty(fol_fc_ask(FirstOrderLogicKnowledgeBase(), expr("P(x)")));
+@test isempty(fol_bc_ask(FirstOrderLogicKnowledgeBase(), expr("P(x)")));
+@test fol_bc_ask(FirstOrderLogicKnowledgeBase([expr("P(A)")]), expr("P(A)")) == (Dict(),);
+@test length(fol_fc_ask(FirstOrderLogicKnowledgeBase([expr("P(A)")]), expr("P(A)"))) == 1;
+
+# APPEND of two empty lists
+@test append_solutions([], [], LogicVariable()) == [([], [], [])];
+
+# Convert-to-CNF-FOL of a ground literal
+@test fol_to_conjunctive_normal_form(expr("P(A)")) == expr("P(A)");
+
+# FOL-Resolution: no clauses prove nothing, a clause proves its own instances
+@test !fol_resolution(Expression[], expr("P(A)"));
+@test fol_resolution([expr("P(A)")], expr("P(A)")) && fol_resolution([expr("P(x)")], expr("P(A)"));
+
+# Demodulation without a match, and Paramodulation without an equation
+@test demodulate(expr("Equal(F(x), x)"), expr("P(A)")) == expr("P(A)");
+@test isempty(paramodulate(expr("P(A)"), expr("Q(B)")));
+
+# Subsumption of no clause and of one clause
+@test isempty(subsumption(Expression[]));
+@test subsumption([expr("P(A)")]) == [expr("P(A)")];
+
+# KB: telling a first-order knowledge base a sentence that is not a definite clause is an error
+@test_throws ErrorException tell(FirstOrderLogicKnowledgeBase(), expr("P(A) | Q(A)"));
+
+# KB-AGENT: no rule for the percept, so the agent does nothing and the time still advances
+let program = KnowledgeBaseAgentProgram(FirstOrderLogicKnowledgeBase(map(expr, ["Percept(Dirty, t) ==> ShouldDo(Suck, t)"])))
+    @test execute(program, expr("Clean")) === nothing;
+    @test program.t == 1 && execute(program, expr("Dirty")) == expr("Suck");
+end
+
+# symbolic differentiation: the power rule, x ^ 1 and the unary minus
+@test differentiate_simplify(expr("x ^ 3"), expr("x")) == expr("3 * (x ^ (3 - 1))");
+@test simplify(expr("x ^ 1")) == expr("x");
+@test simplify(Expression("-", expr("a - b"))) == Expression("-", expr("a - b"));
+@test differentiate_simplify(expr("x - 1"), expr("x")) == expr("1");
+@test is_number("1.5") && !is_number("x");
+
+# HYBRID-WUMPUS-AGENT: the gold is in the start square, so the agent grabs it and climbs out at once
+let env = WumpusEnvironment(dimrow=2, wumpus=(2, 2), gold=(1, 1), pits=[]),
+    explorer = Explorer(HybridWumpusAgentProgram(2))
+    add_object(env, explorer);
+    run(env, steps=5);
+    @test is_done(env) && explorer.alive && any(x -> x isa Gold, explorer.holding);
+    @test explorer.performance == 1000 - 2;
+end
