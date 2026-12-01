@@ -1,7 +1,7 @@
 # How to contribute to aima-julia
 
 1. Pick an [open issue](https://github.com/aimacode/aima-julia/issues), or a row of the [index of algorithms](README.md#index-of-algorithms) whose Code or Tests cell is missing.
-2. The pseudocode of every algorithm of the book is in [aima-pseudocode](https://github.com/aimacode/aima-pseudocode); follow it, and the style of the surrounding code (the `.jl` files of the package `aima`).
+2. Follow the pseudocode of the book, which is in [aima-pseudocode](https://github.com/aimacode/aima-pseudocode), and the style of the code around it (the `.jl` files of the package `aima`).
 3. Fork the repository, add the code and a test of it in `test/run_<module>_tests.jl`, run the tests with `julia --project -e 'using Pkg; Pkg.test()'` (after `git submodule update --init` and `ln -s ../aima-data test/aima-data` for the data of aima-data), and open a pull request (one change per pull request).
 
 ## Writing and Running Tests
@@ -21,7 +21,7 @@ Avoid using `RandomDevice()`. Use `aima.RandomDeviceInstance` (`RandomDeviceInst
 
 ## Jupyter Notebooks
 
-The IJulia notebooks (`.ipynb` files) showcase the algorithms of the book, as short tutorials on what the algorithms do, how they are implemented and how to use them ([installing Jupyter](https://jupyter.org/install)). You can proofread them, add examples and visualizations, or add sections for the algorithms not yet covered: an overview of the algorithm with its pseudocode, then the implementation, then examples.
+The IJulia notebooks (`.ipynb` files) are short tutorials on the algorithms of the book, i.e., on what each algorithm does, how it is implemented and how to use it (see [installing Jupyter](https://jupyter.org/install)). You can proofread them, add examples and visualizations, or add sections for the algorithms not yet covered: an overview of the algorithm with its pseudocode, then the implementation, then examples.
 
 # Style Guide
 
