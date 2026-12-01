@@ -72,14 +72,14 @@ abstract type AbstractProbabilityDistribution end;
 struct ProbabilityDistribution <: AbstractProbabilityDistribution
     variable_name::String
     probabilities::Dict
-    values::Array{Float64, 1}
+    values::AbstractVector      # the values of the variable, in the order they were added
 
     function ProbabilityDistribution(;variable_name::String="?", frequencies::Union{Nothing, Dict}=nothing)
         local pd::ProbabilityDistribution = new(variable_name, Dict(), []);
         if (!(typeof(frequencies) <: Nothing))
             for (k, v) in frequencies
-                if (!(v in pd.values))
-                    push!(pd.values, Float64(v));
+                if (!(k in pd.values))
+                    push!(pd.values, k);
                 end
                 pd.probabilities[k] = Float64(v);
             end
@@ -99,14 +99,20 @@ end
 
 function setindex!(pd::ProbabilityDistribution, value, key)
     if (!(key in pd.values))
-        push!(pd.values, value);
+        push!(pd.values, key);
     end
     pd.probabilities[key] = value;
     nothing;
 end
 
 function normalize(pd::T; epsilon::Float64=1e-09) where {T <: AbstractProbabilityDistribution}
+    if (isempty(pd.probabilities))
+        return pd;
+    end
     local total::Float64 = sum(values(pd.probabilities));
+    if (total == 0)
+        error("normalize(): The probabilities sum to 0, so they can't be normalized!");
+    end
     if (!((1.0 - epsilon) < total < (1.0 + epsilon)))
         for k in keys(pd.probabilities)
             pd.probabilities[k] = pd.probabilities[k] / total;
@@ -206,7 +212,7 @@ function enumerate_joint_ask(X::String, e::Dict, P::JointProbabilityDistribution
     local Q::ProbabilityDistribution = ProbabilityDistribution(variable_name=X);
     local Y::AbstractVector = collect(v for v in P.variables if ((v != X) && !(haskey(e, v))));
     for x_i in values(P, X)
-        Q[x_i] = enumerate_joint(Y, extend(e, X, x_i), P)
+        Q[x_i] = enumerate_joint(Y, extend(Dict{Any, Any}(e), X, x_i), P)
     end
     return normalize(Q);
 end
@@ -562,7 +568,8 @@ function enumeration_ask(X::String, e::Dict, bn::AbstractBayesianNetwork)
     end
     local Q::ProbabilityDistribution = ProbabilityDistribution(variable_name=X);
     for x_i in variable_values(bn, X)
-        Q[x_i] = enumerate_all(bn.variables, extend(e, X, x_i), bn);
+        # the evidence is copied to an untyped Dict, as the values of X need not have the type of the observed values
+        Q[x_i] = enumerate_all(bn.variables, extend(Dict{Any, Any}(e), X, x_i), bn);
     end
     return normalize(Q);
 end
@@ -694,9 +701,10 @@ to the given variable 'X', observed event 'e', and Bayesian network 'bn'.
 """
 function elimination_ask(X::String, e::Dict, bn::AbstractBayesianNetwork)
     if (haskey(e, X))
-        error("enumeration_ask(): The query variable was not distinct from evidence variables.");
+        error("elimination_ask(): The query variable was not distinct from evidence variables.");
     end
     local factors::AbstractVector = [];
+    e = Dict{Any, Any}(e);
     for key in reverse(bn.variables)
         push!(factors, make_factor(key, e, bn));
         if (is_hidden(key, X, e))
@@ -907,50 +915,59 @@ function likelihood_weighting(X::String, e::Dict, bn::BayesianNetwork, N::Int64,
 end
 
 """
-    markov_blanket_sampling(X::String, e::Dict, bn::BayesianNetwork)
+    markov_blanket_sample(X::String, e::Dict, bn::AbstractBayesianNetwork; rng::AbstractRNG=RandomDeviceInstance)
 
 Return a sample from P(X | mb) where 'mb' is the Markov blanket of 'X'.
 
 The Markov blanket of 'X' is composed of its parents, children, and
 children's parents.
 """
-function markov_blanket_sample(X::String, e::Dict, bn::BayesianNetwork)
-    local X_node::BayesianNetworkNode = variable_node(bn, X);
+function markov_blanket_sample(X::String, e::Dict, bn::AbstractBayesianNetwork; rng::AbstractRNG=RandomDeviceInstance)
+    local X_node = variable_node(bn, X);
     local Q::ProbabilityDistribution = ProbabilityDistribution(variable_name=X);
     for x_i in variable_values(bn, X)
         local e_i::Dict = extend(e, X, x_i);
         # Using Equation 14.12, we calculate x_i's Markov blanket
-        Q[x_i] = probability(X_node, x_i, e) * prod(probability(Y_j, e_i[Y_j.variable], e_i)
-                                                    for Y_j in X_node.children);
+        Q[x_i] = probability(X_node, x_i, e) * prod((probability(Y_j, e_i[Y_j.variable], e_i)
+                                                    for Y_j in X_node.children), init=1.0);
     end
-    # Return a boolean variable's value because BayesianNetwork
-    # contains only boolean variable nodes.
-    return rand(RandomDeviceInstance) < normalize(Q)[true];
+    normalize(Q);
+    # draw a value by inverting the cumulative distribution
+    local r::Float64 = rand(rng);
+    local x_last = nothing;
+    for x_i in variable_values(bn, X)
+        r = r - Q[x_i];
+        x_last = x_i;
+        if (r < 0)
+            return x_i;
+        end
+    end
+    return x_last;
 end
 
 """
-    gibbs_ask(X::String, e::Dict, bn::BayesianNetwork, N::Int64)
+    gibbs_ask(X::String, e::Dict, bn::AbstractBayesianNetwork, N::Int64; rng::AbstractRNG=RandomDeviceInstance)
 
 Return an estimate of the probability distribution of variable 'X' by using the
 Gibbs sampling algorithm (Fig. 14.16) on the given observed event 'e',
 Bayesian network 'bn', and the total number of samples to generate 'N'.
 """
-function gibbs_ask(X::String, e::Dict, bn::BayesianNetwork, N::Int64)
+function gibbs_ask(X::String, e::Dict, bn::AbstractBayesianNetwork, N::Int64; rng::AbstractRNG=RandomDeviceInstance)
     if (N < 0)
-        error("likelihood_weighting(): ", N, " is not a valid number of samples!");
+        error("gibbs_ask(): ", N, " is not a valid number of samples!");
     end
     if (haskey(e, X))
         error("gibbs_ask(): The query variable was not distinct from evidence variables.");
     end
     local counts::Dict = Dict(collect(Pair(x, 0.0) for x in variable_values(bn, X)));
     local Z::AbstractVector = collect(k for k in bn.variables if (!haskey(e, k)));
-    local state::Dict = copy(e);
+    local state::Dict = Dict{Any, Any}(e);
     for Z_i in Z
-        state[Z_i] = rand(RandomDeviceInstance, variable_values(bn, Z_i));
+        state[Z_i] = rand(rng, collect(variable_values(bn, Z_i)));
     end
     for j in 1:N
         for Z_i in Z
-            state[Z_i] = markov_blanket_sample(Z_i, state, bn);
+            state[Z_i] = markov_blanket_sample(Z_i, state, bn, rng=rng);
             counts[state[X]] = counts[state[X]] + 1;
         end
     end
@@ -1057,13 +1074,13 @@ function fixed_lag_smoothing(e_t::Bool, hmm::HiddenMarkovModel, d::Int64, ev::Ab
 end
 
 """
-    particle_filtering(e::Bool, N::Int64, hmm::HiddenMarkovModel)
+    particle_filtering(e::Bool, N::Int64, hmm::HiddenMarkovModel; rng::AbstractRNG=RandomDeviceInstance)
 
 Return a set of samples for the next time step for 2 states variables on
 the incoming evidence 'e' and the total number of samples to generate by
 using the particle filtering algorithm (Fig. 15.7).
 """
-function particle_filtering(e::Bool, N::Int64, hmm::HiddenMarkovModel)
+function particle_filtering(e::Bool, N::Int64, hmm::HiddenMarkovModel; rng::AbstractRNG=RandomDeviceInstance)
     local distribution::Array{Float64, 1} = [0.5, 0.5];
     local w::Array{Float64, 1} = zeros(N);
 
@@ -1071,7 +1088,7 @@ function particle_filtering(e::Bool, N::Int64, hmm::HiddenMarkovModel)
     distribution = ((distribution[1] .* hmm.transition_model[1]) .+ (distribution[2] .* hmm.transition_model[2]));
     s = [];
     for i in 1:N
-        if (rand(RandomDeviceInstance) < distribution[1])
+        if (rand(rng) < distribution[1])
             push!(s, "A");
         else
             push!(s, "B");
@@ -1089,7 +1106,7 @@ function particle_filtering(e::Bool, N::Int64, hmm::HiddenMarkovModel)
     w = normalize_probability_distribution(w);
 
     # Step 3
-    s = weighted_sample_with_replacement(s, w, N);
+    s = weighted_sample_with_replacement(s, w, N, rng=rng);
 
     return s;
 end
