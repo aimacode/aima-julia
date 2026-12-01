@@ -201,6 +201,8 @@ let model = dpll_satisfiable(aima.australia_sat)
                                                     ("NT", "WA"), ("NT", "Q"), ("NSW", "Q"), ("NSW", "V")]);
     @test !(cdcl_satisfiable(MapColoringSAT(["R", "G", "B", "Y"], aima.parse_neighbors("A: B C D; B: C D; C: D"))) === false);
     @test cdcl_satisfiable(MapColoringSAT(["R", "G", "B"], aima.parse_neighbors("A: B C D; B: C D; C: D"))) === false;
+    # each pair of neighbors is constrained once, not once per direction
+    @test length(conjuncts(MapColoringSAT(["R", "G"], "A: B"))) == 6;
 end
 
 # [Figure 6.8] min-conflicts finds a complete, consistent assignment of the map colorings and of the 8 queens

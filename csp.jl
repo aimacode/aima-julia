@@ -1774,15 +1774,20 @@ each region has one color and no two neighbors have the same color.
 function MapColoringSAT(colors::AbstractVector, neighbors::Union{String, Dict})
     local adjacency = (neighbors isa String) ? parse_neighbors(neighbors) : neighbors;
     local clauses = [];
+    local visited = Set();
     for region in sort(collect(keys(adjacency)))
         local clause = [expr(string(region, "_", c)) for c in colors];
         push!(clauses, clause);
         for i in 1:length(clause), j in (i + 1):length(clause)
             push!(clauses, [expr(string("~", region, "_", colors[i])), expr(string("~", region, "_", colors[j]))]);
         end
+        # each pair of neighbors is constrained once, not once per direction
         for other in sort(unique(adjacency[region])), c in colors
-            push!(clauses, [expr(string("~", region, "_", c)), expr(string("~", other, "_", c))]);
+            if (!(other in visited))
+                push!(clauses, [expr(string("~", region, "_", c)), expr(string("~", other, "_", c))]);
+            end
         end
+        push!(visited, region);
     end
     return associate("&", Tuple(associate("|", Tuple(c)) for c in clauses));
 end
