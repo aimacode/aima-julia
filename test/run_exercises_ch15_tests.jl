@@ -74,7 +74,7 @@ end
         local ev = rand(rng, Bool, t);
         local smoothed = divide_and_conquer_smoothing!(Vector{Any}(undef, t), umbrella_hmm, ev, [0.5, 0.5], [1.0, 1.0], 1, t);
         local reference = forward_backward(umbrella_hmm, ev, [0.5, 0.5]);
-        @test all(isapprox(smoothed[k], reference[k + 1], atol=1e-9) for k in 1:t);
+        @test all(isapprox(smoothed[k], reference[k], atol=1e-9) for k in 1:t);
     end
 end
 

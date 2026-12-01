@@ -206,13 +206,12 @@ Return a probability distribution for the variable 'X' given the observations 'e
 joint probability distribution 'P'.
 """
 function enumerate_joint_ask(X::String, e::Dict, P::JointProbabilityDistribution)
-    if (haskey(e, X))
-        error("enumerate_joint_ask(): The query variable was not distinct from evidence variables.");
-    end
     local Q::ProbabilityDistribution = ProbabilityDistribution(variable_name=X);
     local Y::AbstractVector = collect(v for v in P.variables if ((v != X) && !(haskey(e, v))));
     for x_i in values(P, X)
-        Q[x_i] = enumerate_joint(Y, extend(Dict{Any, Any}(e), X, x_i), P)
+        # when X is observed, e extended with any other value of X is inconsistent and has
+        # probability 0, so the normalized distribution is all on the observed value
+        Q[x_i] = (haskey(e, X) && (x_i != e[X])) ? 0.0 : enumerate_joint(Y, extend(Dict{Any, Any}(e), X, x_i), P);
     end
     return normalize(Q);
 end
@@ -498,6 +497,9 @@ function read_bif(text::String)
                 cpt[key] = [parse(Float64, x) for x in split(row.captures[2], ",")];
             end
         end
+        for v in vcat([var], parents)
+            haskey(domains, v) || error("read_bif(): the variable ", v, " is not declared!");
+        end
         push!(names, var);
         specs[var] = (parents, domains[var], cpt);
     end
@@ -563,13 +565,15 @@ Return the conditional probability distribution by applying the enumeration algo
 to the given variable 'X', observed event 'e', and Bayesian network 'bn'.
 """
 function enumeration_ask(X::String, e::Dict, bn::AbstractBayesianNetwork)
-    if (haskey(e, X))
-        error("enumeration_ask(): The query variable was not distinct from evidence variables.");
+    if (!(X in bn.variables))
+        error("enumeration_ask(): ", X, " is not a variable of the Bayesian network!");
     end
     local Q::ProbabilityDistribution = ProbabilityDistribution(variable_name=X);
     for x_i in variable_values(bn, X)
-        # the evidence is copied to an untyped Dict, as the values of X need not have the type of the observed values
-        Q[x_i] = enumerate_all(bn.variables, extend(Dict{Any, Any}(e), X, x_i), bn);
+        # the evidence is copied to an untyped Dict, as the values of X need not have the type of the
+        # observed values; when X is observed, e extended with any other value of X is inconsistent
+        # and has probability 0, so the normalized distribution is all on the observed value
+        Q[x_i] = (haskey(e, X) && (x_i != e[X])) ? 0.0 : enumerate_all(bn.variables, extend(Dict{Any, Any}(e), X, x_i), bn);
     end
     return normalize(Q);
 end
@@ -700,8 +704,8 @@ Return the conditional probability distribution by applying the variable elimina
 to the given variable 'X', observed event 'e', and Bayesian network 'bn'.
 """
 function elimination_ask(X::String, e::Dict, bn::AbstractBayesianNetwork)
-    if (haskey(e, X))
-        error("elimination_ask(): The query variable was not distinct from evidence variables.");
+    if (!(X in bn.variables))
+        error("elimination_ask(): ", X, " is not a variable of the Bayesian network!");
     end
     local factors::AbstractVector = [];
     e = Dict{Any, Any}(e);
@@ -710,6 +714,16 @@ function elimination_ask(X::String, e::Dict, bn::AbstractBayesianNetwork)
         if (is_hidden(key, X, e))
             factors = sum_out(key, factors, bn);
         end
+    end
+    if (haskey(e, X))
+        # X is observed: the product of the factors has no variable left and its value is P(e),
+        # which goes to the observed value of X, every other value having probability 0
+        local Q::ProbabilityDistribution = ProbabilityDistribution(variable_name=X);
+        local p_e::Float64 = only(values(pointwise_product(factors, bn).cpt));
+        for x_i in variable_values(bn, X)
+            Q[x_i] = (x_i == e[X]) ? p_e : 0.0;
+        end
+        return normalize(Q);
     end
     return normalize(pointwise_product(factors, bn));
 end
@@ -956,10 +970,9 @@ function gibbs_ask(X::String, e::Dict, bn::AbstractBayesianNetwork, N::Int64; rn
     if (N < 0)
         error("gibbs_ask(): ", N, " is not a valid number of samples!");
     end
-    if (haskey(e, X))
-        error("gibbs_ask(): The query variable was not distinct from evidence variables.");
-    end
     local counts::Dict = Dict(collect(Pair(x, 0.0) for x in variable_values(bn, X)));
+    # an observed X is not among the nonevidence variables Z, so it keeps its observed value and
+    # every count goes to that value
     local Z::AbstractVector = collect(k for k in bn.variables if (!haskey(e, k)));
     local state::Dict = Dict{Any, Any}(e);
     for Z_i in Z
@@ -1051,9 +1064,9 @@ end
 """
     forward_backward(hmm::HiddenMarkovModel, ev::AbstractVector, prior::AbstractVector)
 
-Return a vector of probability distributions given a sequence of observations 'ev'
-and prior distribution on the initial state 'prior' by using the forward-backward
-algorithm (Fig. 15.4).
+Return the smoothed estimates for the steps 1, ..., t given a sequence of t observations
+'ev' and the prior distribution on the initial state 'prior' by using the forward-backward
+algorithm (Fig. 15.4); with no observations the vector is empty.
 """
 function forward_backward(hmm::HiddenMarkovModel, ev::AbstractVector, prior::AbstractVector)
     local t::Int64 = length(ev);
@@ -1078,7 +1091,8 @@ function forward_backward(hmm::HiddenMarkovModel, ev::AbstractVector, prior::Abs
         end
         push!(bv, b);
     end
-    return sv;
+    # sv[1] is the estimate of the initial state, which the figure does not return
+    return sv[2:end];
 end
 
 # draw an index with the probabilities 'weights' (not necessarily normalized) from one rand(rng)
@@ -1395,6 +1409,11 @@ function monte_carlo_localization(a::Dict, z, N::Int64, motion_model_sample::Fun
         end
     end
 
+    if (all(iszero, W_prime))
+        # every pose is ruled out by the scan, so WEIGHTED-SAMPLE-WITH-REPLACEMENT is undefined
+        # (Fig. 25.9): the robot is lost and the moved particles are resampled uniformly
+        fill!(W_prime, 1.0);
+    end
     S = weighted_sample_with_replacement(S_prime, W_prime, N, rng=rng);
     return S;
 end
@@ -1421,6 +1440,11 @@ function monte_carlo_localization(a::Dict, z, N::Int64, motion_model_sample::Fun
         end
     end
 
+    if (all(iszero, W_prime))
+        # every pose is ruled out by the scan, so WEIGHTED-SAMPLE-WITH-REPLACEMENT is undefined
+        # (Fig. 25.9): the robot is lost and the moved particles are resampled uniformly
+        fill!(W_prime, 1.0);
+    end
     S = weighted_sample_with_replacement(S_prime, W_prime, N, rng=rng);
     return S;
 end
@@ -1576,6 +1600,10 @@ algorithm (Equation 14.11).
 function viterbi(hmm::HiddenMarkovModel, ev::AbstractVector)
     local t::Int64 = length(ev);
     local n::Int64 = length(hmm.transition_model);
+    if (t == 0)
+        # the most likely sequence of no states is the empty one
+        return similar(hmm.states, 0), Float64[];
+    end
     local m = Vector{Vector{Float64}}(undef, t);
     # the recursion starts with m_1 = forward(P(X_0), e_1)
     m[1] = forward(hmm, hmm.prior, ev[1]);
