@@ -1,5 +1,6 @@
 
-using Printf
+using Printf;
+using Random;
 
 import Base: hash, ==, show;
 
@@ -1103,16 +1104,17 @@ function backjump(symbols::Set{Expression}, model::Dict, G::ImplicationGraph, dl
 end
 
 """
-    walksat(clauses)
+    walksat(clauses; p=0.5, max_flips=10000, rng=RandomDeviceInstance)
 
-Apply the WalkSAT algorithm (Fig. 7.18) to the given 'clauses'. walksat() will return a model
-that satisfies the clauses if possible and returns 'nothing' on failure.
+Apply the WalkSAT algorithm (Fig. 7.18) to the given 'clauses', with the random choices made
+by 'rng'. walksat() will return a model that satisfies the clauses if possible and returns
+'nothing' on failure.
 """
-function walksat(clauses::Array{Expression, 1}; p::Float64=0.5, max_flips::Int64=10000)
+function walksat(clauses::Array{Expression, 1}; p::Float64=0.5, max_flips::Int64=10000, rng::AbstractRNG=RandomDeviceInstance)
     local symbols::Set{Expression} = Set{Expression}(reduce(vcat,
                                                             collect(collect(symbol for symbol in proposition_symbols(clause))
                                                                     for clause in clauses); init=Expression[]));
-    local model::Dict{Expression, Bool} = Dict(collect(Pair(symbol, rand(RandomDeviceInstance, [true, false]))
+    local model::Dict{Expression, Bool} = Dict(collect(Pair(symbol, rand(rng, [true, false]))
                                                         for symbol in symbols));
     for i in 1:max_flips
         satisfied = Array{Expression, 1}();
@@ -1123,9 +1125,9 @@ function walksat(clauses::Array{Expression, 1}; p::Float64=0.5, max_flips::Int64
         if (length(unsatisfied) == 0)
             return model;
         end
-        clause = rand(RandomDeviceInstance, unsatisfied);
-        if (p > rand(RandomDeviceInstance))
-            symbol = rand(RandomDeviceInstance, proposition_symbols(clause));
+        clause = rand(rng, unsatisfied);
+        if (p > rand(rng))
+            symbol = rand(rng, proposition_symbols(clause));
         else
             symbol = argmax(proposition_symbols(clause),
                             (function(e)
@@ -1620,7 +1622,7 @@ of a state.
 function sat_plan(initial, transition::Dict, goal, t_max::Int64; sat_solver::Function=dpll_satisfiable)
     local states::Dict = Dict();
     local actions::Dict = Dict();
-    for t in 0:(t_max - 1)
+    for t in 0:t_max
         empty!(states);
         empty!(actions);
         local cnf::Expression = translate_to_sat(initial, transition, goal, t, states, actions);
@@ -2757,8 +2759,10 @@ query (whose variables are existential, so universal once negated) and resolve u
 empty clause appears. The set of support strategy resolves only with a clause derived from
 the negated query, shortest first (unit preference), and every new clause is factored. With
 equality, paramodulation and the resolution of ~Equal(s, t) with unifiable s and t are
-added. Return true when the empty clause is derived, false when the clauses are saturated or
-more than max_clauses have been generated.
+added. The set of support is complete only when the other clauses are satisfiable, so when
+it is saturated the clauses are resolved among themselves, since a contradictory knowledge
+base entails every query. Return true when the empty clause is derived, false when the
+clauses are saturated or more than max_clauses have been generated.
 """
 function fol_resolution(clauses::AbstractVector, query::Expression; equality::Bool=false, max_clauses::Int64=5000)
     # the input clauses are factored too, or a refutation that needs a factor of them is missed
@@ -2768,6 +2772,20 @@ function fol_resolution(clauses::AbstractVector, query::Expression; equality::Bo
     local support = Expression[negated];
     append!(support, [d for d in fol_factors(negated) if (!(canonical_clause(d) in seen))]);
     union!(seen, Set(canonical_clause(d) for d in support));
+    local outcome = given_clause_resolution(copy(usable), support, seen, equality, max_clauses);
+    if (outcome == :saturated && !isempty(usable))
+        # the set of support found no refutation: look for one in the clauses alone
+        outcome = given_clause_resolution(Expression[], usable, Set{String}(canonical_clause(c) for c in usable),
+                                        equality, max_clauses);
+    end
+    return outcome == :refuted;
+end
+
+# resolve each clause of the set of support, shortest first, with the usable clauses; return
+# :refuted when the empty clause is derived, :saturated when the support is exhausted, and
+# :limit when more than max_clauses clauses have been seen
+function given_clause_resolution(usable::Vector{Expression}, support::Vector{Expression}, seen::Set{String},
+                                equality::Bool, max_clauses::Int64)
     while (length(support) != 0)
         sort!(support, by=(c -> length(disjuncts(c))));
         local given = popfirst!(support);
@@ -2793,7 +2811,7 @@ function fol_resolution(clauses::AbstractVector, query::Expression; equality::Bo
         push!(usable, given);
         for c in new
             if (is_empty_clause(c))
-                return true;
+                return :refuted;
             end
             for d in vcat([c], fol_factors(c))
                 local key = canonical_clause(d);
@@ -2804,10 +2822,10 @@ function fol_resolution(clauses::AbstractVector, query::Expression; equality::Bo
             end
         end
         if (length(seen) > max_clauses)
-            return false;
+            return :limit;
         end
     end
-    return false;
+    return :saturated;
 end
 
 #=
