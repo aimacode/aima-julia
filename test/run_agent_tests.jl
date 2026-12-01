@@ -47,8 +47,12 @@ tdva_result = test_agent(TableDrivenVacuumAgent, 4, deepcopy(envs));
 # clean, so the table-driven agent scores as the model-based one
 @test tdva_result == mbva_result;
 
-randva_result = test_agent(RandomVacuumAgent, 4, deepcopy(envs));
-@test 0.5 < randva_result < 3;
+# the score of the random agent on 100 environments spreads from about 0.3 to 3.1, so it is averaged
+# over 1000 environments with a seeded generator, where it stays within 1.3 and 2.0 on many seeds
+let rng = MersenneTwister(1)
+    local randva_result = test_agent(() -> RandomVacuumAgent(rng=rng), 4, [TrivialVacuumEnvironment() for i in 1:1000]);
+    @test 1.0 < randva_result < 2.3;
+end
 
 # A continuous world with a polygonal obstacle, as in aima-python
 let world = ContinuousWorld(width=20, height=15)
