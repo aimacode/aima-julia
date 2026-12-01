@@ -260,3 +260,167 @@ end
     local _, separable = threshold_perceptron([0.0 0.0; 0.0 1.0; 1.0 0.0; 1.0 1.0], [0, 1, 1, 0], epochs=1000);
     @test !separable;
 end
+
+# the leaves of a tree reached by some of the examples in the rows of E
+reached_leaves(t::aima.DecisionLeafNode, E) = 1;
+reached_leaves(t::aima.DecisionForkNode, E) = sum((reached_leaves(b, E[E[:, t.attribute] .== v, :]) for (v, b) in t.branches
+                                                   if any(E[:, t.attribute] .== v)), init=0);
+
+# the fewest leaves of a decision tree consistent with the examples in the rows of E, the target last
+function minimal_leaves(E::AbstractMatrix, attrs::AbstractVector)
+    (length(unique(E[:, end])) <= 1) && return 1;
+    local options = [sum(minimal_leaves(E[E[:, a] .== v, :], filter(!=(a), attrs)) for v in unique(E[:, a]))
+                     for a in attrs if length(unique(E[:, a])) > 1];
+    return isempty(options) ? 1 : minimum(options);
+end
+
+# 18-Learning-From-Examples/ex_9
+@testset "ch18_ex9" begin
+    # y = A1 xor A3, but A2 = 1 only on a negative example, so A2 has the largest gain at the root
+    local E = [1 0 0 1; 0 0 0 0; 1 0 1 0; 0 0 1 1; 1 1 1 0];
+    local ds = DataSet(examples=E, attributes_names=["A1", "A2", "A3", "y"], target=4);
+    @test argmax([gain(E, E[:, 4], a) for a in 1:3]) == 2;
+    # whatever the ties below the root, the greedy tree is consistent and has 5 leaves, the smallest one 4
+    @test minimal_leaves(E, [1, 2, 3]) == 4;
+    for seed in 1:10
+        local tree = DecisionTreeLearner(ds, rng=MersenneTwister(seed)).decision_tree;
+        @test all(classify(tree, E[r, :]) == E[r, 4] for r in 1:size(E, 1));
+        @test tree.attribute == 2 && reached_leaves(tree, E) == 5;
+    end
+end
+
+# decision-tree learning with chi-squared pruning on the examples in the rows of E (the target
+# last): top down, a split whose deviation is not significant is refused; bottom up, the full tree
+# is grown and then a split whose children are all leaves is cut if it is not significant
+function chi2_tree(E::AbstractMatrix, attrs::AbstractVector, top_down::Bool; critical::Float64=3.841)
+    local classes = sort(unique(E[:, end]));
+    local deviation = function(R, a)
+        local d = 0.0;
+        for v in unique(R[:, a])
+            local part = R[R[:, a] .== v, :];
+            for c in classes
+                local expected = count(==(c), R[:, end]) * size(part, 1) / size(R, 1);
+                if (expected > 0)
+                    d = d + (count(==(c), part[:, end]) - expected)^2 / expected;
+                end
+            end
+        end
+        return d;
+    end
+    local majority = R -> aima.DecisionLeafNode(argmax(c -> count(==(c), R[:, end]), classes));
+    local grow;
+    grow = function(R, attrs)
+        (length(unique(R[:, end])) == 1 || isempty(attrs)) && return majority(R);
+        local a = attrs[argmax([gain(R, R[:, end], x) for x in attrs])];
+        (top_down && deviation(R, a) < critical) && return majority(R);
+        local fork = aima.DecisionForkNode(a, default_child=majority(R));
+        for v in unique(R[:, a])
+            aima.add(fork, v, grow(R[R[:, a] .== v, :], filter(!=(a), attrs)));
+        end
+        if (!top_down && all(b isa aima.DecisionLeafNode for b in values(fork.branches)) && deviation(R, a) < critical)
+            return majority(R);
+        end
+        return fork;
+    end
+    return grow(E, attrs);
+end
+
+# 18-Learning-From-Examples/ex_11
+@testset "ch18_ex11" begin
+    # XOR, 10 copies of each example: no attribute has gain at the root
+    local E = repeat([0 0 0; 0 1 1; 1 0 1; 1 1 0], 10);
+    @test isapprox(gain(E, E[:, 3], 1), 0.0, atol=1e-12) && isapprox(gain(E, E[:, 3], 2), 0.0, atol=1e-12);
+    # top-down pruning stops at the root, bottom-up pruning keeps the whole tree
+    @test chi2_tree(E, [1, 2], true) isa aima.DecisionLeafNode;
+    local bottom_up = chi2_tree(E, [1, 2], false);
+    @test tree_depth(bottom_up) == 2 && all(classify(bottom_up, E[r, :]) == E[r, 3] for r in 1:size(E, 1));
+end
+
+# the class weights of an example whose missing values are nothing: at a test on a missing
+# attribute every branch is followed, weighted by the frequency of its value among the training
+# examples (the rows of E) that reach the node
+function classify_with_missing(t::aima.DecisionLeafNode, x, E)
+    return Dict(t.result=>1.0);
+end
+
+function classify_with_missing(t::aima.DecisionForkNode, x, E)
+    local a = t.attribute;
+    if (x[a] !== nothing)
+        return classify_with_missing(t.branches[x[a]], x, E[E[:, a] .== x[a], :]);
+    end
+    local weights = Dict();
+    local reaching = Dict(v=>E[E[:, a] .== v, :] for v in keys(t.branches));
+    local n = sum(size(R, 1) for R in values(reaching));
+    for (v, b) in t.branches
+        # with no example reaching the node, the branches weigh the same
+        local w = (n == 0) ? 1 / length(t.branches) : size(reaching[v], 1) / n;
+        if (w > 0)
+            for (c, p) in classify_with_missing(b, x, reaching[v])
+                weights[c] = get(weights, c, 0.0) + w * p;
+            end
+        end
+    end
+    return weights;
+end
+
+# 18-Learning-From-Examples/ex_12
+@testset "ch18_ex12" begin
+    local restaurant = RestaurantDataSet();
+    local tree = DecisionTreeLearner(restaurant, rng=MersenneTwister(12)).decision_tree;
+    local E = restaurant.examples;
+    # a complete example goes down a single path
+    for r in 1:size(E, 1)
+        @test classify_with_missing(tree, E[r, :], E) == Dict(classify(tree, E[r, :])=>1.0);
+    end
+    # with 3 attributes missing the weights of the classes are a distribution
+    local rng = MersenneTwister(12);
+    for r in 1:size(E, 1)
+        local damaged = Vector{Any}(E[r, :]);
+        for i in restaurant.inputs[sortperm(rand(rng, length(restaurant.inputs)))[1:3]]
+            damaged[i] = nothing;
+        end
+        local weights = classify_with_missing(tree, damaged, E);
+        @test sum(values(weights)) ≈ 1.0 && all(p >= 0 for p in values(weights));
+    end
+end
+
+# the attribute ID3 tests at the root, with the information gain or the gain ratio
+gain_ratio(E, a) = (h = entropy(E[:, a]); (h > 0) ? gain(E, E[:, end], a) / h : 0.0);
+
+function id3(E::AbstractMatrix, attrs::AbstractVector, criterion::Function)
+    (length(unique(E[:, end])) == 1 || isempty(attrs)) && return aima.DecisionLeafNode(E[1, end]);
+    local a = attrs[argmax([criterion(E, x) for x in attrs])];
+    local fork = aima.DecisionForkNode(a);
+    for v in unique(E[:, a])
+        aima.add(fork, v, id3(E[E[:, a] .== v, :], filter(!=(a), attrs), criterion));
+    end
+    return fork;
+end
+
+# 18-Learning-From-Examples/ex_13
+@testset "ch18_ex13" begin
+    local restaurant = RestaurantDataSet();
+    # the restaurant examples with a unique identifier as attribute 1
+    local E = hcat(collect(1:size(restaurant.examples, 1)), restaurant.examples[:, vcat(restaurant.inputs, restaurant.target)]);
+    local attrs = collect(1:(size(E, 2) - 1));
+    @test id3(E, attrs, ((E, a) -> gain(E, E[:, end], a))).attribute == 1;
+    @test id3(E, attrs, gain_ratio).attribute != 1;
+end
+
+# 18-Learning-From-Examples/ex_23
+@testset "ch18_ex23" begin
+    # the error of the majority of K independent hypotheses, each wrong with probability epsilon
+    local rng = MersenneTwister(23);
+    for K in (5, 10, 20), epsilon in (0.1, 0.2, 0.4)
+        local exact = sum(binomial(K, k) * epsilon^k * (1 - epsilon)^(K - k) for k in 0:K if 2 * k > K);
+        if (iseven(K))
+            # a tie is broken by a fair coin
+            exact = exact + 0.5 * binomial(K, K ÷ 2) * epsilon^(K ÷ 2) * (1 - epsilon)^(K ÷ 2);
+        end
+        local wrong = vec(sum(rand(rng, 40000, K) .< epsilon, dims=2));
+        local coins = rand(rng, 40000);
+        local simulated = sum((2 .* wrong .> K) .| ((2 .* wrong .== K) .& (coins .< 0.5))) / 40000;
+        @test abs(simulated - exact) < 0.01;
+        @test exact < epsilon;
+    end
+end
