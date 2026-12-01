@@ -489,3 +489,127 @@ let iris = DataSet(name="iris", examples="./aima-data/iris.csv")
     learner.network = back_propagation_learning!(iris, neural_network(4, [5], 3), 0.15, 75);
     @test error_ratio(learner, iris) < 0.4 && error_ratio(learner, iris) < untrained_error;
 end
+
+# Edge cases
+
+# [Figure 19.5] a single class is a leaf, no attributes or the depth 0 give the plurality value, no
+# examples the plurality value of the parent examples
+let ds = DataSet(examples=[1 0 1; 0 1 1; 1 1 0], attributes=[1, 2, 3], target=3)
+    local leaf_value(t) = (t isa aima.DecisionLeafNode) ? t.result : nothing;
+    @test leaf_value(decision_tree_learning(ds, ds.examples[1:2, :], ds.inputs)) == 1;
+    @test leaf_value(decision_tree_learning(ds, ds.examples[3:3, :], ds.inputs)) == 0;
+    @test leaf_value(decision_tree_learning(ds, ds.examples, Int64[])) == 1;
+    @test leaf_value(decision_tree_learning(ds, ds.examples, ds.inputs, max_depth=0)) == 1;
+    @test leaf_value(decision_tree_learning(ds, ds.examples[1:0, :], ds.inputs, parent_examples=ds.examples)) == 1;
+end
+
+# [Figure 19.8] model selection on examples of a single class stops at the first size, a leaf
+let ds = DataSet(examples=[0 1 1; 1 0 1; 1 1 1; 0 0 1], attributes=[1, 2, 3], target=3)
+    @test cross_validation(DecisionTreeLearner, 1, 4, ds, rng=MersenneTwister(1)) == (0.0, 0.0);
+    local learner = cross_validation_wrapper(DecisionTreeLearner, ds, k=4, rng=MersenneTwister(1));
+    @test learner.decision_tree isa aima.DecisionLeafNode && learner.decision_tree.result == 1;
+end
+
+# [Figure 19.11] no examples give the default test alone, inconsistent examples no decision list
+let ds = DataSet(examples=[1 0 1; 1 0 0], attributes=[1, 2, 3], target=3)
+    local empty_list = decision_list_learning(ds, Set());
+    @test length(empty_list) == 1 && empty_list[1][1]([0, 0]) && empty_list[1][2] == false;
+    local single = decision_list_learning(ds, Set([ds.examples[1, :]]));
+    @test length(single) == 2 && single[1][2] == 1;
+    @test_throws ErrorException decision_list_learning(ds, Set(ds.examples[i, :] for i in 1:2));
+end
+
+# [Figure 19.25] AdaBoost of a single hypothesis without errors: its weight is log((1 - e) / e) with the
+# error e clamped to 1 / (2 N), and the vote is its prediction
+let restaurant = RestaurantDataSet()
+    local ab = AdaBoostLearner(restaurant, DecisionTreeLearner, 1, rng=MersenneTwister(1));
+    @test length(ab.h) == 1 && ab.z[1] ≈ log(23);
+    @test all(predict(ab, restaurant.examples[i, :]) == predict(ab.h[1], restaurant.examples[i, :]) for i in 1:12);
+    # the same seed gives the same ensemble
+    local ab2 = AdaBoostLearner(restaurant, DecisionTreeLearner, 3, rng=MersenneTwister(2));
+    @test AdaBoostLearner(restaurant, DecisionTreeLearner, 3, rng=MersenneTwister(2)).z == ab2.z;
+end
+
+# the regression, perceptron and logistic learners after 0 epochs keep their initial weights in [-0.5, 0.5]
+let ds = DataSet(examples=[1.0 2.0; 2.0 4.0], attributes=[1, 2], target=2)
+    local lrl = LinearRegressionLearner(ds, epochs=0, rng=MersenneTwister(1));
+    @test all(-0.5 .<= lrl.weights .<= 0.5);
+    @test predict(lrl, [3.0]) ≈ lrl.weights[1] + 3 * lrl.weights[2];
+    local lll = LogisticLinearLearner(ds, epochs=0, rng=MersenneTwister(1));
+    @test 0 < predict(lll, [3.0]) < 1;
+end
+
+let iris = DataSet(name="iris", examples="./aima-data/iris.csv")
+    classes_to_numbers(iris, nothing);
+    local pl = PerceptronLearner(iris, epochs=0, rng=MersenneTwister(1));
+    @test all(all(-0.5 .<= u.weights .<= 0.5) for u in pl.network[end]);
+    @test predict(PerceptronLearner(iris, epochs=5, rng=MersenneTwister(3)), [5, 3, 1, 0.1]) ==
+            predict(PerceptronLearner(iris, epochs=5, rng=MersenneTwister(3)), [5, 3, 1, 0.1]);
+    # back-propagation with 0 epochs only draws the weights
+    local network = back_propagation_learning!(iris, neural_network(4, [2], 3), 0.1, 0, rng=MersenneTwister(1));
+    @test all(all(-0.5 .<= u.weights .<= 0.5) for layer in network[2:end] for u in layer);
+end
+
+# the nearest neighbor of a training example is itself, and k = n gives the plurality value
+let ds = DataSet(examples=Any[0 "A"; 1 "A"; 2 "A"; 10 "B"; 11 "B"], attributes=[1, 2], target=2)
+    @test all(predict(NearestNeighborLearner(ds, 1), [x]) == c for (x, c) in [(0, "A"), (11, "B")]);
+    @test all(predict(NearestNeighborLearner(ds, 5), [x]) == "A" for x in (0, 11));
+end
+
+# [Section 19.7.5] the separator of two points is their perpendicular bisector, with the margin
+# half their distance
+let svc = fit!(SVC(), [0.0 0.0; 2.0 2.0], [-1.0, 1.0])
+    @test isapprox(predict_score(svc, [1.0 1.0])[1], 0.0, atol=1e-6);
+    @test predict(svc, [0.9 0.9; 1.1 1.1]) == [-1.0, 1.0];
+    @test isapprox(1 / norm(svc.w), sqrt(2), atol=1e-6);
+end
+
+# a constant target lies in the tube of a flat regressor, without support vectors
+let svr = fit!(SVR(), reshape([0.0, 1.0, 2.0], :, 1), [3.0, 3.0, 3.0])
+    @test isempty(svr.alphas_p) && predict(svr, reshape([5.0], 1, 1)) ≈ [3.0];
+end
+
+# an ensemble of one learner predicts as that learner, a forest of one tree has one predictor
+let restaurant = RestaurantDataSet()
+    local ensemble = EnsembleLearner(restaurant, [PluralityLearner]);
+    @test all(predict(ensemble, restaurant.examples[i, :]) == predict(PluralityLearner(restaurant), restaurant.examples[i, :]) for i in 1:12);
+    @test length(RandomForest(restaurant, n=1, rng=MersenneTwister(1)).predictors) == 1;
+    local predictions(rf) = [predict(rf, restaurant.examples[i, :]) for i in 1:12];
+    @test predictions(RandomForest(restaurant, rng=MersenneTwister(4))) == predictions(RandomForest(restaurant, rng=MersenneTwister(4)));
+    # the learning curve on all the examples but one tests a single example
+    local curve = learning_curve(DecisionTreeLearner, restaurant, trials=1, sizes=[11], rng=MersenneTwister(1));
+    @test curve[1][1] == 11 && curve[1][2] in (0.0, 1.0);
+end
+
+# a single predictor is the weighted majority
+@test weighted_majority([ConstantLearner("A")], [0.1])([1]) == "A";
+
+# a weight of 0 is never replicated, integer multiples are exact, n = 0 gives nothing
+@test weighted_replicate(["A", "B"], [0, 1], 3, rng=MersenneTwister(1)) == ["B", "B", "B"];
+@test weighted_replicate(["A", "B"], [1, 3], 8) == ["A", "A", "B", "B", "B", "B", "B", "B"];
+@test isempty(weighted_replicate(["A", "B"], [1, 1], 0));
+
+# naive Bayes on examples of a single class predicts it
+let ds = DataSet(examples=Any[1 "y"; 2 "y"], attributes=[1, 2], target=2)
+    @test predict(NaiveBayesLearner(ds, continuous=false), [1]) == "y";
+    @test predict(NaiveBayesLearner(ds, continuous=false), [3]) == "y";
+end
+
+# EM with a single component fits the sample mean (and the frequencies) with weight 1
+let model = gaussian_mixture_em([1.0 2.0; 3.0 4.0; 5.0 0.0], 1, rng=MersenneTwister(1))
+    @test model["means"] ≈ [3.0 2.0] && model["weights"] ≈ [1.0];
+end
+let model = naive_bayes_em([1 0; 1 1; 0 1; 1 1], 1, rng=MersenneTwister(1))
+    @test model["probabilities"] ≈ [0.75 0.75] && model["weights"] ≈ [1.0];
+end
+
+# a data set of a single example
+let ds = DataSet(examples=[1 2 3], attributes=[1, 2, 3], target=3)
+    @test ds.inputs == [1, 2] && ds.values == [[1], [2], [3]];
+end
+
+# the smoothing of the counts gives an unseen observation the default count
+let cpd = CountingProbabilityDistribution(["a", "a"], default=1)
+    @test cpd["b"] == 1 / 4 && cpd["a"] == 3 / 4;
+    @test isempty(top(CountingProbabilityDistribution(), 3));
+end

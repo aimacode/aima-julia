@@ -295,3 +295,29 @@ clauses = foil(small_family, (examples_positive, examples_negative), target);
         (((clauses[1][2][1] == expr("Father(x, y)")) && (clauses[2][2][1] == expr("Mother(x, y)")))
         || ((clauses[2][2][1] == expr("Father(x, y)")) && (clauses[1][2][1] == expr("Mother(x, y)")))));
 
+
+# edge cases
+
+# no examples: the hypothesis is kept, and the empty determination is consistent
+@test (current_best_learning([], [Dict([Pair("Pizza", "Yes")])]) == [Dict([Pair("Pizza", "Yes")])]);
+
+@test (minimal_consistent_determination([], Set(["Pizza", "Soda"])) == Set());
+
+# two examples with the same attributes and different goals: no hypothesis and no determination is consistent
+let contradictory = [Dict([("Pizza", "Yes"), ("GOAL", true)]), Dict([("Pizza", "Yes"), ("GOAL", false)])]
+    @test (current_best_learning(contradictory, [Dict([Pair("Pizza", "Yes")])]) === nothing);
+    @test (minimal_consistent_determination(contradictory, Set(["Pizza"])) === nothing);
+end
+
+# a single positive example: every hypothesis of the version space covers it
+let single = [Dict([("Pizza", "Yes"), ("Soda", "No"), ("GOAL", true)])]
+    local V = version_space_learning(single);
+    @test (length(V) > 0 && all(guess_example_value(single[1], h) for h in V));
+end
+
+# FOIL without positive examples learns no clause, and without negative examples a clause with an empty body
+@test (foil(small_family, ([], [Dict([map(expr, ("x", "Anne")), map(expr, ("y", "Eugenie"))])]), expr("Parent(x, y)")) == []);
+
+let (clause, covered) = new_clause(small_family, ([Dict([map(expr, ("x", "Anne")), map(expr, ("y", "Peter"))])], []), expr("Parent(x, y)"))
+    @test (clause[1] == expr("Parent(x, y)") && isempty(clause[2]) && length(covered) == 1);
+end

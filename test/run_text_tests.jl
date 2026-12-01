@@ -280,3 +280,29 @@ let irs = InformationRetrievalSystem()
     @test execute_query(irs, "dogs") == [(log(3) / log(6), 2)];
     @test execute_query(irs, "cat", n=1) == [(log(3) / log(9), 1)];
 end
+
+# edge cases
+
+# the empty text has the empty segmentation, of probability 1
+@test viterbi_text_segmentation("", P) == ([], 1.0);
+
+# fewer words (or characters) than n give no n-grams
+@test isempty(NgramWordModel(3, ["two", "words"]).dict);
+@test isempty(NgramCharModel(3, ["a"]).dict);
+
+# repeated n-grams are counted, not added twice
+@test NgramWordModel(2, ["a", "a", "a"]).dict == Dict(("a", "a")=>2);
+
+@test isempty(bigrams("a")) && isempty(bigrams(String[]));
+
+# a shift of 0 or 26 leaves the text as it is, and the decoder of the empty text returns it
+@test shift_encode("Hello", 0) == shift_encode("Hello", 26) == "Hello";
+@test decode_text(ring, "") == "";
+
+# queries of no indexed word, of stop words only, and of no results
+let irs = InformationRetrievalSystem()
+    aima.index_document(irs, "The cat\nthe cat sat on the mat", "d1");
+    @test isempty(execute_query(irs, "unicorn"));
+    @test isempty(execute_query(irs, "the of a"));
+    @test isempty(execute_query(irs, "cat", n=0));
+end

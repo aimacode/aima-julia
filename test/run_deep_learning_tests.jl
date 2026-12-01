@@ -85,3 +85,39 @@ let rng = MersenneTwister(1), u = [1.0, 0.0, 1.0, 0.0] ./ sqrt(2), v = [0.0, 1.0
     # a point off the plane is not reconstructed
     @test norm(predict(al, [1.0, 0.0, -1.0, 0.0]) - [1.0, 0.0, -1.0, 0.0]) > 0.5;
 end
+
+# edge cases
+
+# a kernel of one element scales the input, a longer kernel than the input keeps the longer length
+@test conv1D([1.0, 2.0, 3.0], [1.0]) == [1.0, 2.0, 3.0];
+@test conv1D([1.0, 2.0, 3.0], [0.0]) == [0.0, 0.0, 0.0];
+@test length(conv1D([1.0], [1.0, 1.0, 1.0])) == 3;
+
+# max pooling with a window of 1 is the identity, with a window as long as the channel its maximum
+@test forward!(MaxPoolingLayer1D(1, kernel_size=1), [[1.0, 3.0, 2.0]]) == [[1.0, 3.0, 2.0]];
+@test forward!(MaxPoolingLayer1D(1, kernel_size=3), [[1.0, 3.0, 2.0]]) == [[3.0]];
+
+# batch normalization of a constant input: every value is the shift
+let bn = BatchNormalizationLayer(3)
+    bn.weights = [1.0, 0.5];
+    @test forward!(bn, [2.0, 2.0, 2.0]) == [0.5, 0.5, 0.5];
+end
+
+# batches larger than the examples give one batch, batches of 1 one per example
+@test length(get_batch(reshape(collect(1:10), 5, 2), 10)) == 1;
+@test length(get_batch(reshape(collect(1:10), 5, 2), 1)) == 5;
+
+# 0 epochs leave the weights as they are, for both optimizers
+let iris = iris_dataset()
+    for optimizer in (stochastic_gradient_descent, adam)
+        local net = AbstractLayer[InputLayer(4), DenseLayer(4, 3, rng=MersenneTwister(1))];
+        local weights = copy(net[2].weights);
+        optimizer(iris, net, mean_squared_error_loss, epochs=0, rng=MersenneTwister(1));
+        @test net[2].weights == weights;
+    end
+end
+
+# an untrained recurrent network on the empty sequence: the hidden state is 0 and the output sigmoid(0)
+let rnn = SimpleRNNLearner(([[[0.0]], [[1.0]]], [0.0, 1.0]), hidden_size=2, epochs=0, rng=MersenneTwister(1))
+    @test predict(rnn, []) == 0.5;
+end

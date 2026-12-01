@@ -957,24 +957,24 @@ function predict(dtl::DecisionTreeLearner, example::AbstractVector)
     return classify(dtl.decision_tree, example);
 end
 
-function data_bagging(dataset::DataSet)
+function data_bagging(dataset::DataSet; rng::AbstractRNG=RandomDeviceInstance)
     local n::Int64 = size(dataset.examples)[1];
     local sampled_examples::AbstractVector = weighted_sample_with_replacement(collect(dataset.examples[i, :]
-                                                                                    for i in 1:size(dataset.examples)[1]), ones(n), n);
+                                                                                    for i in 1:size(dataset.examples)[1]), ones(n), n, rng=rng);
     return reduce(vcat, (reshape(sample_example, (1, length(sample_example)))
                         for sample_example in sampled_examples));
 end
 
-function data_bagging(dataset::DataSet, m::Int64)
+function data_bagging(dataset::DataSet, m::Int64; rng::AbstractRNG=RandomDeviceInstance)
     local n::Int64 = size(dataset.examples)[1];
     local sampled_examples::AbstractVector = weighted_sample_with_replacement(collect(dataset.examples[i, :]
-                                                                                    for i in 1:size(dataset.examples)[1]), ones(n), m);
+                                                                                    for i in 1:size(dataset.examples)[1]), ones(n), m, rng=rng);
     return reduce(vcat, (reshape(sample_example, (1, length(sample_example)))
                         for sample_example in sampled_examples));
 end
 
-function feature_bagging(dataset::DataSet; p::Float64=0.7)
-    local inputs::AbstractVector = collect(i for i in dataset.inputs if (rand(RandomDeviceInstance) < p));
+function feature_bagging(dataset::DataSet; p::Float64=0.7, rng::AbstractRNG=RandomDeviceInstance)
+    local inputs::AbstractVector = collect(i for i in dataset.inputs if (rand(rng) < p));
     if (length(inputs) == 0)
         return dataset.inputs;
     else
@@ -985,12 +985,12 @@ end
 struct RandomForest <: AbstractLearner
     predictors::Array{DecisionTreeLearner, 1}
 
-    function RandomForest(dataset::DataSet; n::Int64=5)
-        local predictors::Array{DecisionTreeLearner, 1} = collect(DecisionTreeLearner(DataSet(examples=data_bagging(dataset),
+    function RandomForest(dataset::DataSet; n::Int64=5, rng::AbstractRNG=RandomDeviceInstance)
+        local predictors::Array{DecisionTreeLearner, 1} = collect(DecisionTreeLearner(DataSet(examples=data_bagging(dataset, rng=rng),
                                                                                                     attributes=dataset.attributes,
                                                                                                     attributes_names=dataset.attributes_names,
                                                                                                     target=dataset.target,
-                                                                                                    inputs=feature_bagging(dataset)))
+                                                                                                    inputs=feature_bagging(dataset, rng=rng)))
                                                                         for i in 1:n);
         return new(predictors);
     end
@@ -1138,28 +1138,28 @@ function back_propagation_initialize_examples(examples::AbstractMatrix, idx_i::A
 end
 
 """
-    random_weights(bound_1::Real, bound_2::Real, num_weights::Int64)
+    random_weights(bound_1::Real, bound_2::Real, num_weights::Int64; rng::AbstractRNG=RandomDeviceInstance)
 
 Return an array of 'num_weights' weights that are randomly generated with the
 bounds 'bound_1' and 'bound_2'.
 """
-function random_weights(bound_1::Real, bound_2::Real, num_weights::Int64)
+function random_weights(bound_1::Real, bound_2::Real, num_weights::Int64; rng::AbstractRNG=RandomDeviceInstance)
     local minimum_value::Real = min(bound_1, bound_2);
-    return collect((minimum_value + (rand(RandomDeviceInstance) * abs(bound_1 - bound_2)))
+    return collect((minimum_value + (rand(rng) * abs(bound_1 - bound_2)))
                     for i in 1:num_weights);
 end
 
 """
-    back_propagation_learning!(dataset::DataSet, network::AbstractVector, learning_rate::Float64, epochs::Int64)
+    back_propagation_learning!(dataset::DataSet, network::AbstractVector, learning_rate::Float64, epochs::Int64; rng::AbstractRNG=RandomDeviceInstance)
 
 Return the trained neural network by applying the back-propagation algorithm (Fig. 18.24) on the
 given multilayer neural network 'network', dataset 'dataset', learning rate 'learning_rate', and
 the number of epochs 'epochs'.
 """
-function back_propagation_learning!(dataset::DataSet, network::AbstractVector, learning_rate::Float64, epochs::Int64)
+function back_propagation_learning!(dataset::DataSet, network::AbstractVector, learning_rate::Float64, epochs::Int64; rng::AbstractRNG=RandomDeviceInstance)
     for layer in network
         for unit in layer
-            unit.weights = random_weights(-0.5, 0.5, length(unit.weights));
+            unit.weights = random_weights(-0.5, 0.5, length(unit.weights), rng=rng);
         end
     end
     local output_units::AbstractVector = network[end];
@@ -1243,11 +1243,12 @@ mutable struct NeuralNetworkLearner <: AbstractLearner
     function NeuralNetworkLearner(dataset::DataSet;
                                 hidden_layers_sizes::AbstractVector=[3],
                                 learning_rate::Float64=0.01,
-                                epochs::Int64=100)
+                                epochs::Int64=100,
+                                rng::AbstractRNG=RandomDeviceInstance)
         local num_input_units::Int64 = length(dataset.inputs);
         local num_output_units::Int64 = length(dataset.values[dataset.target]);
         local nnl::NeuralNetworkLearner = new(neural_network(num_input_units, hidden_layers_sizes, num_output_units));
-        nnl.network = back_propagation_learning!(dataset, nnl.network, learning_rate, epochs);
+        nnl.network = back_propagation_learning!(dataset, nnl.network, learning_rate, epochs, rng=rng);
         return nnl;
     end
 end
@@ -1301,12 +1302,13 @@ mutable struct PerceptronLearner <: AbstractLearner
 
     function PerceptronLearner(dataset::DataSet;
                                 learning_rate::Float64=0.01,
-                                epochs::Int64=100)
+                                epochs::Int64=100,
+                                rng::AbstractRNG=RandomDeviceInstance)
         local num_input_units::Int64 = length(dataset.inputs);
         local num_output_units::Int64 = length(dataset.values[dataset.target]);
         local hidden_layers_sizes::AbstractVector = Array{Int64, 1}();
         local pl::PerceptronLearner = new(neural_network(num_input_units, hidden_layers_sizes, num_output_units));
-        pl.network = back_propagation_learning!(dataset, pl.network, learning_rate, epochs);
+        pl.network = back_propagation_learning!(dataset, pl.network, learning_rate, epochs, rng=rng);
         return pl;
     end
 end
@@ -1381,7 +1383,8 @@ struct EnsembleLearner <: AbstractLearner
     predictors::AbstractVector
 
     function EnsembleLearner(dataset::DataSet, learners::AbstractVector)
-        if (!(all(((typeof(learner) <: DataType) && (learner <: AbstractLearner))
+        # a parametric learner such as PluralityLearner is a UnionAll, not a DataType
+        if (!(all(((learner isa Type) && (learner <: AbstractLearner))
                     for learner in learners)))
             error("EnsembleLearner(): All items in learners must be a subtype of AbstractLearner!");
         end
@@ -1460,7 +1463,7 @@ Return an array of 'n' examples where each example is proportional to the corres
 weight in the given weights array 'weights'. These 'n' examples are sampled from the given
 array 'seq' by using weighted_sample_with_replacement().
 """
-function weighted_replicate(seq::AbstractVector, weights::AbstractVector, n::Int64)
+function weighted_replicate(seq::AbstractVector, weights::AbstractVector, n::Int64; rng::AbstractRNG=RandomDeviceInstance)
     if (length(seq) != length(weights))
         error("weighted_replicate(): The length of 'seq' and 'weights' must match!");
     end
@@ -1474,28 +1477,28 @@ function weighted_replicate(seq::AbstractVector, weights::AbstractVector, n::Int
                             collect(fill(x, num_x)
                                     for (x, num_x) in zip(seq, integer_multiples)),
                             init=[]),
-                    weighted_sample_with_replacement(seq, fractions, (n - sum(integer_multiples))));
+                    weighted_sample_with_replacement(seq, fractions, (n - sum(integer_multiples)), rng=rng));
 end
 
-function weighted_replicate(seq::AbstractMatrix, weights::AbstractVector, n::Int64)
+function weighted_replicate(seq::AbstractMatrix, weights::AbstractVector, n::Int64; rng::AbstractRNG=RandomDeviceInstance)
     if (size(seq)[1] != length(weights))
         error("weighted_replicate(): The length of 'seq' and 'weights' must match!");
     end
     # replicate the indices of the rows, then take the rows
-    local rows::AbstractVector = weighted_replicate(collect(1:size(seq)[1]), weights, n);
+    local rows::AbstractVector = weighted_replicate(collect(1:size(seq)[1]), weights, n, rng=rng);
     return seq[Int64.(rows), :];
 end
 
-function reweighted_dataset(dataset::DataSet, weights::AbstractVector, n::Int64)
+function reweighted_dataset(dataset::DataSet, weights::AbstractVector, n::Int64; rng::AbstractRNG=RandomDeviceInstance)
     local dataset_copy::DataSet = copy(dataset);
-    dataset_copy.examples = weighted_replicate(dataset_copy.examples, weights, n);
+    dataset_copy.examples = weighted_replicate(dataset_copy.examples, weights, n, rng=rng);
     return dataset_copy;
 end
 
-function reweighted_dataset(dataset::DataSet, weights::AbstractVector)
+function reweighted_dataset(dataset::DataSet, weights::AbstractVector; rng::AbstractRNG=RandomDeviceInstance)
     local n::Int64 = size(dataset.examples)[1];
     local dataset_copy::DataSet = copy(dataset);
-    dataset_copy.examples = weighted_replicate(dataset_copy.examples, weights, n);
+    dataset_copy.examples = weighted_replicate(dataset_copy.examples, weights, n, rng=rng);
     return dataset_copy;
 end
 
@@ -1510,12 +1513,12 @@ mutable struct AdaBoostLearner <: AbstractLearner
     z::AbstractVector
     hypothesis::Function
 
-    function AdaBoostLearner(dataset::DataSet, L::DataType, K::Int64)
+    function AdaBoostLearner(dataset::DataSet, L::Type, K::Int64; rng::AbstractRNG=RandomDeviceInstance)
         if (!(L <: AbstractLearner))
             error("AdaBoostLearner(): The learner ", L, " is not a subtype of AbstractLearner!");
         end
         local abl::AdaBoostLearner = new(Array{AbstractLearner, 1}(), Array{Float64, 1}());
-        abl.hypothesis = adaboost!(abl, dataset, L, K);
+        abl.hypothesis = adaboost!(abl, dataset, L, K, rng=rng);
         return abl;
     end
 end
@@ -1525,7 +1528,7 @@ function predict(abl::AdaBoostLearner, example::AbstractVector)
 end
 
 """
-    adaboost!(abl::AdaBoostLearner, dataset::DataSet, L::DataType, K::Int64)
+    adaboost!(abl::AdaBoostLearner, dataset::DataSet, L::Type, K::Int64; rng::AbstractRNG=RandomDeviceInstance)
 
 Return a weighted-majority hypothesis by using the AdaBoost algorithm (Fig. 18.34)
 on the given dataset 'dataset', learning algorithm 'L', and number of hypotheses to
@@ -1534,12 +1537,12 @@ use in ensemble learning 'K'.
 This function sets abl.h to the vector of 'K' hypotheses and abl.z to the vector
 of 'K' hypothesis weights.
 """
-function adaboost!(abl::AdaBoostLearner, dataset::DataSet, L::DataType, K::Int64)
+function adaboost!(abl::AdaBoostLearner, dataset::DataSet, L::Type, K::Int64; rng::AbstractRNG=RandomDeviceInstance)
     local examples = [dataset.examples[i, :] for i in 1:size(dataset.examples)[1]];
     local w::AbstractVector = fill((1/length(examples)), length(examples));
     local epsilon::Float64 = 1.0 / (2 * length(examples));
     for k in 1:K
-        local h_k::AbstractLearner = L(reweighted_dataset(dataset, w));
+        local h_k::AbstractLearner = L(reweighted_dataset(dataset, w, rng=rng));
         push!(abl.h, h_k);
         local error::Float64 = sum((weight for (example, weight) in zip(examples, w)
                                     if (example[dataset.target] != predict(h_k, example))), init=0.0);
@@ -1615,24 +1618,24 @@ function partition_dataset(dataset::DataSet, start_index::Real, end_index::Real)
     return training_set, validation_set;
 end
 
-function cross_validation(learner::DataType, model_size::Int64, k::Int64, dataset::DataSet, trials::Int64)
+function cross_validation(learner::Type, model_size::Int64, k::Int64, dataset::DataSet, trials::Int64; rng::AbstractRNG=RandomDeviceInstance)
     local error_T::AbstractVector = [];
     local error_V::AbstractVector = [];
     for i in 1:trials
-        new_error_T, new_error_V = cross_validation(learner, model_size, k, dataset);
+        new_error_T, new_error_V = cross_validation(learner, model_size, k, dataset, rng=rng);
         push!(error_T, new_error_T);
         push!(error_V, new_error_V);
     end
     return mean(error_T), mean(error_V);
 end
 
-function cross_validation(learner::DataType, model_size::Int64, k::Int64, dataset::DataSet)
+function cross_validation(learner::Type, model_size::Int64, k::Int64, dataset::DataSet; rng::AbstractRNG=RandomDeviceInstance)
     local fold_errT::Float64 = 0.0;
     local fold_errV::Float64 = 0.0;
     local original_set::AbstractMatrix = dataset.examples;
     local n::Int64 = size(original_set)[1];
     # the folds are taken from the examples shuffled
-    dataset.examples = original_set[shuffle(RandomDeviceInstance, 1:n), :];
+    dataset.examples = original_set[shuffle(rng, 1:n), :];
     local shuffled_set::AbstractMatrix = dataset.examples;
     for fold in 1:k
         local training_set::AbstractMatrix;
@@ -1650,7 +1653,7 @@ function cross_validation(learner::DataType, model_size::Int64, k::Int64, datase
 end
 
 """
-    cross_validation_wrapper(learner::DataType, dataset::DataSet; trials::Int64=1, k::Int64=10)
+    cross_validation_wrapper(learner::Type, dataset::DataSet; trials::Int64=1, k::Int64=10, rng::AbstractRNG=RandomDeviceInstance)
 
 Apply the cross-validation algorithm (Fig. 18.8) on the given learning algorithm 'learner',
 the number of equal subsets to make from splitting the dataset 'k', the dataset 'dataset',
@@ -1659,7 +1662,7 @@ and the number of trials to make for a specific size 'trials'.
 Return a trained learner if the errors from the training sets converge, otherwise raise an error
 for reaching the max Int64 value before integer overflow.
 """
-function cross_validation_wrapper(learner::DataType, dataset::DataSet; trials::Int64=1, k::Int64=10)
+function cross_validation_wrapper(learner::Type, dataset::DataSet; trials::Int64=1, k::Int64=10, rng::AbstractRNG=RandomDeviceInstance)
     local error_training::Array{Float64, 1} = Array{Float64, 1}();
     local error_validation::Array{Float64, 1} = Array{Float64, 1}();
     local model_size::Int64 = 1;
@@ -1667,7 +1670,7 @@ function cross_validation_wrapper(learner::DataType, dataset::DataSet; trials::I
         local errT::Float64;
         local errV::Float64;
 
-        errT, errV = cross_validation(learner, model_size, k, dataset, trials);
+        errT, errV = cross_validation(learner, model_size, k, dataset, trials, rng=rng);
         push!(error_training, errT);
         push!(error_validation, errV);
 
@@ -1685,22 +1688,22 @@ function cross_validation_wrapper(learner::DataType, dataset::DataSet; trials::I
 end
 
 """
-    leave_one_out_cross_validation(learner::DataType, dataset::DataSet)
+    leave_one_out_cross_validation(learner::Type, dataset::DataSet)
 
 Apply the leave-one-out cross-validation algorithm (LOOCV) on the given learning algorithm 'learner'
 and the dataset 'dataset'. The number of equal subsets to make from splitting the dataset, 'k', is
 set to the number of examples in the dataset.
 """
-function leave_one_out_cross_validation(learner::DataType, dataset::DataSet)
+function leave_one_out_cross_validation(learner::Type, dataset::DataSet)
     return cross_validation_wrapper(learner, dataset, k=size(dataset.examples)[1]);
 end
 
 """
-    learning_curve(learner::DataType, dataset::DataSet; trials::Int64=10, sizes::AbstractVector=[])
+    learning_curve(learner::Type, dataset::DataSet; trials::Int64=10, sizes::AbstractVector=[], rng::AbstractRNG=RandomDeviceInstance)
 
 Return an array of (size, score) tuples which represent the data points of our learning curve.
 """
-function learning_curve(learner::DataType, dataset::DataSet; trials::Int64=10, sizes::AbstractVector=[])
+function learning_curve(learner::Type, dataset::DataSet; trials::Int64=10, sizes::AbstractVector=[], rng::AbstractRNG=RandomDeviceInstance)
     local n::Int64 = size(dataset.examples)[1];
     if (length(sizes) == 0)
         sizes = collect(2:2:(n - 2));
@@ -1708,7 +1711,7 @@ function learning_curve(learner::DataType, dataset::DataSet; trials::Int64=10, s
     local original_set::AbstractMatrix = dataset.examples;
     # the accuracy on the other examples of the learner trained on 'n_train' examples drawn at random
     local learning_curve_score::Function = (function(n_train::Int64)
-                                                local shuffled::AbstractMatrix = original_set[shuffle(RandomDeviceInstance, 1:n), :];
+                                                local shuffled::AbstractMatrix = original_set[shuffle(rng, 1:n), :];
                                                 dataset.examples = shuffled[1:n_train, :];
                                                 local h::AbstractLearner = learner(dataset);
                                                 dataset.examples = original_set;
@@ -2074,8 +2077,9 @@ function fit!(svr::SVR, X::AbstractMatrix, y::AbstractVector)
     local sv_idx, sv_y = findall(sv), yf[sv];
     svr.sv, svr.alphas_p, svr.alphas_n = Xf[sv, :], a_p[sv], a_n[sv];
     svr.w = (svr.kernel === linear_kernel) ? vec(transpose(svr.alphas_p .- svr.alphas_n) * svr.sv) : nothing;
-    # on the support vectors the error is epsilon, above the tube if alpha_p > alpha_n and below it otherwise
-    svr.b = mean(sv_y[n] - sum((svr.alphas_p .- svr.alphas_n) .* K[sv_idx[n], sv]) - sign(svr.alphas_p[n] - svr.alphas_n[n]) * svr.epsilon
+    # on the support vectors the error is epsilon, above the tube if alpha_p > alpha_n and below it otherwise;
+    # without support vectors all the points are inside the tube of the zero function, centred on their range
+    svr.b = isempty(sv_idx) ? (maximum(yf) + minimum(yf)) / 2 : mean(sv_y[n] - sum((svr.alphas_p .- svr.alphas_n) .* K[sv_idx[n], sv]) - sign(svr.alphas_p[n] - svr.alphas_n[n]) * svr.epsilon
                 for n in 1:length(sv_idx));
     return svr;
 end
@@ -2234,18 +2238,20 @@ function gaussian_mixture_em(data::AbstractMatrix, k::Int64; epsilon::Float64=1e
 end
 
 """
-    naive_bayes_em(data::AbstractMatrix, k::Int64; epsilon::Float64=1e-4, max_iterations::Int64=100, rng::AbstractRNG=RandomDeviceInstance)
+    naive_bayes_em(data::AbstractMatrix, k::Int64; epsilon::Float64=1e-4, max_iterations::Int64=100, rng::AbstractRNG=RandomDeviceInstance, initial_probabilities=nothing)
 
 Learn by the EM algorithm (section 20.3.2) a naive Bayes model with a hidden class of 'k' values from the
-binary feature vectors in the rows of 'data', e.g., the bags of candy. Return a Dict with the class
+binary feature vectors in the rows of 'data', e.g., the bags of candy, starting from the k x d matrix
+'initial_probabilities' if given, otherwise from random distinct components. Return a Dict with the class
 "weights", the "probabilities" (k x d, P(feature f = 1 | class i)) and the "responsibilities".
 """
-function naive_bayes_em(data::AbstractMatrix, k::Int64; epsilon::Float64=1e-4, max_iterations::Int64=100, rng::AbstractRNG=RandomDeviceInstance)
+function naive_bayes_em(data::AbstractMatrix, k::Int64; epsilon::Float64=1e-4, max_iterations::Int64=100, rng::AbstractRNG=RandomDeviceInstance,
+                        initial_probabilities::Union{Nothing, AbstractMatrix}=nothing)
     local X = Matrix{Float64}(data);
     local n, d = size(X);
     local weights = fill(1 / k, k);
     # the components must start out distinct, as a symmetric start is a fixed point of EM
-    local theta = 0.25 .+ 0.5 .* rand(rng, k, d);
+    local theta = (initial_probabilities === nothing) ? 0.25 .+ 0.5 .* rand(rng, k, d) : Matrix{Float64}(initial_probabilities);
     local log_likelihood = -Inf;
     local responsibilities = zeros(n, k);
     for _ in 1:max_iterations

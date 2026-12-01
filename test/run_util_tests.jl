@@ -70,3 +70,26 @@ mabs = MemoizedFunction(abs);		#memoize abs()
 
 
 @test collect(Iterators.take(powers_of_2(), 6)) == [1, 2, 4, 8, 16, 32];
+
+# edge cases
+
+# the empty queues
+@test isempty(Stack()) && isempty(FIFOQueue()) && isempty(PQueue());
+
+# a single item is popped and leaves the queue empty
+let q = FIFOQueue()
+    push!(q, 1);
+    @test pop!(q) == 1 && isempty(q);
+end
+
+# equal priorities are popped in the order they were pushed
+let q = PQueue()
+    extend!(q, ["a", "b", "c"], (item -> 0));
+    @test [pop!(q) for i in 1:3] == ["a", "b", "c"];
+end
+
+@test normalize_probability_distribution([5]) == [1.0];
+
+@test argmin([7], abs) == 7 && argmax([7], abs) == 7;
+
+@test isempty(collect(Iterators.take(powers_of_2(), 0)));
