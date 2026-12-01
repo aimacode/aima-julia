@@ -4,7 +4,13 @@
 
 const TESTS = ["agent", "search", "util", "game", "game_theory", "csp", "logic",
                "planning", "probability", "probabilistic_programming", "mdp",
-               "learning", "deep_learning", "kl", "rl", "nlp", "text", "perception"];
+               "learning", "deep_learning", "kl", "rl", "nlp", "text", "perception",
+               "exercises_ch02", "exercises_ch03", "exercises_ch04", "exercises_ch05",
+               "exercises_ch06", "exercises_ch07", "exercises_ch08", "exercises_ch09",
+               "exercises_ch10", "exercises_ch11", "exercises_ch12", "exercises_ch13",
+               "exercises_ch14", "exercises_ch15", "exercises_ch16", "exercises_ch17",
+               "exercises_ch18", "exercises_ch19", "exercises_ch20", "exercises_ch21",
+               "exercises_ch22", "exercises_ch23", "exercises_ch25"];
 
 const CI = get(ENV, "GITHUB_ACTIONS", "") == "true";
 
