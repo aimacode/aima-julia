@@ -203,3 +203,62 @@ end
 let game = CoinGame("S")
     @test expectiminimax("T2", game) === nothing;
 end
+
+# at a terminal state no move is defined: every search and the random player return nothing, and a
+# game that starts at a terminal state is over before any move
+let game = TakeAwayGame("0,MAX")
+    @test minimax_decision("0,MAX", game) === nothing && alphabeta_full_search("0,MAX", game) === nothing;
+    @test alphabeta_search("0,MAX", game) === nothing && iterative_deepening_alphabeta_search("0,MAX", game) === nothing;
+    @test monte_carlo_tree_search("0,MAX", game, N=10, rng=MersenneTwister(1)) === nothing;
+    @test random_player(game, "0,MAX") === nothing;
+    @test play_game(game, random_player, random_player) == -1;
+end
+let ttt = TicTacToeGame(), state = ttt.initial
+    for move in [(1, 1), (2, 1), (1, 2), (2, 2), (1, 3)]
+        state = aima.result(ttt, state, move);
+    end
+    @test aima.terminal_test(ttt, state) && aima.utility(ttt, state, "X") == 1;
+    @test minimax_decision(state, ttt) === nothing && alphabeta_search(state, ttt) === nothing;
+    @test random_player(ttt, state, rng=MersenneTwister(1)) === nothing;
+end
+
+# MCTS with no playouts expands no move, and with a single legal move plays it whatever the seed
+let game = TakeAwayGame("1,MAX")
+    @test monte_carlo_tree_search("1,MAX", game, N=0, rng=MersenneTwister(1)) === nothing;
+    @test all(monte_carlo_tree_search("1,MAX", game, N=5, rng=MersenneTwister(seed)) == "1" for seed in 1:10);
+    @test iterative_deepening_alphabeta_search("1,MAX", game) == "1";
+end
+
+# the random player draws every legal move and only legal moves
+let game = TakeAwayGame("5,MAX"), rng = MersenneTwister(2)
+    @test Set(random_player(game, "5,MAX", rng=rng) for _ in 1:50) == Set(["1", "2"]);
+end
+
+# expectiminimax: a single move is the decision, ties keep the first move, and a chance event of
+# probability 1 makes the chance node worth its outcome alone
+struct SureCoinGame <: AbstractStochasticGame
+    initial::String
+    p_heads::Float64
+end
+aima.actions(game::SureCoinGame, state::String) = aima.actions(CoinGame("S"), state);
+aima.result(game::SureCoinGame, state::String, move::String) = coin_moves[state][move];
+aima.terminal_test(game::SureCoinGame, state::String) = haskey(coin_utilities, state);
+aima.utility(game::SureCoinGame, state::String, player::String) = aima.utility(CoinGame("S"), state, player);
+aima.to_move(game::SureCoinGame, state::String) = startswith(state, "G") ? "MIN" : "MAX";
+aima.chances(game::SureCoinGame, state::String) = ["H", "T"];
+aima.outcome(game::SureCoinGame, state::String, chance::String) = get(coin_outcomes, (state, chance), state);
+aima.probability(game::SureCoinGame, chance::String) = (chance == "H") ? game.p_heads : 1 - game.p_heads;
+let sure = SureCoinGame("S", 1.0), never = SureCoinGame("S", 0.0)
+    # heads for sure: risky is worth 10, more than gamble (8) and safe (2)
+    @test expectiminimax("S", sure) == "risky";
+    # tails for sure: risky is worth -10 and gamble -1.5, so safe (2) is best
+    @test expectiminimax("S", never) == "safe";
+    # from the MIN node G1 the only moves lead to the leaves 8 and 9
+    @test expectiminimax("G1", sure) == "low";
+    # with tails for sure the game ends at a tails leaf whatever MAX plays
+    @test all(play_game(never, random_player, random_player, rng=MersenneTwister(seed)) in (2.0, -10.0, -1.5, -1.0) for seed in 1:10);
+end
+let game = TakeAwayGame("3,MAX")
+    # every move loses: the tie goes to the first move, as for minimax
+    @test alphabeta_search("3,MAX", game) == "1";
+end

@@ -352,6 +352,9 @@ end
 Calculate the best move by searching through moves, all the way to the leaves (terminal states) (Fig 5.3).
 """
 function minimax_decision(state, game::T) where {T <: AbstractGame}
+    if (terminal_test(game, state))
+        return nothing;     # no move is defined at a terminal state
+    end
     local player = to_move(game, state);
     return argmax(collect(actions(game, state)),
                     (action -> minimax_min_value(game, player, result(game, state, action))));
@@ -393,6 +396,9 @@ end
 Search the given game to find the best action using alpha-beta pruning (Fig 5.7).
 """
 function alphabeta_full_search(state, game::T) where {T <: AbstractGame}
+    if (terminal_test(game, state))
+        return nothing;     # no move is defined at a terminal state
+    end
     local player::String = to_move(game, state);
     return argmax(collect(actions(game, state)),
                     (action -> alphabeta_full_search_min_value(game, player, result(game, state, action), -Inf64, Inf64)));
@@ -466,6 +472,9 @@ cutoff test to cut off the search early and apply a heuristic evaluation functio
 states into terminal states.
 """
 function alphabeta_search(state::String, game::T; d::Int64=4, cutoff_test_fn::Union{Nothing, Function}=nothing, evaluation_fn::Union{Nothing, Function}=nothing) where {T <: AbstractGame}
+    if (terminal_test(game, state))
+        return nothing;     # no move is defined at a terminal state
+    end
     local player::String = to_move(game, state);
     if (typeof(cutoff_test_fn) <: Nothing)
         cutoff_test_fn = (function(state::String, depth::Int64; dvar::Int64=d, relevant_game::AbstractGame=game)
@@ -484,6 +493,9 @@ function alphabeta_search(state::String, game::T; d::Int64=4, cutoff_test_fn::Un
 end
 
 function alphabeta_search(state::TicTacToeState, game::T; d::Int64=4, cutoff_test_fn::Union{Nothing, Function}=nothing, evaluation_fn::Union{Nothing, Function}=nothing) where {T <: AbstractGame}
+    if (terminal_test(game, state))
+        return nothing;     # no move is defined at a terminal state
+    end
     local player::String = to_move(game, state);
     if (typeof(cutoff_test_fn) <: Nothing)
         cutoff_test_fn = (function(state::TicTacToeState, depth::Int64; dvar::Int64=d, relevant_game::AbstractGame=game)
@@ -561,7 +573,7 @@ end
 Choose a move by running 'N' iterations of the Monte Carlo tree search (Fig. 5.11) from the
 given state: select a leaf by UCB, expand it, simulate a random playout from one of its
 children, and back the result up to the root. Return the move whose node has the highest
-number of playouts.
+number of playouts, or 'nothing' when no move was expanded (a terminal state, or N = 0).
 """
 function monte_carlo_tree_search(state, game::T; N::Int64=1000, rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractGame}
     local select = (function(n::MonteCarloTreeSearchNode)   # select a leaf node in the tree
@@ -609,6 +621,9 @@ function monte_carlo_tree_search(state, game::T; N::Int64=1000, rng::AbstractRNG
         local u::Number = simulate(child.state);
         back_propagate(child, u);
     end
+    if (isempty(root.children))
+        return nothing;     # a terminal state, or N = 0: no move was expanded
+    end
     local best::Pair = root.children[1];
     for p in root.children
         if (first(p).N > first(best).N)
@@ -622,14 +637,6 @@ function monte_carlo_tree_search_player(game::T, state) where {T <: AbstractGame
     return monte_carlo_tree_search(state, game);
 end
 
-function random_player(game::T, state::String) where {T <: AbstractGame}
-    return rand(RandomDeviceInstance, actions(game, state));
-end
-
-function random_player(game::T, state::TicTacToeState) where {T <: AbstractGame}
-    return rand(RandomDeviceInstance, actions(game, state));
-end
-
 function alphabeta_player(game::T, state::String) where {T <: AbstractGame}
     return alphabeta_search(state, game);
 end
@@ -640,6 +647,9 @@ end
 
 function play_game(game::T, players::Vararg{Function}) where {T <: AbstractGame}
     state = game.initial;
+    if (terminal_test(game, state))
+        return utility(game, state, to_move(game, game.initial));
+    end
     while (true)
         for player in players
             move = player(game, state);
@@ -767,14 +777,24 @@ end
 """
     play_game(game::AbstractStochasticGame, players::Vararg{Function}; rng::AbstractRNG=RandomDeviceInstance)
 
-Play the stochastic game: before each move a random chance event occurs, then the player moves.
-Return the utility of the final state for the player who moves first.
+Play the stochastic game: before each move a chance event is drawn with its probability, then the
+player moves. Return the utility of the final state for the player who moves first.
 """
 function play_game(game::AbstractStochasticGame, players::Vararg{Function}; rng::AbstractRNG=RandomDeviceInstance)
     local state = game.initial;
+    if (terminal_test(game, state))
+        return utility(game, state, to_move(game, game.initial));
+    end
     while (true)
         for player in players
-            state = outcome(game, state, rand(rng, chances(game, state)));
+            # the chance event is drawn with its probability, so an event of probability 0 never occurs
+            local events = collect(chances(game, state));
+            local r::Float64 = rand(rng) * sum(probability(game, c) for c in events);
+            local i = findfirst(>(r), cumsum([probability(game, c) for c in events]));
+            state = outcome(game, state, events[(i === nothing) ? findlast(c -> probability(game, c) > 0, events) : i]);
+            if (terminal_test(game, state))
+                return utility(game, state, to_move(game, game.initial));
+            end
             local move = player(game, state);
             state = result(game, state, move);
             if (terminal_test(game, state))
@@ -937,13 +957,13 @@ function display(game::BackgammonGame, state::BackgammonState)
 end
 
 """
-    random_player(game::AbstractGame, state)
+    random_player(game::AbstractGame, state; rng::AbstractRNG=RandomDeviceInstance)
 
-Return a random legal move, or 'nothing' if there is none.
+Return a random legal move, or 'nothing' if there is none or the state is terminal.
 """
-function random_player(game::AbstractGame, state)
-    local moves = collect(actions(game, state));
-    return isempty(moves) ? nothing : rand(RandomDeviceInstance, moves);
+function random_player(game::AbstractGame, state; rng::AbstractRNG=RandomDeviceInstance)
+    local moves = terminal_test(game, state) ? [] : collect(actions(game, state));
+    return isempty(moves) ? nothing : rand(rng, moves);
 end
 
 """
