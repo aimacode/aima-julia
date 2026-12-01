@@ -993,7 +993,8 @@ function RBFS(problem::T1, node::T2, flmt::Float64, h::MemoizedFunction) where {
         end
         local alternative::Float64;
         if (length(successors) > 1)
-            alternative = successors[1].f;
+            # the second best f-value, the best among the alternatives to 'best'
+            alternative = successors[2].f;
         else
             alternative = Inf;
         end
@@ -1015,7 +1016,7 @@ solution() can be used on the node solution to reconstruct the path taken to the
 function recursive_best_first_search(problem::T; h::Union{Nothing, MemoizedFunction}=nothing) where {T <: AbstractProblem}
     local mh::MemoizedFunction; #memoized h(n) function
     if (!(typeof(h) <: Nothing))
-        mh = MemoizedFunction(h);
+        mh = h;
     else
         mh = problem.h;
     end
@@ -1029,7 +1030,7 @@ end
 function recursive_best_first_search(problem::InstrumentedProblem; h::Union{Nothing, MemoizedFunction}=nothing)
     local mh::MemoizedFunction; #memoized h(n) function
     if (!(typeof(h) <: Nothing))
-        mh = MemoizedFunction(h);
+        mh = h;
     else
         mh = problem.problem.h;
     end
@@ -1495,14 +1496,21 @@ function execute(lrtaap::LRTAStarAgentProgram, s_prime::String)
     end
 end
 
-function genetic_search(problem::T; ngen::Int64=1000, pmut::Float64=0.1, n::Int64=20) where {T <: AbstractProblem}
+"""
+    genetic_search(problem::T; ngen::Int64=1000, pmut::Float64=0.1, n::Int64=20, gene_pool::AbstractVector=[0, 1], rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractProblem}
+
+Apply genetic_algorithm() to a population of at most 'n' successors of the initial state of the
+problem, whose states are arrays of genes from 'gene_pool', with the fitness value(problem, state).
+"""
+function genetic_search(problem::T; ngen::Int64=1000, pmut::Float64=0.1, n::Int64=20,
+                        gene_pool::AbstractVector=[0, 1], rng::AbstractRNG=RandomDeviceInstance) where {T <: AbstractProblem}
     local s = problem.initial;
-    local states = [result(s, action) for action in actions(problem, s)];
-    shuffle!(RandomDeviceInstance, states);
+    local states = [get_result(problem, s, action) for action in actions(problem, s)];
+    shuffle!(rng, states);
     if (length(states) < n)
         n = length(states);
     end
-    return genetic_algorithm(states[1:n], value, ngen=ngen, pmut=pmut);
+    return genetic_algorithm(states[1:n], (x -> value(problem, x)), gene_pool=gene_pool, ngen=ngen, pmut=pmut, rng=rng);
 end
 
 function genetic_algorithm(population::T, fitness::Function; ngen::Int64=1000, pmut::Float64=0.1) where {T <: AbstractVector}
@@ -2116,9 +2124,10 @@ check_solvability(problem::EightPuzzle, state::Tuple) = iseven(count_inversions(
 """
     heuristic(problem::EightPuzzle, node::Node)
 
-Return the number of misplaced tiles (h1 of section 3.6.1).
+Return the number of misplaced tiles, the blank excluded (h1 of section 3.6.1).
 """
-heuristic(problem::EightPuzzle, node::Node) = Float64(sum(s != g for (s, g) in zip(node.state, problem.goal)));
+# the blank is not a tile: counting it would overestimate, e.g., 2 for a state one move from the goal
+heuristic(problem::EightPuzzle, node::Node) = Float64(sum(s != 0 && s != g for (s, g) in zip(node.state, problem.goal)));
 
 #=
 
@@ -2172,7 +2181,7 @@ function check_solvability(problem::NPuzzle, state::Tuple)
     return isodd(row + inversions);
 end
 
-heuristic(problem::NPuzzle, node::Node) = Float64(sum(s != g for (s, g) in zip(node.state, problem.goal)));
+heuristic(problem::NPuzzle, node::Node) = Float64(sum(s != 0 && s != g for (s, g) in zip(node.state, problem.goal)));
 
 #=
 
