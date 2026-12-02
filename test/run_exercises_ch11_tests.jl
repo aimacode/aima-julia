@@ -43,6 +43,19 @@ end
         local expected = run_sequence(state, [drive, shuttle]);
         @test run_sequence(state, [hla]) == expected;
     end
+    # the steps of the community answer: Pre collects the preconditions no earlier step supplies,
+    # Eff the net effect, as in the community answer
+    local steps = [primitive("Drive", ["AtHome", "HaveCar"], ["AtParking"], ["AtHome"]),
+                    primitive("Shuttle", ["AtParking"], ["AtSFO"], ["AtParking"]),
+                    primitive("Buy", ["AtSFO", "HaveCash"], ["HaveTicket"], ["HaveCash"])];
+    local answer = summarize("Go", steps);
+    @test (Set(answer.precondition_positive), Set(answer.effect_add_list), Set(answer.effect_delete_list)) ==
+            (Set(map(expr, ["AtHome", "HaveCar", "HaveCash"])), Set(map(expr, ["AtSFO", "HaveTicket"])), Set(map(expr, ["AtHome", "AtParking", "HaveCash"])));
+    local fluents = map(expr, ["AtHome", "HaveCar", "AtParking", "AtSFO", "HaveCash", "HaveTicket"]);
+    for bits in 0:(2^length(fluents) - 1)
+        local state = Set(l for (i, l) in enumerate(fluents) if (bits >> (i - 1)) & 1 == 1);
+        @test run_sequence(state, [answer]) == run_sequence(state, steps);
+    end
 end
 
 @testset "ch11_ex5" begin
@@ -79,6 +92,16 @@ end
         state = union(setdiff(state, ground[step].effect_delete_list), ground[step].effect_add_list);
     end
     @test all(g in state for g in goals);
+    # as in the community answer: no plan with only the two variables, and T = X; X = Y; Y = T
+    # (R3 = R1; R1 = R2; R2 = R3 here) works
+    local two = PDDL(filter(c -> !occursin("R3", string(c)), problem.kb.clauses), problem.actions,
+                    kb -> all(g in kb.clauses for g in goals), goals=goals);
+    @test breadth_first_search(ForwardPlan(two)) === nothing;
+    local swapped = Set{Expression}(problem.kb.clauses);
+    for step in map(expr, ["Assign(R3, R1, C, A)", "Assign(R1, R2, A, B)", "Assign(R2, R3, B, A)"])
+        swapped = union(setdiff(swapped, ground[step].effect_delete_list), ground[step].effect_add_list);
+    end
+    @test all(g in swapped for g in goals);
 end
 
 # the medication problem: the patient is either dehydrated or has the disease D; Drink cures
@@ -118,6 +141,11 @@ end
     for world in ("Dehydrated", "Disease")
         @test foldl(medication_step, plan; init=world) == "Cured";
     end
+    # as in the community answer: Drink gives the two worlds of the cured patient and of the
+    # disease, and neither action alone cures
+    @test belief([medication_step(w, "Drink") for w in ("Dehydrated", "Disease")]) == "Cured,Disease";
+    @test all(a -> belief([medication_step(w, a) for w in ("Dehydrated", "Disease")]) != "Cured", ("Drink", "Medicate"));
+    @test foldl(medication_step, ["Medicate", "Drink"]; init="Dehydrated") == "SideEffect";
 end
 
 @testset "ch11_ex15" begin
@@ -136,6 +164,16 @@ end
         end
         @test state == "Cured";
         @test medicate == ((world == "Disease") ? 1 : 0);
+    end
+    # as in the community answer: Test, then Medicate or Drink
+    for (world, expected) in (("Disease", ["Test", "Medicate"]), ("Dehydrated", ["Test", "Drink"]))
+        local state, actions_taken, step = world, String[], plan;
+        while (!isempty(step))
+            push!(actions_taken, step[1]);
+            state = medication_step(state, step[1]);
+            step = only(v for (k, v) in step[2] if state in split(k, ","));
+        end
+        @test actions_taken == expected;
     end
 end
 
@@ -185,5 +223,20 @@ literal_tuples(literals) = Set(Tuple(vcat([e.operator], [a.operator for a in e.a
         local two_schemas = solution(breadth_first_search(ForwardPlan(blocks_world_pddl(initial, goals, blocks))));
         # the single schema with conditional effects needs as many steps as Move and MoveToTable
         @test conditional_plan_length(literal_tuples(initial), literal_tuples(goals), blocks) == length(two_schemas);
+    end
+    @test [length(solution(breadth_first_search(ForwardPlan(blocks_world_pddl(i, g, b))))) for (i, g, b) in problems] == [3, 2];   # as in the community answer
+end
+
+@testset "ch11_ex9" begin
+    # 11-Planning-And-Acting-In-The-Real-World/ex_9
+    # as in the community answer: Flip (when L: ~L, when ~L: L) maps a 1-CNF belief state to a 1-CNF
+    # one, with L negated if it is known and the belief state unchanged if it is not
+    local flip = "(L1 <=> ~L0) & (M1 <=> M0)";
+    # the assignments to L1, M1 consistent with the belief state at time 0 and the action
+    possible_after(b) = Set((l, m) for l in (true, false) for m in (true, false)
+                            if !tt_entails(expr(string(flip, " & ", b)), expr(string("~(", l ? "" : "~", "L1 & ", m ? "" : "~", "M1)"))));
+    for (b, after) in (("L0 & M0", "~L1 & M1"), ("~L0 & M0", "L1 & M1"), ("M0", "M1"), ("~M0", "~M1"))
+        @test possible_after(b) == Set((l, m) for l in (true, false) for m in (true, false)
+                                        if pl_true(expr(after), model=Dict(expr("L1")=>l, expr("M1")=>m)));
     end
 end
