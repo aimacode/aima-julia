@@ -214,3 +214,14 @@ let mdp = MDP2("A", Set(["left", "right"]), Set(["T"]), Dict("A"=>Dict("left"=>[
     local sarsa = SARSALearningAgentProgram(mdp, 5, 2.0);
     @test execute(sarsa, ("A", 0.0)) == first(collect(aima.actions(sarsa.q, "A")));
 end
+
+# the ADP agent learns its model in an MDP of the discount it is given, and an MDP takes a discount
+# in (0, 1] only, so a discount of 0 is rejected when the agent is created (TD takes it, see above)
+struct UndiscountedChain <: aima.AbstractMarkovDecisionProcess
+    initial::String
+    actions::Set{String}
+    terminal_states::Set{String}
+    gamma::Float64
+end
+@test_throws ErrorException PassiveADPAgentProgram(Dict("A"=>"go", "T"=>nothing), UndiscountedChain("A", Set(["go"]), Set(["T"]), 0.0));
+@test PassiveADPAgentProgram(Dict("A"=>"go", "T"=>nothing), UndiscountedChain("A", Set(["go"]), Set(["T"]), 0.5)).mdp.mdp.gamma == 0.5;
