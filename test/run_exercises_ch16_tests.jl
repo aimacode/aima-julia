@@ -162,6 +162,36 @@ end
 
 meu(agent) = last(best_action(agent, Dict()));
 
+# the airport network of the community answer, with the Deaths node summed out: the sites S1, S2, S3 of
+# costs 1800, 2300, 2600 (plus 600, 300, 100 with litigation and 200, 300, 1000 with construction),
+# P(Deaths = 150 | site, traffic) = r[site] traffic / 100, Noise = n[site] traffic / 100 (thousand
+# residents) and U = -(Cost + 10 Deaths + 10 Noise) in millions of dollars; return the action-utility
+# table U(site, traffic, litigation, construction) and the joint distribution of the three chance nodes
+const ANSWER_SITES = ["S1", "S2", "S3"];
+
+function airport_answer(; traffic=Dict(100=>0.3, 200=>0.5, 300=>0.2), p_litigation=0.3, p_construction=0.2,
+                        noise_weight=10, noise_scale=1.0, p_deaths=Dict())
+    local base = Dict("S1"=>1800, "S2"=>2300, "S3"=>2600);
+    local litigation = Dict("S1"=>600, "S2"=>300, "S3"=>100);
+    local construction = Dict("S1"=>200, "S2"=>300, "S3"=>1000);
+    local r, n = Dict("S1"=>0.04, "S2"=>0.05, "S3"=>0.06), Dict("S1"=>30, "S2"=>8, "S3"=>1);
+    local utility(site, t, lit, con) = -(base[site] + litigation[site] * lit + construction[site] * con +
+                                        10 * 150 * get(p_deaths, (site, t), r[site] * t / 100) + noise_weight * noise_scale * n[site] * t / 100);
+    local worlds = [((t, lit, con), pt * (lit ? p_litigation : 1 - p_litigation) * (con ? p_construction : 1 - p_construction))
+                    for (t, pt) in sort(collect(traffic)) for lit in (true, false) for con in (true, false)];
+    return utility, worlds;
+end
+
+answer_eu(utility, worlds, site, given=(w -> true)) =
+    sum(p * utility(site, w...) for (w, p) in worlds if given(w)) / sum(p for (w, p) in worlds if given(w));
+
+answer_meu(utility, worlds, given=(w -> true)) = maximum(answer_eu(utility, worlds, s, given) for s in ANSWER_SITES);
+
+# the VPI of the chance node at the position index (1 traffic, 2 litigation, 3 construction)
+answer_vpi(utility, worlds, index) =
+    sum(sum(p for (w, p) in worlds if w[index] == x) * answer_meu(utility, worlds, w -> w[index] == x)
+        for x in unique(w[index] for (w, _) in worlds)) - answer_meu(utility, worlds);
+
 # 16-Making-Simple-Decisions/ex_18
 @testset "ch16_ex18" begin
     local agent, utility, sites = airport();
@@ -174,6 +204,21 @@ meu(agent) = last(best_action(agent, Dict()));
     @test first(best_action(tabled, Dict())) == first(best_action(agent, Dict()));
     for site in sites
         @test expected_utility(tabled, site, Dict()) ≈ expected_utility(agent, site, Dict());
+    end
+    # as in the community answer, on its network
+    for (kwargs, eus, vpis) in [((;), [-2704, -2744.5, -3020], [37, 50.85, 0]),
+                                ((noise_scale=0.5,), [-2419, -2668.5, -3010.5], [0, 0, 0]),
+                                ((noise_weight=30,), [-3844, -3048.5, -3058], [46, 39.15, 104.4])]
+        local u, worlds = airport_answer(; kwargs...);
+        @test all(isapprox(answer_eu(u, worlds, site), eu) for (site, eu) in zip(ANSWER_SITES, eus));
+        @test all(isapprox(answer_vpi(u, worlds, index), v, atol=1e-9) for (index, v) in enumerate(vpis));
+    end
+    local u, worlds = airport_answer();
+    @test u("S1", 300, true, true) ≈ -3680;
+    @test answer_eu(u, worlds, "S1", w -> w[1] == 300) ≈ -3100 && answer_eu(u, worlds, "S2", w -> w[1] == 300) ≈ -2915;
+    # the traffic coefficients a = 15 r + 0.1 n of the table
+    for (site, a) in zip(ANSWER_SITES, [3.6, 1.55, 1.0])
+        @test u(site, 200, false, false) - u(site, 100, false, false) ≈ -100 * a;
     end
 end
 
@@ -193,6 +238,26 @@ end
     @test first(best_action(agent, Dict())) == "North";
     @test argmax(changes) == "AirTraffic";
     @test changes["AirTraffic"] ≈ 0.45 && changes["Construction"] ≈ 0.3 && changes["Litigation"] ≈ 0.2;
+    # as in the community answer: the derivatives of MEU = EU(S1) with respect to the CPT entries
+    local meu0, h = answer_meu(airport_answer()...), 1e-6;
+    local slope(; kwargs...) = (answer_meu(airport_answer(; kwargs...)...) - meu0) / h;
+    @test meu0 ≈ -2704;
+    @test isapprox(slope(p_litigation=0.3 + h), -600, rtol=1e-5);
+    @test isapprox(slope(p_construction=0.2 + h), -200, rtol=1e-5);
+    @test isapprox(slope(traffic=Dict(100=>0.3 - h, 200=>0.5, 300=>0.2 + h)), -720, rtol=1e-5);
+    @test isapprox(slope(traffic=Dict(100=>0.3 - h, 200=>0.5 + h, 300=>0.2)), -360, rtol=1e-5);
+    @test isapprox(slope(traffic=Dict(100=>0.3, 200=>0.5 - h, 300=>0.2 + h)), -360, rtol=1e-5);
+    for (t, d) in [(100, -450), (200, -750), (300, -300)]
+        @test isapprox(slope(p_deaths=Dict(("S1", t)=>0.04 * t / 100 + h)), d, rtol=1e-5);
+        @test isapprox(slope(p_deaths=Dict(("S2", t)=>0.05 * t / 100 + h)), 0, atol=1e-6);
+    end
+    # how far each entry must move before S2 becomes the best site
+    local best(; kwargs...) = (aw = airport_answer(; kwargs...); argmax(s -> answer_eu(aw..., s), ANSWER_SITES));
+    @test best(p_litigation=0.434) == "S1" && best(p_litigation=0.436) == "S2";
+    @test best(p_deaths=Dict(("S1", 200)=>0.134)) == "S1" && best(p_deaths=Dict(("S1", 200)=>0.135)) == "S2";
+    @test best(traffic=Dict(100=>0.202, 200=>0.5, 300=>0.298)) == "S1";
+    @test best(traffic=Dict(100=>0.2, 200=>0.5, 300=>0.3)) == "S2";
+    @test all(best(p_construction=pc) == "S1" for pc in (0, 0.5, 1));
 end
 
 # 16-Making-Simple-Decisions/ex_22
