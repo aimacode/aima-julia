@@ -51,6 +51,19 @@ possible_hands(i, w, worlds) = Set(v[i] for v in worlds if indistinguishable(i, 
         end
         @test winner !== nothing;
     end
+    # as in the community answer: 19 deals, and in every order of play someone knows his hand at
+    # the latest on the 5th turn
+    @test length(card_worlds()) == 19;
+    local longest = 0;
+    for order in ((1, 2, 3), (1, 3, 2), (2, 1, 3), (2, 3, 1), (3, 1, 2), (3, 2, 1)), w in card_worlds()
+        local worlds, turn = card_worlds(), 0;
+        while (!knows(order[turn % 3 + 1], w, worlds))
+            worlds = dont_know(order[turn % 3 + 1], worlds);
+            turn = turn + 1;
+        end
+        longest = max(longest, turn + 1);
+    end
+    @test longest == 5;
 end
 
 @testset "ch12_ex16" begin
@@ -75,6 +88,11 @@ end
         # 0.02 gallons per mile from a 20-gallon tank
         @test 0.02 * sum(miles) <= 20;
     end
+    # as in the community answer: the roads out of Arad, a path the query returns, and a
+    # 1000-mile range
+    @test Dict(aima.get_linked_nodes(aima.romania, "A")) == Dict("Z"=>75, "S"=>140, "T"=>118);
+    @test !isempty(fol_bc_ask(kb, expr("Path(A, B, Cons(A, Cons(S, Cons(F, Cons(B, Nil)))), Succ(Succ(Succ(Zero))))")));
+    @test 20 / 0.02 == 1000 >= 140 + 80 + 97 + 101;
 end
 
 # Description -> Category [Connector Modifier]*, Modifier -> Attribute [Op Value]
@@ -109,4 +127,52 @@ end
     local offers = [Dict("CPU"=>3.0, "price"=>450), Dict("CPU"=>2.0, "price"=>300), Dict("CPU"=>3.2, "price"=>700)];
     @test [o for o in offers if matches(o, modifiers)] == [offers[1]];
     @test parse_description("laptop with memory") == ("laptop", [("memory", nothing, nothing)]);
+    # as in the community answer: only the first computer, and a modifier may be a bare attribute
+    @test parse_description("computer with CPU") == ("computer", [("CPU", nothing, nothing)]);
+end
+
+@testset "ch12_ex15" begin
+    # 12-Knowledge-Representation/ex_15
+    # as in the community answer: Allen's relations between the six intervals, from their dates
+    local intervals = Dict("LK"=>((1917, 5, 29), (1963, 11, 22)), "IK"=>((1917, 5, 29), (1919, 5, 29)),
+                            "PK"=>((1961, 1, 20), (1963, 11, 22)), "LJ"=>((1908, 8, 27), (1973, 1, 22)),
+                            "PJ"=>((1963, 11, 22), (1969, 1, 20)), "LO"=>((1961, 8, 4), (2026, 12, 1)));
+    function relation(i, j)
+        local (bi, ei), (bj, ej) = intervals[i], intervals[j];
+        ei < bj && return "Before";
+        ei == bj && return "Meet";
+        (bi == bj && ei == ej) && return "Equals";
+        (bi == bj && ei < ej) && return "Starts";
+        (ei == ej && bi > bj) && return "Finishes";
+        (bj < bi && ei < ej) && return "During";
+        (bi < bj < ei < ej) && return "Overlap";
+        return nothing;
+    end
+    local expected = [("Starts", "IK", "LK"), ("Finishes", "PK", "LK"), ("During", "LK", "LJ"), ("Meet", "LK", "PJ"),
+                        ("Overlap", "LK", "LO"), ("Before", "IK", "PK"), ("During", "IK", "LJ"), ("Before", "IK", "PJ"),
+                        ("Before", "IK", "LO"), ("During", "PK", "LJ"), ("Meet", "PK", "PJ"), ("Overlap", "PK", "LO"),
+                        ("During", "PJ", "LJ"), ("Overlap", "LJ", "LO"), ("During", "PJ", "LO")];
+    @test length(Set(Set([i, j]) for (_, i, j) in expected)) == 15;
+    for (rel, i, j) in expected
+        @test relation(i, j) == rel;
+    end
+end
+
+@testset "ch12_ex28" begin
+    # 12-Knowledge-Representation/ex_28
+    # as in the community answer: compatibility through interfaces, conflicts and replacements
+    local kb = FirstOrderLogicKnowledgeBase(map(expr, ["(Accepts(x, k, i) & Provides(y, k, i)) ==> Compatible(y, x)",
+                                                    "(InOrder(o, x) & InOrder(o, y) & Accepts(x, k, j) & Provides(y, k, i) & Different(i, j)) ==> Conflict(o, y, x)",
+                                                    "(Conflict(o, y, x) & Provides(y, k, i) & Accepts(x, k, j) & Provides(z, k, j)) ==> Replacement(o, y, z)"]));
+    for fact in ["Accepts(CamA, Battery, BT40)", "Accepts(CamA, Card, SD)", "Accepts(CamB, Battery, BT60)",
+                "Accepts(CamB, Card, CFexpress)", "Provides(Bat1, Battery, BT40)", "Provides(Bat2, Battery, BT60)",
+                "Provides(Card1, Card, SD)", "Provides(Card2, Card, CFexpress)", "Different(BT40, BT60)",
+                "Different(BT60, BT40)", "Different(SD, CFexpress)", "Different(CFexpress, SD)",
+                "InOrder(O1, CamA)", "InOrder(O1, Bat2)"]
+        tell(kb, expr(fact));
+    end
+    answers(q, v) = Set(aima.full_substitute(theta, expr(v)) for theta in fol_bc_ask(kb, expr(q)));
+    @test answers("Compatible(y, CamA)", "y") == Set(map(expr, ["Bat1", "Card1"]));
+    @test answers("Conflict(O1, y, x)", "y") == Set([expr("Bat2")]);
+    @test answers("Replacement(O1, Bat2, z)", "z") == Set([expr("Bat1")]);
 end
