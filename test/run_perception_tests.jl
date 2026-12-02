@@ -12,7 +12,10 @@ using aima;
 
 @test array_normalization([1, 2, 3, 4, 5], 1, 2) == [1, 1.25, 1.5, 1.75, 2];
 
-@test convolve2d([1 2 3; 4 5 6], [1 -1]) == [1 1 1; 4 1 1];
+# [Equation 21.8] the kernel is not flipped, and the extra column of [1 -1] lies to the right
+@test convolve2d([1 2 3; 4 5 6], [1 -1]) == [-1 -1 3; -1 -1 6];
+@test convolve2d([1 2 3; 4 5 6], reshape([1, -1], 2, 1)) == [-3 -3 -3; 4 5 6];
+@test convolve2d([1 2], ones(3, 3)) == [3 3];
 
 @test sum(gaussian_kernel_2d()) ≈ 1 && argmax(gaussian_kernel_2d()) == CartesianIndex(2, 2);
 
@@ -20,7 +23,8 @@ using aima;
 step_image = hcat(zeros(5, 3), fill(255.0, 5, 3));
 
 let edges = gradient_edge_detector(step_image)
-    @test all(argmax(edges[r, :]) == 4 for r in 1:5);
+    # the kernel [1 -1], not flipped (equation 21.8), gives x[r, 3] - x[r, 4] = -255 at column 3
+    @test all(argmin(edges[r, :]) == 3 for r in 1:5);
     @test minimum(edges) == 0 && maximum(edges) == 255;
 end
 
