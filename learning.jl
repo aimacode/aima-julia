@@ -252,7 +252,8 @@ function check_example(ds::DataSet, examples::AbstractMatrix)
 end
 
 function update_values(ds::DataSet)
-    ds.values = collect(collect(Set(ds.examples[:, i])) for i in 1:size(ds.examples)[2]);
+    # the values in the order in which they are first seen, the same on every Julia version
+    ds.values = collect(unique(ds.examples[:, i]) for i in 1:size(ds.examples)[2]);
     nothing;
 end
 
@@ -439,10 +440,12 @@ end
 """
     getindex(cpd::T, key) where {T <: AbstractCountingProbabilityDistribution}
 
-Return the probability of the given 'key'.
+Return the probability of the given 'key': 0 while nothing has been observed (and there is no smoothing),
+since there is no count to divide by.
 """
 function getindex(cpd::T, key) where {T <: AbstractCountingProbabilityDistribution}
     smooth_for_observation(cpd, key);
+    (cpd.number_of_observations == 0) && return 0.0;
     return (Float64(cpd.dict[key]) / Float64(cpd.number_of_observations));
 end
 
@@ -502,17 +505,23 @@ abstract type AbstractNaiveBayesModel end;
 
     NaiveBayesLearner is a learner that chooses to uses either a continuous model, discrete model,
 
-    or a conditional probability model (if 'simple' keyword is given as true).
+    or a conditional probability model (if 'simple' keyword is given as true). The discrete model
+
+    adds 'smoothing' pseudocounts to every value (add-one smoothing by default); with smoothing 0
+
+    its probabilities are the maximum-likelihood estimates, and a value never observed with a
+
+    class has probability 0 for it.
 
 =#
 struct NaiveBayesLearner <: AbstractLearner
     model::AbstractNaiveBayesModel
 
-    function NaiveBayesLearner(ds::DataSet; continuous::Bool=true)
+    function NaiveBayesLearner(ds::DataSet; continuous::Bool=true, smoothing::Int64=1)
         if (continuous)
             return new(NaiveBayesContinuousModel(ds));
         else
-            return new(NaiveBayesDiscreteModel(ds));
+            return new(NaiveBayesDiscreteModel(ds, smoothing=smoothing));
         end
     end
 
@@ -587,11 +596,19 @@ mutable struct NaiveBayesDiscreteModel <: AbstractNaiveBayesModel
     target_distribution::CountingProbabilityDistribution
     attributes_distributions::Dict
 
-    function NaiveBayesDiscreteModel(ds::DataSet)
-        local nbdm::NaiveBayesDiscreteModel = new(ds,
-                                                ds.values[ds.target],
-                                                CountingProbabilityDistribution(ds.values[ds.target]));
-        nbdm.attributes_distributions = Dict(Pair((val, attribute), CountingProbabilityDistribution(ds.values[attribute]))
+    function NaiveBayesDiscreteModel(ds::DataSet; smoothing::Int64=1)
+        # a distribution with 'smoothing' pseudocounts for each of the values
+        local counter = function(values)
+            local cpd = CountingProbabilityDistribution(default=smoothing);
+            for v in values
+                smooth_for_observation(cpd, v);
+            end
+            return cpd;
+        end
+        # a tie goes to the first class of the values of the target, which are in the order in which the
+        # examples show them unless the values are given
+        local nbdm::NaiveBayesDiscreteModel = new(ds, ds.values[ds.target], counter(ds.values[ds.target]));
+        nbdm.attributes_distributions = Dict(Pair((val, attribute), counter(ds.values[attribute]))
                                             for val in nbdm.target_values
                                             for attribute in ds.inputs);
         for example in (ds.examples[i, :] for i in 1:size(ds.examples)[1])
