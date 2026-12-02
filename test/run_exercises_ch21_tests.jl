@@ -304,7 +304,15 @@ end
     end
     # U is about linear in x and y when the goal is in a corner, not when it is in the middle
     @test mean_gap[(10, 10)] < mean_gap[(5, 5)] / 2;
-    println(stderr, "PIN7 ", repr(mean_gap[(10, 10)]), " ", repr(mean_gap[(5, 5)]));
+    # the values that MersenneTwister gives with this seed, which change with the Julia version; the
+    # book fixes no outcome
+    local pinned = Dict(v"1.10" => (0.05627223400621552, 0.1294154770071045),
+                        v"1.11" => (0.01126937515800237, 0.12289510396563438),
+                        v"1.13" => (0.011270017375629384, 0.1546577694778926));
+    local version = VersionNumber(VERSION.major, VERSION.minor);
+    if haskey(pinned, version)
+        @test all(isapprox.((mean_gap[(10, 10)], mean_gap[(5, 5)]), pinned[version], atol=1e-12));
+    end
 end
 
 # the softmax policy pi_theta(s, a) proportional to exp(theta[(s, a)]), with theta a Dict that
@@ -435,5 +443,19 @@ end
     # a pair of the player to move wins
     @test weights[8] < 0 < weights[5];
     @test learned_x == 0 && learned_x + learned_o < untrained_x + untrained_o;
-    println(stderr, "PIN9 ", repr(weights), " ", learned_results, " ", untrained_results);
+    # the weights and the games won, drawn and lost (as X, as O) that MersenneTwister gives with this
+    # seed, which change with the Julia version; the book fixes no outcome
+    local since_1_11 = ([0.08930342708395131, 0.10657985647341743, 0.3240446685347326, -0.13988146139174001,
+                         0.3661908183627314, -0.13228164929341926, 0.02721954962052444, -1.146820258760053],
+                        ((99, 1, 0), (86, 14, 0)), ((93, 2, 5), (76, 9, 15)));
+    local pinned = Dict(v"1.10" => ([0.12902404130013356, 0.1556295252090311, 0.33693339336553535, -0.11392277386862594,
+                                     0.4571978994988194, -0.06259531258430734, 0.04125216982396168, -1.2317961987267212],
+                                    ((97, 3, 0), (88, 12, 0)), ((92, 3, 5), (71, 10, 19))),
+                        v"1.11" => since_1_11, v"1.13" => since_1_11);
+    local version = VersionNumber(VERSION.major, VERSION.minor);
+    if haskey(pinned, version)
+        local expected_weights, expected_learned, expected_untrained = pinned[version];
+        @test all(isapprox.(weights, expected_weights, atol=1e-12));
+        @test learned_results == expected_learned && untrained_results == expected_untrained;
+    end
 end
