@@ -73,6 +73,38 @@ end
         steps += 1;
     end
     @test s in terminal && steps == 3;
+    # as in the community answer, on the model of the answer: each step costs 0.1 per dirty square and
+    # 0.05 more, the clean states are terminal with reward +1; the greedy plans of the learned Q are
+    # optimal and max_a Q(s, a) is the true utility
+    local move(s, a) = (a == "Suck") ? (s[1], s[2] && s[1] != 'A', s[3] && s[1] != 'B') : ((a == "Left") ? 'A' : 'B', s[2], s[3]);
+    local all_states = [(l, a, b) for l in "AB" for a in (true, false) for b in (true, false)];
+    local clean = Set(s for s in all_states if !s[2] && !s[3]);
+    local starts = [s for s in all_states if !(s in clean)];
+    local vacuum(start) = MDP2(start, Set(["Left", "Right", "Suck"]), clean,
+                                Dict(s=>Dict(a=>[(1.0, move(s, a))] for a in ["Left", "Right", "Suck"]) for s in all_states if !(s in clean)),
+                                reward=Dict(s=>((s in clean) ? 1.0 : -0.1 * (s[2] + s[3]) - 0.05) for s in all_states), gamma=0.9);
+    local learner = QLearningAgentProgram(vacuum(starts[1]), 3, 2, alpha=(n -> 60 / (59 + n)));
+    for k in 0:599
+        run_single_trial(learner, vacuum(starts[k % length(starts) + 1]), rng=rng);
+    end
+    local plan = function(start)
+        local s, actions = start, String[];
+        while (!(s in clean) && length(actions) < 4)
+            push!(actions, argmax(a -> get(learner.Q, (s, a), -Inf), ["Left", "Right", "Suck"]));
+            s = move(s, actions[end]);
+        end
+        return actions;
+    end
+    @test plan(('A', true, true)) == ["Suck", "Right", "Suck"];
+    @test plan(('A', false, true)) == ["Right", "Suck"] && plan(('B', true, false)) == ["Left", "Suck"];
+    @test plan(('A', true, false)) == plan(('B', false, true)) == ["Suck"];
+    local U = value_iteration(vacuum(starts[1]), epsilon=1e-9);
+    for (start, u) in [(('A', true, true), 0.2225), (('A', true, false), 0.75), (('A', false, true), 0.525)]
+        for state in (start, ('B', start[3], start[2]))
+            @test abs(maximum(get(learner.Q, (state, a), -Inf) for a in ["Left", "Right", "Suck"]) - u) < 1e-3;
+            @test isapprox(U[state], u, atol=1e-6);
+        end
+    end
 end
 
 # 21-Reinforcement-Learning/ex_10
@@ -96,6 +128,30 @@ end
     local X2 = [[1.0, x, y, gamma^((n - x) + (n - y))][k] for (x, y) in cells, k in 1:4];
     local residual = X -> norm(X * (X \ u) - u);
     @test residual(X2) < residual(X1) / 10;
+    # as in the community answer: the least-squares plane in the coordinates of the book and its sum of
+    # squared residuals, undiscounted (U is 1 minus 0.04 per step to the goal), for (a) the +1 at
+    # (10, 10), (b) with the -1 at (10, 1), (c) with obstacles, (d) with the wall from (5, 2) to (5, 9),
+    # and (e) the +1 at (5, 5); gamma is 1 - 1e-12, since value iteration stops on a strict inequality
+    local plane = function(goal; bad=nothing, blocked=[])
+        local cells = [(x, y) for x in 1:n for y in 1:n if !((x, y) in blocked)];
+        local terminals = Set(filter(!isnothing, [goal, bad]));
+        local step = (c, d) -> (t = (c[1] + d[1], c[2] + d[2]); (t in cells) ? t : c);
+        local transitions = Dict(c=>Dict(a=>[(1.0, step(c, d))] for (a, d) in moves) for c in cells if !(c in terminals));
+        local rewards = Dict(c=>((c == goal) ? 1.0 : ((c == bad) ? -1.0 : r)) for c in cells);
+        local U = value_iteration(MDP2(cells[1], Set(keys(moves)), terminals, transitions, reward=rewards, gamma=1 - 1e-12), epsilon=1e-9);
+        local X = [[1.0, c[1], c[2]][k] for c in cells, k in 1:3];
+        local u = [U[c] for c in cells];
+        local theta = X \ u;
+        return theta, sum((X * theta .- u) .^ 2);
+    end
+    local obstacles = [(1, 2), (1, 5), (3, 7), (4, 6), (6, 5), (6, 10), (7, 2), (7, 3), (8, 4), (9, 4)];
+    for ((theta, sse), coefficients, residual) in [(plane((10, 10)), [0.2, 0.04, 0.04], 0.0),
+                                                     (plane((10, 10), bad=(10, 1)), [0.1836, 0.0311, 0.0489], 2.5307),
+                                                     (plane((10, 10), bad=(10, 1), blocked=obstacles), [0.1798, 0.0319, 0.0475], 2.5857),
+                                                     (plane((10, 10), bad=(10, 1), blocked=[(5, y) for y in 2:9]), [0.1796, 0.0311, 0.0494], 2.5259),
+                                                     (plane((5, 5)), [0.8667, -0.0061, -0.0061], 0.6594)]
+        @test isapprox(theta, coefficients, atol=1e-4) && abs(sse - residual) < 1e-4;
+    end
 end
 
 # the 4x3 world of the chapter without discounting, and its optimal policy
