@@ -304,6 +304,7 @@ end
     end
     # U is about linear in x and y when the goal is in a corner, not when it is in the middle
     @test mean_gap[(10, 10)] < mean_gap[(5, 5)] / 2;
+    println(stderr, "PIN7 ", repr(mean_gap[(10, 10)]), " ", repr(mean_gap[(5, 5)]));
 end
 
 # the softmax policy pi_theta(s, a) proportional to exp(theta[(s, a)]), with theta a Dict that
@@ -406,11 +407,12 @@ random_tic_tac_toe_player(rng::AbstractRNG) = (function(game, state)
                                                     return moves[min(floor(Int64, rand(rng) * length(moves)) + 1, length(moves))];
                                                 end);
 
-# the games that a player loses against the random player, as X and as O
-function tic_tac_toe_losses(game::TicTacToeGame, player::Function, rng::AbstractRNG; games::Int64=100)
+# the games that a player wins, draws and loses against the random player, as X and as O
+function tic_tac_toe_outcomes(game::TicTacToeGame, player::Function, rng::AbstractRNG; games::Int64=100)
     local opponent = random_tic_tac_toe_player(rng);
-    return (count(play_tic_tac_toe(game, player, opponent) < 0 for _ in 1:games),
-            count(play_tic_tac_toe(game, opponent, player) > 0 for _ in 1:games));
+    local as_x = [play_tic_tac_toe(game, player, opponent) for _ in 1:games];
+    local as_o = [-play_tic_tac_toe(game, opponent, player) for _ in 1:games];
+    return Tuple((count(u > 0 for u in us), count(u == 0 for u in us), count(u < 0 for u in us)) for us in (as_x, as_o));
 end
 
 function check_ch21_ex9(seed::Int64)
@@ -418,18 +420,20 @@ function check_ch21_ex9(seed::Int64)
     local weights = td_self_play(game, tic_tac_toe_features, episodes=1500, alpha=0.02, rng=MersenneTwister(seed));
     local learned = linear_evaluation_player(weights, tic_tac_toe_features, depth=2);
     local untrained = linear_evaluation_player(zeros(8), tic_tac_toe_features, depth=2);
-    local learned_x, learned_o = tic_tac_toe_losses(game, learned, MersenneTwister(seed));
-    local untrained_x, untrained_o = tic_tac_toe_losses(game, untrained, MersenneTwister(seed));
-    return weights, (learned_x, learned_o), (untrained_x, untrained_o);
+    return weights, tic_tac_toe_outcomes(game, learned, MersenneTwister(seed)),
+           tic_tac_toe_outcomes(game, untrained, MersenneTwister(seed));
 end
 
 # 21-Reinforcement-Learning/ex_9
 @testset "ch21_ex9" begin
-    local weights, (learned_x, learned_o), (untrained_x, untrained_o) = check_ch21_ex9(9);
+    local weights, learned_results, untrained_results = check_ch21_ex9(9);
+    local learned_x, learned_o = (r[3] for r in learned_results);
+    local untrained_x, untrained_o = (r[3] for r in untrained_results);
     # the centre is worth having for X, more than for O (the sign of the weight of O in the centre
     # is not the same for every seed)
     @test weights[3] > 0 && weights[3] > weights[4];
     # a pair of the player to move wins
     @test weights[8] < 0 < weights[5];
     @test learned_x == 0 && learned_x + learned_o < untrained_x + untrained_o;
+    println(stderr, "PIN9 ", repr(weights), " ", learned_results, " ", untrained_results);
 end

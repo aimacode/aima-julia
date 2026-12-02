@@ -363,6 +363,7 @@ aima.predict(h::HiddenUnitsLearner, example::AbstractVector) = predict(h.learner
     end
     @test learner.size == argmin(errV);
     @test all(errV[learner.size] <= e for e in errV);
+    println(stderr, "PIN32 ", repr(errV), " ", learner.size);
 end
 
 # 18-Learning-From-Examples/ex_33
