@@ -228,19 +228,22 @@ function condorcet_winner(preferences::AbstractVector)
 end
 
 """
-    vickrey_auction(bids::Dict)
+    vickrey_auction(bids::Dict; reserve::Real=0)
 
-Return the winner of the sealed-bid second-price auction (section 18.4) and the price it pays,
-the second highest bid; a single bidder pays its own bid, a tie goes to the first bidder in
-sorted order at the tied price, and without bids nothing is sold, (nothing, nothing).
+Return the winner of the sealed-bid second-price auction (section 18.4) and the price it pays:
+a bid below the reserve price of the seller is not taken, and the winner pays the second highest
+bid, but never less than the reserve, so a single bidder pays the reserve price, 0 by default;
+a tie goes to the first bidder in sorted order at the tied price, and with no bid left nothing
+is sold, (nothing, nothing).
 """
-function vickrey_auction(bids::Dict)
-    if (isempty(bids))
+function vickrey_auction(bids::Dict; reserve::Real=0)
+    local valid = filter(p -> p.second >= reserve, bids);
+    if (isempty(valid))
         return nothing, nothing;
     end
-    local ranked = sort(collect(values(bids)), rev=true);
-    local winner = argmax(sort(collect(keys(bids))), (b -> bids[b]));
-    return winner, (length(ranked) > 1) ? ranked[2] : ranked[1];
+    local ranked = sort(collect(values(valid)), rev=true);
+    local winner = argmax(sort(collect(keys(valid))), (b -> valid[b]));
+    return winner, (length(ranked) > 1) ? max(reserve, ranked[2]) : reserve;
 end
 
 """

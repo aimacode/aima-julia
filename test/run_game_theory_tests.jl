@@ -132,9 +132,14 @@ end
 @test contract_net(["paint"], ["ann", "bob"], ((a, t) -> 5)) == Dict("paint"=>("ann", 5));
 @test contract_net(["paint"], ["bob", "ann"], ((a, t) -> 5), select=argmax) == Dict("paint"=>("bob", 5));
 
-# the Vickrey auction: a single bidder pays its own bid, a tie goes to the first bidder in sorted
-# order at the tied price, and without bids nothing is sold
-@test vickrey_auction(Dict("ann"=>10)) == ("ann", 10);
+# the Vickrey auction: a single bidder pays the reserve price, 0 by default, a bid below the
+# reserve is not taken, a tie goes to the first bidder in sorted order at the tied price, and
+# without bids nothing is sold
+@test vickrey_auction(Dict("ann"=>10)) == ("ann", 0);
+@test vickrey_auction(Dict("ann"=>10), reserve=5) == ("ann", 5);
+@test vickrey_auction(Dict("ann"=>4), reserve=5) == (nothing, nothing);
+@test vickrey_auction(Dict("ann"=>10, "bob"=>3), reserve=5) == ("ann", 5);
+@test vickrey_auction(Dict("ann"=>10, "bob"=>8), reserve=5) == ("ann", 8);
 @test vickrey_auction(Dict("bob"=>10, "ann"=>10)) == ("ann", 10);
 @test vickrey_auction(Dict()) == (nothing, nothing);
 
