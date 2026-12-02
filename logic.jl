@@ -1678,6 +1678,7 @@ Parse the given String as an Expression and return the parsed Expression.
 """
 function expr(s::String)
     local tokens::AbstractVector = identify_tokens(s);
+    tokens = parenthesize_by_precedence(tokens);
     tokens = parenthesize_tokens(tokens);
     tokens = parenthesize_arguments(tokens);
     local root_node::ExpressionNode = construct_expression_tree(tokens);
@@ -3220,6 +3221,95 @@ function identify_tokens(s::String)
         error("ConstructExpressionTreeError: Invalid number of parentheses!");
     end
     return queue;
+end
+
+is_operator_token(token::String) = any(c -> c in token, ('+', '-', '*', '/', '\\', '=', '<', '>', '\$', '|', '%', '^', '~', '&', '?'));
+
+# the binary operators by precedence, from the loosest to the tightest, as in aima-python: |, ==>,
+# <== and <=> (and the comparisons) at the level of |, then &, the additive and the multiplicative
+# operators; ^ (the power) binds tighter than the unary ~ and -, and associates to the right
+const binary_precedence_levels = [("&",), ("+", "-"), ("*", "/", "%", "\\")];
+
+operator_level(token::String) = something(findfirst(level -> token in level, binary_precedence_levels), 0) + 1;
+
+"""
+    parenthesize_by_precedence(tokens)
+
+Return the tokens of an expression with every application of a binary operator enclosed in
+parentheses according to the precedence of the operators, so that the left-to-right construction
+of the expression tree that follows gives A | (B & C) for A | B & C and a + (b * c) for a + b * c,
+as Python (and so aima-python) reads them.
+"""
+function parenthesize_by_precedence(tokens::AbstractVector)
+    local position = Ref(1);
+    peek() = (position[] <= length(tokens)) ? tokens[position[]] : nothing;
+    next!() = (t = tokens[position[]]; position[] = position[] + 1; t);
+    local parse_binary, parse_unary, parse_power, parse_atom;
+    # the binary operators of a level and of the tighter ones, left associative
+    parse_binary = function(level::Int64)
+        level > length(binary_precedence_levels) + 1 && return parse_unary();
+        local left = parse_binary(level + 1);
+        while (true)
+            local t = peek();
+            if (t === nothing || !is_operator_token(t) || t == "^" || operator_level(t) != level)
+                return left;
+            end
+            next!();
+            left = vcat(["("], left, [t], parse_binary(level + 1), [")"]);
+        end
+    end
+    parse_unary = function()
+        local t = peek();
+        if (t !== nothing && (t == "~" || t == "-"))
+            next!();
+            return vcat(["(", t], parse_unary(), [")"]);
+        end
+        return parse_power();
+    end
+    parse_power = function()
+        local base = parse_atom();
+        if (peek() == "^")
+            next!();
+            return vcat(["("], base, ["^"], parse_unary(), [")"]);
+        end
+        return base;
+    end
+    parse_atom = function()
+        local t = next!();
+        if (t == "(")
+            local inner = parse_binary(1);
+            next!();    # the closing parenthesis
+            return inner;   # already a single unit: a name, a call or an enclosed application
+        end
+        if (peek() == "(")      # a function or predicate applied to its arguments
+            next!();
+            local call = [t, "("];
+            if (peek() != ")")
+                while (true)
+                    # an argument is not enclosed in parentheses of its own, which the
+                    # construction of the tree does not expect inside a call
+                    local argument = parse_binary(1);
+                    if (length(argument) > 1 && argument[1] == "(" && argument[end] == ")")
+                        argument = argument[2:(end - 1)];
+                    end
+                    append!(call, argument);
+                    (peek() == ",") || break;
+                    push!(call, next!());
+                end
+            end
+            next!();
+            push!(call, ")");
+            return call;
+        end
+        return [t];
+    end
+    # an expression that this grammar does not cover is left to the parser as it is
+    local result = try
+        parse_binary(1);
+    catch
+        return tokens;
+    end
+    return (position[] == length(tokens) + 1) ? result : tokens;
 end
 
 # Parenthesize any arguments that are not enclosed by parentheses
