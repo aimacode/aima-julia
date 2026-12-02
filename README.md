@@ -128,6 +128,7 @@ The table has one row per algorithm, in the order of the book, and the same rows
 | §9.5.5 | Paramodulation | [`paramodulate`](logic.jl) | [`run_logic_tests.jl`](test/run_logic_tests.jl) |
 | §9.5.6 | Subsumption | [`subsumes`](logic.jl), [`subsumption`](logic.jl) | [`run_logic_tests.jl`](test/run_logic_tests.jl) |
 | — | Unify-MM | [`unify_mm`](logic.jl) | [`run_logic_tests.jl`](test/run_logic_tests.jl) |
+| — | Symbolic-Differentiation | [`differentiate`](logic.jl), [`simplify`](logic.jl), [`differentiate_simplify`](logic.jl) | [`run_logic_tests.jl`](test/run_logic_tests.jl) |
 | 11.1 | [AIR-CARGO-TRANSPORT-PROBLEM](https://github.com/aimacode/aima-pseudocode/blob/master/md/Air-Cargo-Transport-Problem.md) | [`air_cargo_pddl`](planning.jl) | [`run_planning_tests.jl`](test/run_planning_tests.jl) |
 | 11.2 | [SPARE-TIRE-PROBLEM](https://github.com/aimacode/aima-pseudocode/blob/master/md/Spare-Tire-Problem.md) | [`spare_tire_pddl`](planning.jl) | [`run_planning_tests.jl`](test/run_planning_tests.jl) |
 | 11.4 | [BLOCKS-WORLD](https://github.com/aimacode/aima-pseudocode/blob/master/md/Blocks-World.md) | [`three_block_tower_pddl`](planning.jl) | [`run_planning_tests.jl`](test/run_planning_tests.jl) |
