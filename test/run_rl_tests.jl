@@ -215,13 +215,12 @@ let mdp = MDP2("A", Set(["left", "right"]), Set(["T"]), Dict("A"=>Dict("left"=>[
     @test execute(sarsa, ("A", 0.0)) == first(collect(aima.actions(sarsa.q, "A")));
 end
 
-# the ADP agent learns its model in an MDP of the discount it is given, and an MDP takes a discount
-# in (0, 1] only, so a discount of 0 is rejected when the agent is created (TD takes it, see above)
-struct UndiscountedChain <: aima.AbstractMarkovDecisionProcess
-    initial::String
-    actions::Set{String}
-    terminal_states::Set{String}
-    gamma::Float64
+# [Section 17.1] with a discount of 0 (allowed, since 0 <= gamma <= 1) the passive ADP agent learns
+# U(s) = R(s): the utility of A is its own reward, not the reward of T that follows it
+let mdp = MDP2("A", Set(["go"]), Set(["T"]), Dict("A"=>Dict("go"=>[(1.0, "T")])), reward=Dict("A"=>-0.04, "T"=>1.0), gamma=0.0),
+    adp = PassiveADPAgentProgram(Dict("A"=>"go", "T"=>nothing), mdp)
+    for seed in 1:3
+        run_single_trial(adp, mdp, rng=MersenneTwister(seed));
+    end
+    @test adp.U["A"] == -0.04 && adp.U["T"] == 1.0;
 end
-@test_throws ErrorException PassiveADPAgentProgram(Dict("A"=>"go", "T"=>nothing), UndiscountedChain("A", Set(["go"]), Set(["T"]), 0.0));
-@test PassiveADPAgentProgram(Dict("A"=>"go", "T"=>nothing), UndiscountedChain("A", Set(["go"]), Set(["T"]), 0.5)).mdp.mdp.gamma == 0.5;

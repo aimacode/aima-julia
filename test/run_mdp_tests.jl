@@ -141,10 +141,12 @@ end
 
 # Edge cases
 
-# a discount outside (0, 1] is rejected
-@test_throws ErrorException MDP2("A", Set(["a"]), Set(["A"]), Dict(), gamma=0.0);
+# [Section 17.1] a discount outside [0, 1] is rejected, and a discount of 0 is accepted
+@test_throws ErrorException MDP2("A", Set(["a"]), Set(["A"]), Dict(), gamma=-0.1);
 @test_throws ErrorException MDP2("A", Set(["a"]), Set(["A"]), Dict(), gamma=1.5);
-@test_throws ErrorException GridMarkovDecisionProcess((1, 1), Set([(1, 1)]), Array{Union{Nothing, Float64}, 2}([1.0;;]), gamma=0.0);
+@test_throws ErrorException GridMarkovDecisionProcess((1, 1), Set([(1, 1)]), Array{Union{Nothing, Float64}, 2}([1.0;;]), gamma=-0.1);
+@test MDP2("A", Set(["a"]), Set(["A"]), Dict(), gamma=0.0).gamma == 0.0;
+@test GridMarkovDecisionProcess((1, 1), Set([(1, 1)]), Array{Union{Nothing, Float64}, 2}([1.0;;]), gamma=0.0).gamma == 0.0;
 
 # an MDP whose only state is terminal: its utility is its reward, and its policy is to do nothing
 let mdp = MDP2("T", Set(["a"]), Set(["T"]), Dict(), reward=Dict("T"=>2.0))
@@ -179,7 +181,9 @@ let pomdp = POMDP(["a"], [[[1.0]]], [[[1.0]]], [[1.0]], ["s"], gamma=0.5), epsil
     @test isapprox(pomdp_utility(pomdp_value_iteration(pomdp, epsilon=epsilon), [1.0]), 2.0, atol=epsilon);
     @test update_belief(pomdp, [1.0], "a", 1) == [1.0];
 end
-@test_throws ErrorException POMDP(["a"], [[[1.0]]], [[[1.0]]], [[1.0]], ["s"], gamma=0.0);
+@test_throws ErrorException POMDP(["a"], [[[1.0]]], [[[1.0]]], [[1.0]], ["s"], gamma=-0.1);
+@test_throws ErrorException POMDP(["a"], [[[1.0]]], [[[1.0]]], [[1.0]], ["s"], gamma=1.5);
+@test POMDP(["a"], [[[1.0]]], [[[1.0]]], [[1.0]], ["s"], gamma=0.0).gamma == 0.0;
 
 let pomdp = POMDP(["0", "1", "2"],
                     [[[0.65, 0.35], [0.65, 0.35]], [[0.65, 0.35], [0.65, 0.35]], [[1.0, 0.0], [0.0, 1.0]]],
