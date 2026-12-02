@@ -279,10 +279,21 @@ function ten_by_ten(goal, initial; gamma::Float64=1.0)
     return GridMarkovDecisionProcess(initial, Set([goal]), grid, gamma=gamma);
 end
 
+# the mean absolute errors of the tabular and of the linear estimates w.r.t. the true utilities U,
+# and their mean gap, over the nonterminal states that the tabular agent visited
+function due_errors(tabular::PassiveDUEAgentProgram, linear::LinearDUEAgentProgram, U::Dict, terminals)
+    local seen = sort([s for s in keys(tabular.U) if !(s in terminals)]);
+    mean(f) = sum(f(s) for s in seen) / length(seen);
+    return (mean(s -> abs(tabular.U[s] - U[s])), mean(s -> abs(linear_utility(linear, s) - U[s])),
+            mean(s -> abs(linear_utility(linear, s) - tabular.U[s])));
+end
+
 # 21-Reinforcement-Learning/ex_7
 @testset "ch21_ex7" begin
     local rng = MersenneTwister(7);
+    local tabular_rng = MersenneTwister(70);
     local mean_gap = Dict();
+    local errors = Dict();
     for goal in [(10, 10), (5, 5)]
         local planning = ten_by_ten(goal, (1, 1), gamma=0.999);
         local pi = optimal_policy(planning, value_iteration(planning, epsilon=1e-4));
@@ -291,16 +302,22 @@ end
         local U = policy_evaluation(pi, Dict(s=>0.0 for s in undiscounted.states), undiscounted, k=500);
         local starts = sort([s for s in planning.states if s != goal]);
         local linear = LinearDUEAgentProgram(pi, planning, (s -> [1.0, (s[1] - 1) / 9, (s[2] - 1) / 9]), alpha=0.05);
+        # the tabular agent starts from the same states, drawing the outcomes from its own generator
+        local tabular = PassiveDUEAgentProgram(pi, planning);
         local seen = Set();
         for i in 1:300
-            run_single_trial(linear, ten_by_ten(goal, starts[1 + floor(Int64, rand(rng) * length(starts))]), rng=rng);
+            local start = starts[1 + floor(Int64, rand(rng) * length(starts))];
+            run_single_trial(linear, ten_by_ten(goal, start), rng=rng);
             # every trial ends in the +1 state
             @test last(linear.s_history) == goal;
             union!(seen, linear.s_history);
             linear_estimate!(linear);
+            run_single_trial(tabular, ten_by_ten(goal, start), rng=tabular_rng);
+            estimate_U(tabular);
         end
         delete!(seen, goal);
         mean_gap[goal] = sum(abs(linear_utility(linear, s) - U[s]) for s in seen) / length(seen);
+        errors[goal] = due_errors(tabular, linear, U, Set([goal]));
     end
     # U is about linear in x and y when the goal is in a corner, not when it is in the middle
     @test mean_gap[(10, 10)] < mean_gap[(5, 5)] / 2;
@@ -313,6 +330,25 @@ end
     if haskey(pinned, version)
         @test all(isapprox.((mean_gap[(10, 10)], mean_gap[(5, 5)]), pinned[version], atol=1e-12));
     end
+    # the same in the 4x3 world, with the optimal policy
+    local mdp = aima.sequential_decision_environment;
+    local pi = optimal_policy(mdp, value_iteration(mdp, epsilon=1e-6));
+    local mdp1 = GridMarkovDecisionProcess(mdp.initial, mdp.terminal_states, mdp.grid, gamma=1.0);
+    local U = policy_evaluation(pi, Dict(s=>0.0 for s in mdp1.states), mdp1, k=1000);
+    local starts = sort([s for s in mdp1.states if !(s in mdp1.terminal_states)]);
+    local linear = LinearDUEAgentProgram(pi, mdp1, (s -> [1.0, (s[2] - 1) / 3, (s[1] - 1) / 2]), alpha=0.05);
+    local tabular = PassiveDUEAgentProgram(pi, mdp1);
+    for i in 1:300
+        local start = starts[1 + floor(Int64, rand(rng) * length(starts))];
+        local world = GridMarkovDecisionProcess(start, mdp.terminal_states, mdp.grid, gamma=1.0);
+        run_single_trial(linear, world, rng=rng);
+        linear_estimate!(linear);
+        run_single_trial(tabular, world, rng=tabular_rng);
+        estimate_U(tabular);
+    end
+    errors["4x3"] = due_errors(tabular, linear, U, mdp1.terminal_states);
+    println(VERSION, " ", errors);
+    @test false;
 end
 
 # the softmax policy pi_theta(s, a) proportional to exp(theta[(s, a)]), with theta a Dict that
