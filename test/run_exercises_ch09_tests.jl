@@ -121,12 +121,21 @@ end
                         ("Older(Father(y), y)", "Older(Father(x), John)", true), ("Knows(Father(y), y)", "Knows(x, x)", false)]);
     local theta = unify(E("Older(Father(y), y)"), E("Older(Father(x), John)"), Dict());
     @test aima.full_substitute(theta, E("x")) == aima.full_substitute(theta, E("y")) == E("John");
+    # as in the community answer
+    @test unify(E("P(A, B, B)"), E("P(x, y, z)"), Dict()) == Dict(E("x")=>E("A"), E("y")=>E("B"), E("z")=>E("B"));
+    @test Dict(v=>aima.full_substitute(theta, v) for v in keys(theta)) == Dict(E("x")=>E("John"), E("y")=>E("John"));
 end
 
 @testset "ch09_ex05" begin
     # 9-Inference-In-First-Order-Logic/ex_5
     check_unify_pairs([("P(A, A, B)", "P(x, y, z)", true), ("Q(y, G(A, B))", "Q(G(x, x), y)", false),
                         ("Older(Father(y), y)", "Older(Father(x), Jerry)", true), ("Knows(Father(y), y)", "Knows(x, x)", false)]);
+    # as in the community answer: the most general unifiers
+    for (a, b, mgu) in (("P(A, A, B)", "P(x, y, z)", Dict("x"=>"A", "y"=>"A", "z"=>"B")),
+                        ("Older(Father(y), y)", "Older(Father(x), Jerry)", Dict("x"=>"Jerry", "y"=>"Jerry")))
+        local theta = unify(E(a), E(b), Dict());
+        @test Dict(string(v)=>string(aima.full_substitute(theta, t)) for (v, t) in theta) == mgu;
+    end
 end
 
 @testset "ch09_ex06" begin
@@ -153,6 +162,10 @@ end
     # (c) fetching Employs(x, Father(x)) finds (b) but not (a)
     @test unify(E("Employs(x, Father(x))"), everyone, Dict()) !== nothing;
     @test unify(E("Employs(x, Father(x))"), base, Dict()) === nothing;
+    # as in the community answer: Employs(x, Father(x)) unifies with Employs(IBM, y) by {x/IBM,
+    # y/Father(IBM)}
+    local theta = unify(E("Employs(x, Father(x))"), everyone, Dict());
+    @test aima.full_substitute(theta, E("Employs(x, Father(x))")) == E("Employs(IBM, Father(IBM))");
 end
 
 # the horses, with the Skolem function G for the parent of every mammal
@@ -190,6 +203,19 @@ end
     local answers, events = bounded_bc(clauses, E("P(B)"), 10);
     @test first(events) == :cutoff;
     @test :answer in events;
+    # as in the community answer: forward chaining stops with the facts P(A), Q(B), P(F(B)), P(B)
+    local facts = Set(map(E, ["P(A)", "Q(B)"]));
+    while (true)
+        local new = Set{Expression}();
+        for rule in clauses[1:2], fact in facts
+            local premise, conclusion = rule.arguments;
+            local theta = unify(premise, fact, Dict());
+            (theta === nothing) || push!(new, aima.full_substitute(theta, conclusion));
+        end
+        issubset(new, facts) && break;
+        union!(facts, new);
+    end
+    @test facts == Set(map(E, ["P(A)", "Q(B)", "P(F(B))", "P(B)"]));
 end
 
 const LEQ_CLAUSES = map(E, ["Leq(x, x)", "Leq(x, Plus(x, 0))", "Leq(Plus(x, 0), x)", "Leq(Plus(x, y), Plus(y, x))",
@@ -203,6 +229,18 @@ end
 @testset "ch09_ex12" begin
     # 9-Inference-In-First-Order-Logic/ex_12
     @test fol_resolution(vcat(map(E, ["Leq(0, 4)", "Leq(5, 9)"]), LEQ_CLAUSES), E("Leq(5, Plus(4, 9))"), max_clauses=3000);
+    # as in the community answer: the three forward-chaining steps
+    local steps = [("(Leq(w, y) & Leq(x, z)) ==> Leq(Plus(w, x), Plus(y, z))", ["Leq(N0, N4)", "Leq(N5, N9)"], "Leq(Plus(N0, N5), Plus(N4, N9))"),
+                    ("(Leq(x, y) & Leq(y, z)) ==> Leq(x, z)", ["Leq(N5, Plus(N5, N0))", "Leq(Plus(N5, N0), Plus(N0, N5))"], "Leq(N5, Plus(N0, N5))"),
+                    ("(Leq(x, y) & Leq(y, z)) ==> Leq(x, z)", ["Leq(N5, Plus(N0, N5))", "Leq(Plus(N0, N5), Plus(N4, N9))"], "Leq(N5, Plus(N4, N9))")];
+    for (rule, premises, conclusion) in steps
+        local r = E(rule);
+        local theta = unify(r.arguments[1], associate("&", Tuple(map(E, premises))), Dict());
+        @test aima.full_substitute(theta, r.arguments[2]) == E(conclusion);
+    end
+    # the premises of the second step are instances of axioms 4 and 6
+    @test unify(E("Leq(x, Plus(x, N0))"), E("Leq(N5, Plus(N5, N0))"), Dict()) !== nothing;
+    @test unify(E("Leq(Plus(x, y), Plus(y, x))"), E("Leq(Plus(N5, N0), Plus(N0, N5))"), Dict()) !== nothing;
 end
 
 @testset "ch09_ex13" begin
@@ -225,6 +263,8 @@ end
     for h in horses
         @test !isempty(fol_fc_ask(kb, Expression("Horse", h)));
     end
+    # as in the community answer: forward chaining finds exactly these two
+    @test bound_values(fol_fc_ask(kb, E("Horse(h)")), E("h")) == Set(map(E, ["Bluebeard", "Charlie"]));
 end
 
 @testset "ch09_ex17" begin
@@ -239,12 +279,16 @@ member_answers(q::Expression) = [aima.full_substitute(theta, E("a")) for theta i
 
 @testset "ch09_ex18" begin
     # 9-Inference-In-First-Order-Logic/ex_18
+    # as in the community answer: the solutions in order, and none for the empty list
+    @test isempty(member_answers(Expression("P", E("a"), cons_list([]))));
     @test member_answers(Expression("P", E("a"), cons_list([2, 1, 3]))) == map(E, ["2", "1", "3"]);
     @test member_answers(Expression("P", E("2"), cons_list(["1", "a", "3"]))) == [E("2")];
 end
 
 @testset "ch09_ex19" begin
     # 9-Inference-In-First-Order-Logic/ex_19
+    # as in the community answer: the solutions in order, and none for the empty list
+    @test isempty(member_answers(Expression("P", E("a"), cons_list([]))));
     @test member_answers(Expression("P", E("a"), cons_list([1, 2, 3]))) == map(E, ["1", "2", "3"]);
     @test member_answers(Expression("P", E("2"), cons_list(["1", "a", "3"]))) == [E("2")];
 end
@@ -290,6 +334,11 @@ end
             @test isapprox(evaluate(derivative, point), numeric, rtol=1e-5, atol=1e-6);
         end
     end
+    # as in the community answer: the derivatives, checked at some points
+    for (f, d) in (("x * x - x", (t -> 2 * t - 1)), ("x ^ 3 + 2 * x", (t -> 3 * t^2 + 2)), ("x ^ x", (t -> t * t^(t - 1) + t^t * log(t))),
+                    ("log(x * x)", (t -> (2 * t) / t^2)))
+        @test all(isapprox(evaluate(differentiate_simplify(E(f), x), t), d(t), rtol=1e-9) for t in (0.5, 1.5, 2.0));
+    end
     @test demodulate(E("Equal(x + 0, x)"), E("P(A + 0)")) == E("P(A)");
     @test demodulate(E("Equal(x + 0, x)"), E("P((A + 0) + 0)")) == E("P(A)");
 end
@@ -306,6 +355,12 @@ end
         @test first(path) == "S" && last(path) == "Goal1";
         @test all((path[k], path[k + 1]) in successors for k in 1:(length(path) - 1));
     end
+    # the graph of the community answer: the first path found is S, A, C, G
+    local edges = [("S", "A"), ("S", "B"), ("A", "C"), ("B", "C"), ("C", "G"), ("A", "D")];
+    local answer_kb = FirstOrderLogicKnowledgeBase(vcat([E("Successor($a, $b)") for (a, b) in edges],
+                                                        map(E, ["Goal(G)", "Goal(x) ==> Solve(x, Cons(x, Nil))",
+                                                                "(Successor(x, y) & Solve(y, p)) ==> Solve(x, Cons(x, p))"])));
+    @test list_items(aima.full_substitute(first(fol_bc_ask(answer_kb, E("Solve(S, p)"))), E("p"))) == ["S", "A", "C", "G"];   # as in the community answer
 end
 
 @testset "ch09_ex23" begin
@@ -317,6 +372,13 @@ end
     @test theta2 !== nothing && aima.full_substitute(theta2, E("y")) == E("John");
     # the inferred facts are all of the form Ancestor(Mother(...(Mother(x))), x), never with John twice
     @test bounded_fc(facts, rules, E("Ancestor(Mother(John), Mother(Mother(John)))"), 3) === nothing;
+    # as in the community answer: (1) at once, (2) and (3) after one iteration, (3) with y unbound
+    @test bounded_fc(facts, rules, E("Ancestor(Mother(y), John)"), 0) !== nothing;
+    @test bounded_fc(facts, rules, E("Ancestor(Mother(Mother(y)), John)"), 0) === nothing;
+    @test aima.full_substitute(bounded_fc(facts, rules, E("Ancestor(Mother(Mother(y)), John)"), 1), E("y")) == E("John");
+    @test bounded_fc(facts, rules, E("Ancestor(Mother(Mother(Mother(y))), Mother(y))"), 0) === nothing;
+    local theta3 = bounded_fc(facts, rules, E("Ancestor(Mother(Mother(Mother(y))), Mother(y))"), 1);
+    @test theta3 !== nothing && is_logic_variable(aima.full_substitute(theta3, E("y")));
 end
 
 @testset "ch09_ex24" begin
@@ -332,6 +394,9 @@ end
     local resolvents = fol_resolvents(E("P(x) | Q(x)"), E("~P(A) | ~Q(B)"));
     @test length(resolvents) == 2;
     @test canonical_clause(resolvents[1]) != canonical_clause(resolvents[2]);
+    # as in the community answer
+    @test Set(canonical_clause(r) for r in fol_resolvents(E("P(x) | Q(x)"), E("~P(A) | ~P(B)"))) ==
+            Set(canonical_clause(E(c)) for c in ["Q(A) | ~P(B)", "Q(B) | ~P(A)"]);
 end
 
 function head_of_argument(animal::String)
@@ -340,16 +405,32 @@ function head_of_argument(animal::String)
     return conjuncts(fol_to_conjunctive_normal_form(Expression("&", premise, Expression("~", conclusion))));
 end
 
+# the clauses of the argument with the variables written v, the Skolem constants Sk and the negations
+# without parentheses, the literals of each clause and the clauses sorted, as the community answer
+# lists them
+function head_clause_strings(animal::String)
+    literal(l) = replace(replace((l.operator == "~") ? "~" * string(l.arguments[1]) : string(l), r"\b[a-z]\w*\b" => "v"), r"\b(F|Sk)\d+\b" => "Sk");
+    function clause_string(c)
+        local literals = sort(map(literal, disjuncts(c)));
+        return (length(literals) == 1) ? literals[1] : "(" * join(literals, " | ") * ")";
+    end
+    return sort(map(clause_string, head_of_argument(animal)));
+end
+
 @testset "ch09_ex27" begin
     # 9-Inference-In-First-Order-Logic/ex_27
     local clauses = head_of_argument("Horse");
     @test length(clauses) == 4;
     @test refute(clauses);
+    # as in the community answer: one clause for the premise, three for the negated conclusion
+    @test head_clause_strings("Horse") == ["(Animal(v) | ~Horse(v))", "(~Animal(v) | ~HeadOf(Sk, v))", "HeadOf(Sk, Sk)", "Horse(Sk)"];
 end
 
 @testset "ch09_ex28" begin
     # 9-Inference-In-First-Order-Logic/ex_28
     @test refute(head_of_argument("Sheep"));
+    # as in the community answer
+    @test head_clause_strings("Sheep") == ["(Animal(v) | ~Sheep(v))", "(~Animal(v) | ~HeadOf(Sk, v))", "HeadOf(Sk, Sk)", "Sheep(Sk)"];
 end
 
 @testset "ch09_ex29" begin
@@ -359,4 +440,24 @@ end
     @test refute(conjuncts(fol_to_conjunctive_normal_form(Expression("&", b, Expression("~", a)))));
     # (B) does not follow from (A): the Skolem functions do not unify
     @test !refute(conjuncts(fol_to_conjunctive_normal_form(Expression("&", a, Expression("~", b)))), max_clauses=500);
+    # as in the community answer: one step with {x/X, y/Y} in (f), the occurs check in (g)
+    @test unify(E("Geq(x, Y)"), E("Geq(X, y)"), Dict()) == Dict(E("x")=>E("X"), E("y")=>E("Y"));
+    @test unify(E("Geq(x, F(x))"), E("Geq(G(y), y)"), Dict()) === nothing;
+end
+
+@testset "ch09_ex10" begin
+    # 9-Inference-In-First-Order-Logic/ex_10
+    # as in the community answer: one definite clause and 9 ground facts encode any 3-SAT problem
+    local facts = vcat([E("Not(T, F)"), E("Not(F, T)")], [E("Or($a, $b, $c)") for a in ("T", "F") for b in ("T", "F") for c in ("T", "F")
+                                                            if ((a, b, c) != ("F", "F", "F"))]);
+    @test length(facts) == 9;
+    # the single definite clause of the answer for a 3-SAT problem over X1, ..., Xn
+    function sat_clause(clauses, n)
+        literal(l) = (l > 0) ? "x$(l)" : "n$(-l)";
+        local body = vcat(["Not(x$i, n$i)" for i in 1:n], ["Or($(literal(a)), $(literal(b)), $(literal(c)))" for (a, b, c) in clauses]);
+        return E(join(body, " & ") * " ==> Satisfiable");
+    end
+    @test !isempty(fol_bc_ask(FirstOrderLogicKnowledgeBase(vcat(facts, [sat_clause([(1, 2, -3), (-1, 2, 3), (-2, -3, 1), (-1, -2, -3)], 3)])), E("Satisfiable")));
+    local all_signs = [(s1 * 1, s2 * 2, s3 * 3) for s1 in (1, -1) for s2 in (1, -1) for s3 in (1, -1)];
+    @test isempty(fol_bc_ask(FirstOrderLogicKnowledgeBase(vcat(facts, [sat_clause(all_signs, 3)])), E("Satisfiable")));
 end
