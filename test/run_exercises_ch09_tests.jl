@@ -271,6 +271,28 @@ end
     # 9-Inference-In-First-Order-Logic/ex_17
     @test bound_values(fol_bc_ask(aima.crime_kb, E("Criminal(x)")), E("x")) == Set([E("West")]);
     @test bound_values(fol_fc_ask(aima.crime_kb, E("Criminal(x)")), E("x")) == Set([E("West")]);
+    # as in the community answer: the nonempty values of goals, in order, until the first answer; the
+    # backward chaining of fol_bc_ask() is written here with the same steps, lazily, to record them
+    local log = Vector{String}[];
+    local bc_or, bc_and;
+    bc_or = function(goal, theta, k)
+        for rule in aima.fetch_rules_for_goal(aima.crime_kb, goal)
+            local lhs, rhs = aima.parse_logic_definite_clause(aima.standardize_variables(rule, aima.standardize_variables_counter));
+            bc_and(lhs, aima.unify(rhs, goal, theta), k) && return true;
+        end
+        return false;
+    end
+    bc_and = function(goals, theta, k)
+        (theta === nothing) && return false;
+        isempty(goals) && return k(theta);
+        push!(log, [replace(string(aima.full_substitute(theta, g)), r"v_\d+" => "_") for g in goals]);
+        return bc_or(aima.substitute(theta, goals[1]), theta, t -> bc_and(goals[2:end], t, k));
+    end
+    @test bc_or(E("Criminal(x)"), Dict(), theta -> true);
+    @test log == [["American(x)", "Weapon(_)", "Sells(x, _, _)", "Hostile(_)"],
+                    ["Weapon(_)", "Sells(West, _, _)", "Hostile(_)"], ["Missile(_)"],
+                    ["Sells(West, M1, _)", "Hostile(_)"], ["Missile(M1)", "Owns(Nono, M1)"],
+                    ["Owns(Nono, M1)"], ["Hostile(Nono)"], ["Enemy(Nono, America)"]];
 end
 
 const MEMBER_KB = FirstOrderLogicKnowledgeBase(map(E, ["P(x, Cons(x, y))", "P(x, z) ==> P(x, Cons(y, z))"]));
