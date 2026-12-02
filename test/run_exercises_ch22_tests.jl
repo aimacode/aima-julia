@@ -6,7 +6,9 @@ using aima;
 
 # Tests of the exercises of chapter 22 (Natural Language Processing), 3rd edition.
 
-flatland_words = extract_words(String(read("./aima-data/EN-text/flatland.txt")));
+corpus(name) = extract_words(String(read("./aima-data/EN-text/$name.txt")));
+
+flatland_words = corpus("flatland");
 
 # 22-Natural-Language-Processing/ex_1
 @testset "ch22_ex1" begin
@@ -38,6 +40,15 @@ end
     @test all(w in vocabulary for w in segmentation);
     @test probability > 0 && probability ≈ prod(P[w] for w in segmentation);
     @test segmentation[1:4] == ["the", "longest", "list", "of"];
+    # as in the community answer, with the five novels and essays of EN-text
+    local Q = UnigramWordModel(vcat([corpus(name) for name in ("flatland", "pride", "sense", "federalist", "zola")]...));
+    local expected = Dict(url=>"the longest list of the longest stuff at the longest domain name at long last",
+                            "itisatruthuniversallyacknowledged"=>"it is a truth universally acknowledged",
+                            "wheninthecourseofhumanevents"=>"when in the course of human events",
+                            "choosespain"=>"choose spain");
+    for (text, words_) in expected
+        @test join(viterbi_text_segmentation(text, Q)[1], " ") == words_;
+    end
 end
 
 # 22-Natural-Language-Processing/ex_3
@@ -50,6 +61,27 @@ end
     local error(a) = sum((frequencies[i] - a / i)^2 for i in 1:1000);
     @test error(alpha) < error(0.9 * alpha) && error(alpha) < error(1.1 * alpha);
     @test error(alpha) < error(frequencies[1]);
+    # as in the community answer: the counts of the words of Pride and Prejudice, and the alpha of the
+    # least squares on the log-log graph (log f = log alpha - log rank) over all ranks and over the
+    # ranks 10 to 1000
+    local pride = corpus("pride");
+    local frequency = Dict{String, Int64}();
+    for w in pride
+        frequency[w] = get(frequency, w, 0) + 1;
+    end
+    local counts = sort(collect(values(frequency)), rev=true);
+    @test (sum(counts), length(counts), count(==(1), counts)) == (122826, 6325, 2425);
+    @test counts[1:5] == [4330, 4162, 3609, 3585, 2228];
+    local f, ranks = Float64.(counts), collect(1.0:length(counts));
+    local log_alpha(range) = sum(log.(f[range]) .+ log.(ranks[range])) / length(range);
+    @test round(exp(log_alpha(1:length(f)))) == 7638;
+    local alpha_middle = exp(log_alpha(10:1000));
+    @test round(alpha_middle) == 14864;
+    local ratio = f[10:1000] ./ (alpha_middle ./ ranks[10:1000]);
+    @test round(minimum(ratio), digits=2) == 0.79 && round(maximum(ratio), digits=2) == 1.50;
+    local lx, ly = log.(ranks[10:1000]), log.(f[10:1000]);
+    local slope = sum((lx .- sum(lx) / length(lx)) .* (ly .- sum(ly) / length(ly))) / sum((lx .- sum(lx) / length(lx)) .^ 2);
+    @test round(slope, digits=2) == -1.13;
 end
 
 # 22-Natural-Language-Processing/ex_4
@@ -66,6 +98,28 @@ end
         local passage = authors[a][start:min(start + 999, end)];
         @test score(models[a], passage) > score(models[3 - a], passage);
     end
+    # as in the community answer: the chunks of 300, 30 and 10 words of the last 3000 words of Austen and of
+    # Abbott attributed correctly by the models of their first 15000 words, letters 1-, 2- and 3-grams
+    # and words (a probability 0 counts as 1e-6, a tie goes to Austen)
+    local texts = [corpus("pride"), corpus("flatland")];
+    local held_out = [t[(end - 2999):end] for t in texts];
+    local char_score(n) = function(model, words)
+        local total = 0.0;
+        for w in (" " * x for x in words), i in 1:(length(w) - n + 1)
+            local dist = get(model.conditional_probabilities, Tuple(w[i:(i + n - 2)]), nothing);
+            local p = (dist === nothing) ? 0.0 : dist[w[i + n - 1]];
+            total += log((p > 0) ? p : 1e-6);
+        end
+        return total;
+    end
+    local word_score(model, words) = sum(log((model[w] > 0) ? model[w] : 1e-6) for w in words);
+    local correct_chunks(models, score) = [Tuple(count(argmax(m -> score(models[m], held_out[a][i:(i + size - 1)]), 1:2) == a for i in 1:size:3000)
+                                                for a in 1:2) for size in (300, 30, 10)];
+    local expected = Dict(1=>[(9, 7), (71, 58), (185, 163)], 2=>[(10, 10), (89, 82), (232, 204)], 3=>[(10, 10), (90, 89), (240, 215)]);
+    for (n, counts) in expected
+        @test correct_chunks([NgramCharModel(n, t[1:15000]) for t in texts], char_score(n)) == counts;
+    end
+    @test correct_chunks([UnigramWordModel(t[1:15000]) for t in texts], word_score) == [(10, 10), (95, 77), (267, 197)];
 end
 
 # 22-Natural-Language-Processing/ex_5
@@ -87,4 +141,7 @@ end
     local majority = (count(==("spam"), labels) >= count(==("ham"), labels)) ? "spam" : "ham";
     local baseline = sum(label == majority for (_, label) in test) / length(test);
     @test accuracy > baseline;
+    # as in the community answer (the accuracy of 1.0 depends on the messages drawn by Python's generator)
+    @test length(train) == length(test) == 25 && count(l == "spam" for (_, l) in test) == 15 && count(l == "ham" for (_, l) in test) == 10;
+    @test baseline == 0.6;
 end
