@@ -59,13 +59,33 @@ function check_plan(plan::AbstractVector)
 end
 
 # 17-Making-Complex-Decision/ex_1
+# the distribution of the state after the plan, keyed by the (column, row) coordinates of the book
+function plan_distribution(plan::AbstractVector)
+    local mdp = aima.sequential_decision_environment;
+    local belief = Dict{Any, Float64}(mdp.initial=>1.0);
+    for a in plan
+        belief = step_distribution(mdp, belief, a);
+    end
+    return Dict((c, r)=>p for ((r, c), p) in belief);
+end
+
 @testset "ch17_ex1" begin
     check_plan([up, up, right, right, right]);
+    # as in the community answer, in the (column, row) coordinates of the book, from (1, 1)
+    local expected = Dict((1, 1)=>0.02462, (1, 2)=>0.18054, (1, 3)=>0.02524, (2, 1)=>0.02824, (2, 3)=>0.06224,
+                            (3, 1)=>0.02627, (3, 2)=>0.04443, (3, 3)=>0.17994, (4, 1)=>0.08672, (4, 2)=>0.01400,
+                            (4, 3)=>0.32776);
+    @test Dict(s=>round(p, digits=5) for (s, p) in plan_distribution([up, up, right, right, right])) == expected;
 end
 
 # 17-Making-Complex-Decision/ex_2
 @testset "ch17_ex2" begin
     check_plan([right, right, right, up, up]);
+    # as in the community answer
+    local expected = Dict((1, 1)=>0.00854, (1, 2)=>0.01076, (1, 3)=>0.0826, (2, 1)=>0.06883, (2, 3)=>0.0181,
+                            (3, 1)=>0.01547, (3, 2)=>0.0672, (3, 3)=>0.2113, (4, 1)=>0.01344, (4, 2)=>0.49856, (4, 3)=>0.0052);
+    local dist = plan_distribution([right, right, right, up, up]);
+    @test Set(keys(dist)) == Set(keys(expected)) && all(isapprox(dist[s], p, atol=1e-12) for (s, p) in expected);
 end
 
 # 17-Making-Complex-Decision/ex_3
@@ -100,6 +120,13 @@ end
     @test isapprox(vec(transpose(occupancy) * P), occupancy, atol=1e-3);
     # with a positive living reward the optimal policy never ends the game
     @test all(occupancy[index[s]] == 0.0 for s in mdp.terminal_states);
+    # the policy of the community answer (and its occupancy of 1/5 in five squares) is one among
+    # many: with a living reward of +0.5 every action that avoids the terminal states is worth
+    # 0.5 / (1 - 0.9) = 5, and the ties are broken here in another order; each action of the
+    # policy found is one of the best
+    local U5 = value_iteration(mdp, epsilon=1e-6);
+    @test all(isapprox(expected_utility(mdp, U5, s, pi[s]), maximum(expected_utility(mdp, U5, s, a) for a in mdp.actions), atol=1e-6)
+            for s in states if !(s in mdp.terminal_states));
 end
 
 # the policy of a 4x3 world whose living reward is r, with the discount close to one
@@ -194,6 +221,24 @@ end
             @test pi_vi[(3, 1)] == right;
         end
     end
+    # as in the community answer: policies (top row first) and utilities
+    local arrows = Dict(up=>"^", down=>"v", left=>"<", right=>">", nothing=>".");
+    local table = Dict(-100.0=>("> > . v > ^ > > ^", [-103.16, 8.46, 10, 3.51, 7.11, 8.46, 4.37, 5.79, 6.97]),
+                        -3.0=>("> > . > > ^ > > ^", [4.72, 8.46, 10, 5.56, 7.11, 8.46, 4.59, 5.79, 6.97]),
+                        0.0=>("> > . ^ ^ ^ ^ ^ ^", [8.21, 8.48, 10, 6.90, 7.23, 8.48, 5.61, 5.98, 7.00]),
+                        3.0=>("^ < . ^ < v ^ < <", [251.36, 246.45, 10, 246.45, 242.14, 230.64, 241.67, 237.93, 233.38]));
+    local cells = [(row, col) for row in (3, 2, 1) for col in 1:3];
+    for (r, (policy, utilities)) in table
+        local mdp = GridMarkovDecisionProcess((1, 1), Set([(3, 3)]),
+                                                Array{Union{Nothing, Float64}, 2}([-1.0 -1.0 -1.0; -1.0 -1.0 -1.0; r -1.0 10.0]), gamma=0.99);
+        local U = value_iteration(mdp, epsilon=1e-8);
+        local pi = optimal_policy(mdp, U);
+        if (r == 3.0 && pi[(3, 1)] == left)    # Up and Left into the corner tie
+            pi[(3, 1)] = up;
+        end
+        @test join([arrows[pi[c]] for c in cells], " ") == policy;
+        @test [round(U[c], digits=2) for c in cells] == utilities;
+    end
 end
 
 # 17-Making-Complex-Decision/ex_11
@@ -225,6 +270,12 @@ end
     @test 0.98 < lo < 0.99;
     @test optimal_policy(make(lo - 1e-3), value_iteration(make(lo - 1e-3), epsilon=1e-8))["S"] == "Up";
     @test optimal_policy(make(hi + 1e-3), value_iteration(make(hi + 1e-3), epsilon=1e-8))["S"] == "Down";
+    # as in the community answer
+    @test isapprox(lo, 0.98440, atol=1e-5);
+    for (gamma, value_up) in ((0.9, 36.900), (0.98, 7.348), (0.99, -12.635))
+        local U = value_iteration(make(gamma), epsilon=1e-9);
+        @test isapprox(gamma * U["U1"], value_up, atol=1e-3) && isapprox(gamma * U["D1"], -value_up, atol=1e-3);
+    end
 end
 
 # 17-Making-Complex-Decision/ex_12
@@ -264,6 +315,12 @@ end
         end
         @test isapprox(total / n, U[start], atol=0.03);
     end
+    # as in the community answer: the utilities of the book (gamma = 1), in book coordinates
+    local book = world_4x3(-0.04, gamma=0.999999);
+    local U_book = value_iteration(book, epsilon=1e-7);
+    local expected = Dict((1, 1)=>0.705, (1, 2)=>0.762, (1, 3)=>0.812, (2, 1)=>0.655, (2, 3)=>0.868, (3, 1)=>0.611,
+                            (3, 2)=>0.660, (3, 3)=>0.918, (4, 1)=>0.388);
+    @test Dict((c, r)=>round(U_book[(r, c)], digits=3) for (r, c) in book.states if !((r, c) in book.terminal_states)) == expected;
 end
 
 # 17-Making-Complex-Decision/ex_15
@@ -352,6 +409,11 @@ end
     local c = [2 0; 0 1];
     @test pure_nash_equilibria(c, c) == [(1, 1), (2, 2)];
     @test dominant_strategy(c) === nothing && dominant_strategy(permutedims(c)) === nothing;
+    # as in the community answer: in the prisoner's dilemma (rows and columns: testify, refuse)
+    # testify is dominant for both players, and (testify, testify) is the only Nash equilibrium
+    local ali, bo = [-5 0; -10 -1], [-5 -10; 0 -1];
+    @test dominant_strategy(ali) == 1 && dominant_strategy(permutedims(bo)) == 1;
+    @test pure_nash_equilibria(ali, bo) == [(1, 1)];
 end
 
 # check that the mixed strategy of the row player guarantees the value against every column
@@ -371,7 +433,9 @@ end
     local names = ["R", "P", "S", "F", "W"];
     local payoff = [(b in beats[a]) ? 1 : ((a in beats[b]) ? -1 : 0) for a in names, b in names];
     @test payoff == -permutedims(payoff);
-    check_zero_sum(payoff);
+    local x = check_zero_sum(payoff);
+    # as in the community answer: 1/9 for rock, paper and scissors, 1/3 for fire and water
+    @test isapprox(x, [1 / 9, 1 / 9, 1 / 9, 1 / 3, 1 / 3], atol=1e-6);
 end
 
 # 17-Making-Complex-Decision/ex_20
@@ -379,6 +443,10 @@ end
     # three-finger Morra: the even player (rows) wins the total of the fingers when it is even
     local payoff = [iseven(i + j) ? i + j : -(i + j) for i in 1:3, j in 1:3];
     local x = check_zero_sum(payoff);
+    # as in the community answer: value 0, both players play [1/4: one; 1/2: two; 1/4: three]
+    @test payoff == [2 -3 4; -3 4 -5; 4 -5 6];
+    local value, x_row, y_col = solve_zero_sum_game(payoff);
+    @test isapprox(value, 0, atol=1e-7) && isapprox(x_row, [0.25, 0.5, 0.25]) && isapprox(y_col, [0.25, 0.5, 0.25]);
 end
 
 # 17-Making-Complex-Decision/ex_22
@@ -393,6 +461,8 @@ end
     end
     @test iterated_dominance(pol, fed) == ([3], [1]);
     @test equilibria == [(3, 1)];
+    # as in the community answer: (3, 3) is not Pareto optimal, the outcomes better for both are these
+    @test Set((fed[i, j], pol[i, j]) for i in 1:3 for j in 1:3 if (fed[i, j] > 3 && pol[i, j] > 3)) == Set([(9, 4), (5, 5), (6, 6), (4, 9)]);
 end
 
 # the values of the two-player line game on the squares 1..n: A starts on 1 and wins on n, B starts
@@ -428,4 +498,82 @@ end
     for n in 3:7
         @test line_game_values(n)[('A', 1, n)] == (iseven(n) ? 1 : -1);
     end
+    # as in the community answer: the final U_A / U_B of the nonterminal states for n = 4
+    local U = line_game_values(4);
+    local expected = Dict((1, 4)=>(1, -1), (2, 4)=>(1, 1), (3, 4)=>(1, 1), (1, 3)=>(-1, -1), (2, 3)=>(1, -1),
+                            (1, 2)=>(-1, -1), (3, 2)=>(1, -1));
+    @test Dict(s=>(U[('A', s...)], U[('B', s...)]) for s in keys(expected)) == expected;
+end
+
+# 17-Making-Complex-Decision/ex_4
+@testset "ch17_ex4" begin
+    local R = Dict('a'=>5, 'b'=>1, 'c'=>3);
+    U_max(seq) = maximum(R[c] for c in seq);
+    local first_seq, second_seq = "a" * repeat("b", 10), "a" * repeat("c", 10);
+    @test U_max(first_seq) == U_max(second_seq) == 5;                       # as in the community answer: indifferent
+    @test U_max(first_seq[2:end]) == 1 && U_max(second_seq[2:end]) == 3;    # as in the community answer: tails differ
+    # on augmented states (s, max so far), additive rewards m' - m telescope to the maximum
+    for seq in (first_seq, second_seq, "bcab", "cbb")
+        local m = R[seq[1]];
+        local total = m;
+        for c in seq[2:end]
+            local m_new = max(m, R[c]);
+            total, m = total + (m_new - m), m_new;
+        end
+        @test total == U_max(seq);    # as in the community answer
+    end
+end
+
+# 17-Making-Complex-Decision/ex_8
+@testset "ch17_ex8" begin
+    local mdp = aima.sequential_decision_environment;
+    bellman(U) = Dict(s => reward(mdp, s) + mdp.gamma * maximum(sum(p * U[t] for (p, t) in transition_model(mdp, s, a))
+                                                                    for a in aima.actions(mdp, s)) for s in mdp.states);
+    local rng = MersenneTwister(8);
+    for _ in 1:20
+        local U = Dict(s=>-3 + 6 * rand(rng) for s in mdp.states);
+        local V = Dict(s=>-3 + 6 * rand(rng) for s in mdp.states);
+        local BU, BV = bellman(U), bellman(V);
+        local dist = maximum(abs(U[s] - V[s]) for s in mdp.states);
+        @test maximum(abs(BU[s] - BV[s]) for s in mdp.states) <= mdp.gamma * dist + 1e-12;    # as in the community answer
+    end
+end
+
+# 17-Making-Complex-Decision/ex_21
+@testset "ch17_ex21" begin
+    refuse(X) = -1 / (1 - X);
+    testify(X) = -5 * X / (1 - X);
+    @test isapprox(refuse(0.2), -1.25) && isapprox(testify(0.2), -1.25);                       # as in the community answer
+    @test round(refuse(0.05), digits=3) == -1.053 && round(testify(0.05), digits=3) == -0.263;   # as in the community answer
+    # the same values by summing the discounted streams of payoffs
+    for X in (0.05, 0.2, 0.5)
+        @test isapprox(sum(X^t * -1 for t in 0:1999), refuse(X)) && isapprox(sum(X^t * -5 for t in 1:1999), testify(X));
+    end
+    # the X at which refusing and testifying are worth the same
+    local lo, hi = 0.01, 0.9;
+    while (hi - lo > 1e-12)
+        local mid = (lo + hi) / 2;
+        (sign(refuse(mid) - testify(mid)) == sign(refuse(lo) - testify(lo))) ? (lo = mid) : (hi = mid);
+    end
+    @test isapprox(lo, 0.2);    # as in the community answer
+end
+
+# 17-Making-Complex-Decision/ex_25
+@testset "ch17_ex25" begin
+    function expected(p, q)
+        local home = 2 * p + 0.22 * (2 * q + 1 * (0.9 - q) + 1 * 0.1);
+        local visitor = 2 * (0.78 - p) + 0.22 * (2 * (0.9 - q) + 1 * q + 1 * 0.1);
+        return home, visitor;
+    end
+    local rng = MersenneTwister(25);
+    for _ in 1:200
+        local p, q = 0.78 * rand(rng), 0.9 * rand(rng);
+        local home, visitor = expected(p, q);
+        @test isapprox(home, 2 * p + 0.22 * (1 + q));                    # as in the community answer
+        @test isapprox(visitor, 1.56 - 2 * p + 0.22 * (1.9 - q));        # as in the community answer
+        @test isapprox(home + visitor, 2.198);                           # as in the community answer
+        local pact = (1 + q > home) && (1.9 - q > visitor);
+        @test pact == (0.039 + 0.39 * q < p < 0.39 + 0.39 * q);          # as in the community answer
+    end
+    @test round(0.039 + 0.39 * 0.45, digits=2) == 0.21 && round(0.39 * 1.45, digits=2) == 0.57;    # as in the community answer
 end
