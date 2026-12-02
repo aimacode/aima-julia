@@ -45,6 +45,17 @@ end
     end
     @test all(distances[k + 1] < distances[k] for k in 1:19);
     @test distances[20] < 1e-6;
+    # as in the community answer: the filtered values, the fixed point and the forecasts
+    @test [round(v, digits=3) for v in rain[1:3]] == [0.818, 0.883, 0.895];
+    @test round(fixed, digits=4) == 0.8967 && isapprox(fixed, (-0.05 + sqrt(0.3049)) / 0.56);
+    local g, forecast = forward(umbrella_hmm, forward(umbrella_hmm, [0.5, 0.5], true), true), Float64[];
+    @test round(g[1], digits=4) == 0.8834;
+    for k in 1:20
+        g = g[1] .* umbrella_hmm.transition_model[1] .+ g[2] .* umbrella_hmm.transition_model[2];
+        push!(forecast, g[1]);
+    end
+    @test [round(forecast[k], digits=4) for k in 1:8] == [0.6533, 0.5613, 0.5245, 0.5098, 0.5039, 0.5016, 0.5006, 0.5003];
+    @test all(isapprox(forecast[k], 0.5 + 0.38336 * 0.4^k, atol=1e-5) for k in 1:20);
 end
 
 # P(X_k | e_1:t) for k = lo, ..., hi given the forward message before lo and the backward message after hi
@@ -91,6 +102,16 @@ end
         local evidence = Dict(string("Umbrella_", t) => e for (t, e) in enumerate(ev));
         @test isapprox(sum(l), aima.enumerate_all(network.variables, evidence, network));
     end
+    # as in the community answer: L(u1) = 0.55, L(u1, u2) = 0.3515
+    local likelihoods = Float64[];
+    for ev in ([true], [true, true])
+        local l = umbrella_hmm.prior;
+        for e in ev
+            l = sensor_distribution(umbrella_hmm, e) .* (l[1] .* umbrella_hmm.transition_model[1] .+ l[2] .* umbrella_hmm.transition_model[2]);
+        end
+        push!(likelihoods, sum(l));
+    end
+    @test isapprox(likelihoods, [0.55, 0.3515]);
 end
 
 # 15-Probabilistic-Reasoning-Over-Time/ex_14
@@ -103,6 +124,16 @@ end
         @test isapprox(last(variances), fixed, atol=1e-9);
         @test isapprox(fixed^2 + sx * fixed - sx * sz, 0.0, atol=1e-12);
         @test isapprox((fixed + sx) * sz / (fixed + sx + sz), fixed);
+    end
+    # as in the community answer: sigma_t^2 from sigma_0^2 = 1 at t = 1, 2, 3, 5, 10, and the limit
+    local table = Dict((1, 1)=>[0.667, 0.625, 0.619, 0.618, 0.618, 0.618], (4, 1)=>[0.833, 0.829, 0.828, 0.828, 0.828, 0.828],
+                        (1, 4)=>[1.333, 1.474, 1.528, 1.557, 1.562, 1.562], (0.01, 1)=>[0.502, 0.339, 0.259, 0.181, 0.120, 0.095],
+                        (1, 0.01)=>[0.00995, 0.00990, 0.00990, 0.00990, 0.00990, 0.00990]);
+    for ((sx, sz), row) in table
+        local out = [cov[1, 1] for (mean, cov) in kalman_filter(KalmanFilter(1, 1, sx, sz), 0, 1.0, zeros(10))];
+        local fixed = (-sx + sqrt(sx^2 + 4 * sx * sz)) / 2;
+        local digits = (sz < 0.1) ? 5 : 3;
+        @test [round(v, digits=digits) for v in (out[1], out[2], out[3], out[5], out[10], fixed)] == row;
     end
 end
 
@@ -137,14 +168,25 @@ function check_sleep(prior, stay, become)
     end
 end
 
+# the matrices of the HMM with one observation of the four symbols (red, class) = TT, TF, FT, FF
+# and the states (enough sleep, not enough)
+sleep_matrices(stay, become) = ([stay 1 - stay; become 1 - become],
+                                [(r ? pr : 1 - pr) * (c ? pc : 1 - pc) for (pr, pc) in ((0.2, 0.1), (0.7, 0.3)), (r, c) in ((true, true), (true, false), (false, true), (false, false))]);
+
 # 15-Probabilistic-Reasoning-Over-Time/ex_15
 @testset "ch15_ex15" begin
     check_sleep(0.7, 0.8, 0.3);
+    # as in the community answer
+    local A, B = sleep_matrices(0.8, 0.3);
+    @test isapprox(A, [0.8 0.2; 0.3 0.7]) && isapprox(B, [0.02 0.18 0.08 0.72; 0.21 0.49 0.09 0.21]);
 end
 
 # 15-Probabilistic-Reasoning-Over-Time/ex_16
 @testset "ch15_ex16" begin
     check_sleep(0.6, 0.8, 0.2);
+    # as in the community answer
+    local A, B = sleep_matrices(0.8, 0.2);
+    @test isapprox(A, [0.8 0.2; 0.2 0.8]) && isapprox(B, [0.02 0.18 0.08 0.72; 0.21 0.49 0.09 0.21]);
 end
 
 # 15-Probabilistic-Reasoning-Over-Time/ex_17
@@ -166,6 +208,9 @@ end
     @test isapprox(smoothed[3], filtered[3]);
     # the later signs of too little sleep lower the earlier estimates
     @test smoothed[1] < filtered[1] && smoothed[2] < filtered[2];
+    # as in the community answer
+    @test isapprox(filtered, [0.8643, 0.5010, 0.1045], atol=1e-4);
+    @test isapprox(smoothed, [0.7277, 0.2757, 0.1045], atol=1e-4);
 end
 
 # 15-Probabilistic-Reasoning-Over-Time/ex_18
@@ -178,6 +223,9 @@ end
     local fixed = filtering_fixed_point(0.8, 0.3, 0.2 * 0.1, 0.7 * 0.3);
     @test isapprox(filtered[12], fixed, atol=1e-6);
     @test fixed > 0;
+    # as in the community answer: the filtered values from P(es_0) = 0.7, and the fixed point
+    @test [round(v, digits=4) for v in filtered[1:4]] == [0.1503, 0.0541, 0.0442, 0.0433];
+    @test round(fixed, digits=4) == 0.0432 && isapprox(fixed, (0.143 - sqrt(0.018169)) / 0.19);
 end
 
 # The matrix form of an HMM with any number of states and evidence symbols:
@@ -242,6 +290,9 @@ end
     @test path_probability(A, B, prior, observations, flawed) == 0;
     local best = viterbi_path(A, B, prior, observations);
     @test best == [2, 2] && isapprox(path_probability(A, B, prior, observations, best), 0.4);
+    # as in the community answer
+    local smoothed = hmm_smoothing(A, B, prior, observations);
+    @test isapprox(smoothed[1], [0, 0.4, 0.6, 0, 0]) && isapprox(smoothed[2], [0, 0.4, 0, 0.3, 0.3]);
 end
 
 # a small maze for the localization of maze_hmm(), '#' walls and '.' free cells
@@ -275,6 +326,10 @@ end
     for epsilon in (0.01, 0.001)
         @test argmax(filtered(maze_hmm(small_maze, epsilon), observations)[end]) == argmax(exact);
     end
+    # as in the community answer: P((3, 4) | e) for epsilon = 0.2, 0.1, 0.01, 0.001
+    local noisy = [filtered(maze_hmm(small_maze, epsilon), observations)[end][findfirst(==((3, 4)), exact_hmm.states)]
+                    for epsilon in (0.2, 0.1, 0.01, 0.001)];
+    @test isapprox(noisy, [0.7207, 0.8569, 0.9851, 0.9985], atol=1e-4);
 end
 
 # The states (x, y, heading) of a robot on an n x m grid: it keeps its heading with probability
@@ -365,6 +420,7 @@ end
     @test isapprox(p1[true], p2[true]) && isapprox(p1[true], enumeration_ask("Rain_3", e, network)[true]);
     # on a chain both orders keep the factors at two variables
     @test size1 == size2 == 2;
+    @test isapprox(p1[true], 0.8945, atol=1e-4);    # as in the community answer
 end
 
 # A maze for exercises 7-9, of the kind of Figure 15.7.
