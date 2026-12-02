@@ -748,19 +748,13 @@ function graphplan(gpp::GraphPlanProblem, goals::Tuple)
     return nothing;
 end
 
+# the goal of Fig. 11.10: the ball is returned and at least one player covers the net
 function doubles_tennis_pddl_goal_test(kb::FirstOrderLogicKnowledgeBase)
-    return all((function(ans)
-                    if (typeof(ans) <: Bool)
-                        return ans;
-                    else
-                        if (length(ans) == 0)   #length of Tuple
-                            return false;
-                        else
-                            return true;
-                        end
-                    end
-                end),
-                collect(ask(kb, q) for q in map(expr, ["Returned(Ball)", "At(a, RightNet)", "At(a, LeftNet)"])));
+    local holds = (function(q)
+                        local ans = ask(kb, expr(q));
+                        return (typeof(ans) <: Bool) ? ans : (length(ans) != 0);
+                    end);
+    return holds("Returned(Ball)") && (holds("At(a, RightNet)") || holds("At(a, LeftNet)"));
 end
 
 """

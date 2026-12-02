@@ -476,3 +476,18 @@ let go = AngelicHighLevelAction(expr("Go(Home, SFO)"), (Array{Expression, 1}([ex
                                 ["At(SFO)", "~At(Home)"], ["At(SFO)", "~At(Home)"])
     @test angelic_search(AngelicPlanningProblem(map(expr, ["At(SFO)"]), [expr("At(SFO)")]), Dict(), [go]) == [];
 end
+
+# [Figure 11.10] doubles tennis: the goal is a returned ball with a player at either net, so with B
+# at the right net the plan of the book is A going to the right baseline and hitting the ball; a
+# goal that already holds needs the empty plan, and without Hit no plan returns the ball
+let tennis = doubles_tennis_pddl(), goals = map(expr, ["Returned(Ball)", "At(B, RightNet)"])
+    @test goal_test(PDDL(vcat(tennis.kb.clauses, [expr("Returned(Ball)")]), tennis.actions, tennis.goal_test));
+    local problem = PDDL(tennis.kb.clauses, tennis.actions, tennis.goal_test, goals=goals);
+    @test solution(astar_search(ForwardPlan(problem), h=ignore_delete_lists_heuristic)) ==
+            [expr("Go(A, LeftBaseLine, RightBaseLine)"), expr("Hit(A, RightBaseLine, Ball)")];
+    local solved = PDDL(vcat(tennis.kb.clauses, goals), tennis.actions, tennis.goal_test, goals=goals);
+    @test goal_test(solved) && solution(astar_search(ForwardPlan(solved), h=ignore_delete_lists_heuristic)) == [];
+    local without_hit = PDDL(tennis.kb.clauses, [a for a in tennis.actions if a.name != "Hit"], tennis.goal_test, goals=goals);
+    @test astar_search(ForwardPlan(without_hit), h=ignore_delete_lists_heuristic) === nothing;
+    @test partial_order_planner(without_hit) === nothing;
+end
