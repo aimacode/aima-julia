@@ -81,13 +81,16 @@ end
     local bell = [1, 1, 2, 5];
     local number(n, r) = sum(binomial(r, k) * n^(r - k) * bell[k + 1] for k in 0:(r - 1));
     @test number(5, 2) == 35 && number(5, 3) == 230;
-    # the library generates a ternary literal for each assignment of the 2 new variables, 335 of them,
-    # which are 230 up to the renaming of the new variables
+    # one ternary literal for each renaming of the new variables
     local ternary = new_literals(FOILKnowledgeBase([expr("R(A, B, C)")]), (expr("Q(a, b, c, d, e)"), Expression[]));
-    local up_to_renaming(l) = (names = String[]; Tuple((a.operator in old) ? a.operator :
-                                                        string(something(findfirst(==(a.operator), names), (push!(names, a.operator); length(names))))
-                                                        for a in l.arguments));
-    @test length(ternary) == 7^3 - 2^3 && length(Set(up_to_renaming(l) for l in ternary)) == number(5, 3);
+    local up_to_renaming = function(l)
+        local names = String[];
+        for a in l.arguments
+            (a.operator in old || a.operator in names) || push!(names, a.operator);
+        end
+        return Tuple((a.operator in old) ? a.operator : string(findfirst(==(a.operator), names)) for a in l.arguments);
+    end
+    @test length(ternary) == number(5, 3) && length(Set(up_to_renaming(l) for l in ternary)) == number(5, 3);
 end
 
 # the facts derived by the definite clauses (head, body) from the given facts, up to the fixpoint
@@ -177,9 +180,14 @@ end
         local extended = Tuple(vcat([extend_example(fkb, copy(e), expr("Parent(x, z)")) for e in E]...) for E in (grand, negative));
         @test isapprox(foil_gain(fkb, expr("Parent(z, y)"), extended), 8 * log2(6));
         @test isapprox(foil_gain(fkb, expr("Parent(z, w)"), extended), 16 * (log2(6) - 1));
-        # the tie of the second clause is broken in the order of the candidates, which in the library
-        # depends on the names of the new variables (Python finds Ancestor(x, z), Ancestor(z, w),
-        # Ancestor(u, y)); whatever the order, the clauses derive exactly the ancestors
+        # the tie of the second clause is broken in the order in which new_literals() generates the
+        # candidates: the clause is Ancestor(x, y) <= Ancestor(x, z) & Ancestor(z, w) & Ancestor(u, y)
+        local names = Dict("x"=>"x", "y"=>"y");
+        for l in clauses[2][2], a in l.arguments
+            haskey(names, a.operator) || (names[a.operator] = string("zwu"[length(names) - 1]));
+        end
+        @test [string(l.operator, "(", join([names[a.operator] for a in l.arguments], ", "), ")") for l in clauses[2][2]] ==
+                ["Ancestor(x, z)", "Ancestor(z, w)", "Ancestor(u, y)"];
         local model = least_model(facts, clauses);
         @test all(expr("Ancestor($a, $b)") in model for (a, b) in ancestors);
         @test !any(expr("Ancestor($a, $b)") in model for a in people for b in people if !((a, b) in ancestors));
