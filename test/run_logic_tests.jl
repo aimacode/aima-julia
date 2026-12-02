@@ -24,7 +24,12 @@ z = Expression("z");
 
 @test show(expr("P & Q | ~R(x, F(x))")) == "((P & Q) | ~(R(x, F(x))))";
 
-@test show(expr("P & Q ==> R & S")) == "(((P & Q) ==> R) & S)";
+# & binds tighter than ==>, as in aima-python
+@test show(expr("P & Q ==> R & S")) == "((P & Q) ==> (R & S))";
+
+@test show(expr("A | B & C")) == "(A | (B & C))" && show(expr("a + b * c - d")) == "((a + (b * c)) - d)";
+
+@test show(expr("x ^ 3 + 2 * x")) == "((x ^ 3) + (2 * x))";
 
 @test tt_entails(expr("P & Q"), expr("Q")) == true;
 
