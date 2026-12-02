@@ -19,7 +19,7 @@ ln -s ../aima-data test/aima-data
 julia --project -e 'using Pkg; Pkg.test()'
 ```
 
-### Notebooks
+## Notebooks
 
 The Jupyter (IJulia) notebooks [`kl.ipynb`](kl.ipynb), [`nlp_apps.ipynb`](nlp_apps.ipynb), [`planning.ipynb`](planning.ipynb), [`probability.ipynb`](probability.ipynb) and [`text.ipynb`](text.ipynb) explain and demonstrate the code; each starts with `include("src/aima.jl")` and runs from the root of the repository.
 
@@ -309,7 +309,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Authors
 
-In order of the lines they wrote in the current files: [Mikhail Jin](https://github.com/mikhail-j), [Donato Meoli](https://github.com/dmeoli); see also [all the contributors](https://github.com/aimacode/aima-julia/graphs/contributors).
+In order of the lines they wrote in the current files: [Donato Meoli](https://github.com/dmeoli), [Mikhail Jin](https://github.com/mikhail-j), [Utkarsh Patil](https://github.com/utkarsh23); see also [all the contributors](https://github.com/aimacode/aima-julia/graphs/contributors).
 
 ## Other aimacode projects
 
