@@ -1,4 +1,4 @@
-# aima-julia [![tests](https://github.com/aimacode/aima-julia/actions/workflows/tests.yml/badge.svg)](https://github.com/aimacode/aima-julia/actions/workflows/tests.yml) [![license](https://img.shields.io/github/license/aimacode/aima-julia)](LICENSE)
+# aima-julia [![tests](https://github.com/aimacode/aima-julia/actions/workflows/tests.yml/badge.svg)](https://github.com/aimacode/aima-julia/actions/workflows/tests.yml) [![license](https://img.shields.io/github/license/aimacode/aima-julia)](LICENSE) [![Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/aimacode/aima-julia/master)
 
 Julia code for the book *[Artificial Intelligence: A Modern Approach](https://aima.cs.berkeley.edu)*.
 
@@ -21,7 +21,7 @@ julia --project -e 'using Pkg; Pkg.test()'
 
 ## Notebooks
 
-The Jupyter (IJulia) notebooks [`kl.ipynb`](kl.ipynb), [`nlp_apps.ipynb`](nlp_apps.ipynb), [`planning.ipynb`](planning.ipynb), [`probability.ipynb`](probability.ipynb) and [`text.ipynb`](text.ipynb) explain and demonstrate the code; each starts with `include("src/aima.jl")` and runs from the root of the repository.
+The Jupyter (IJulia) notebooks [`kl.ipynb`](kl.ipynb), [`nlp_apps.ipynb`](nlp_apps.ipynb), [`planning.ipynb`](planning.ipynb), [`probability.ipynb`](probability.ipynb) and [`text.ipynb`](text.ipynb) explain and demonstrate the code; each starts with `include("src/aima.jl")` and runs from the root of the repository, also online on [Binder](https://mybinder.org/v2/gh/aimacode/aima-julia/master).
 
 ## Index of algorithms
 
