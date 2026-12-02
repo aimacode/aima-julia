@@ -37,11 +37,17 @@ end
 # 14-Probabilistic-Reasoning/ex_1
 @testset "ch14_ex1" begin
     @test check_coins([0.2, 0.6, 0.8]) == "b";
+    # as in the community answer
+    local posterior = enumeration_ask("Coin", Dict("X1"=>"heads", "X2"=>"heads", "X3"=>"tails"), coin_network([0.2, 0.6, 0.8]));
+    @test [round(posterior[c], digits=3) for c in ["a", "b", "c"]] == [0.105, 0.474, 0.421];
 end
 
 # 14-Probabilistic-Reasoning/ex_2
 @testset "ch14_ex2" begin
     @test check_coins([0.3, 0.6, 0.75]) == "b";
+    # as in the community answer
+    local posterior = enumeration_ask("Coin", Dict("X1"=>"heads", "X2"=>"heads", "X3"=>"tails"), coin_network([0.3, 0.6, 0.75]));
+    @test [round(posterior[c], digits=3) for c in ["a", "b", "c"]] == [0.181, 0.414, 0.405];
 end
 
 # 14-Probabilistic-Reasoning/ex_3
@@ -85,6 +91,7 @@ end
         # the number of parameters, one per row of a boolean CPT, does not decrease
         local parameters(bn) = sum(length(node.cpt) for node in bn.nodes);
         @test parameters(reversed) >= parameters(original);
+        @test (parameters(original), parameters(reversed)) == (15, 27);    # as in the community answer
     end
 end
 
@@ -94,6 +101,12 @@ end
     @test isapprox(enumeration_ask("Burglary", Dict("Earthquake"=>true), bn)[true], enumeration_ask("Burglary", Dict(), bn)[true]);
     @test !isapprox(enumeration_ask("Burglary", Dict("Alarm"=>true, "Earthquake"=>true), bn)[true],
                     enumeration_ask("Burglary", Dict("Alarm"=>true), bn)[true]);
+    # as in the community answer
+    local alarm = enumeration_ask("Burglary", Dict("Alarm"=>true), bn)[true];
+    local quake = enumeration_ask("Earthquake", Dict("Alarm"=>true), bn)[true];
+    local both = enumeration_ask("Burglary", Dict("Alarm"=>true, "Earthquake"=>true), bn)[true];
+    @test (round(alarm, digits=4), round(quake, digits=4), round(both, digits=4)) == (0.3736, 0.2310, 0.0033);
+    @test round(joint_probability(bn, Dict("Alarm"=>true, "Burglary"=>true, "Earthquake"=>true)) / joint_probability(bn, Dict("Alarm"=>true)), digits=5) == 0.00076;
 end
 
 # 14-Probabilistic-Reasoning/ex_6
@@ -123,6 +136,8 @@ end
     # the equilibrium q = 1/2 is the only fixed point of the map
     @test isapprox(next_q(0.5, 0.05), 0.5);
     @test all(!isapprox(next_q(q, 0.05), q) for q in (0.1, 0.3, 0.7));
+    # as in the community answer
+    @test [round(enumeration_ask("GChild", Dict(), handedness(q, 0.9, 0.05))[true], digits=2) for q in (0.1, 0.5, 0.8)] == [0.14, 0.5, 0.77];
 end
 
 # 14-Probabilistic-Reasoning/ex_10
@@ -184,6 +199,17 @@ end
     local high = p_high * (1 - p_faulty_gauge["high"]) * x;
     local normal = (1 - p_high) * (1 - p_faulty_gauge["normal"]) * (1 - x);
     @test isapprox(by_enumeration, high / (high + normal));
+    # the network of the community answer, with P(faulty gauge) 0.3 at a high temperature: the
+    # posterior does not depend on y, the probability of a correct reading of a faulty gauge, as in
+    # the community answer
+    local answer_net(y) = BayesianNetwork([("High", "", 0.05), ("FaultyGauge", "High", Dict(true=>0.3, false=>0.01)),
+                                            ("GaugeHigh", "High FaultyGauge", Dict((true, false)=>x, (true, true)=>y, (false, false)=>1 - x, (false, true)=>1 - y)),
+                                            ("FaultyAlarm", "", 0.02),
+                                            ("Alarm", "GaugeHigh FaultyAlarm", Dict((true, false)=>1.0, (true, true)=>0.0, (false, false)=>0.0, (false, true)=>0.0))]);
+    local evidence = Dict("Alarm"=>true, "FaultyAlarm"=>false, "FaultyGauge"=>false);
+    local expected = 0.05 * 0.7 * x / (0.05 * 0.7 * x + 0.95 * 0.99 * (1 - x));
+    @test isapprox(enumeration_ask("High", evidence, answer_net(0.4))[true], expected);
+    @test isapprox(enumeration_ask("High", evidence, answer_net(0.9))[true], expected);
 end
 
 # the telescope network (ii): N -> M1 <- F1 and N -> M2 <- F2
@@ -220,6 +246,17 @@ end
     @test joint_probability(bn, merge(observations, Dict("N"=>3))) == 0;
     @test joint_probability(bn, merge(observations, Dict("N"=>2))) > 0;
     @test isapprox(enumeration_ask("N", observations, bn)[2], 1.0);
+    # as in the community answer: the table of P(M1 | N), with e/2 for each direction of error
+    local f5 = 0.05;
+    local table = Dict(1=>[f5 + e / 2 * (1 - f5), (1 - e) * (1 - f5), e / 2 * (1 - f5), 0, 0],
+                        2=>[f5, e / 2 * (1 - f5), (1 - e) * (1 - f5), e / 2 * (1 - f5), 0],
+                        3=>[f5, 0, e / 2 * (1 - f5), (1 - e) * (1 - f5), e / 2 * (1 - f5)]);
+    for (n, row) in table, (m, value) in zip(0:4, row)
+        @test isapprox(f5 * telescope_m(n, true, e)[m] + (1 - f5) * telescope_m(n, false, e)[m], value, atol=1e-12);
+    end
+    # as in the community answer: the numbers of stars compatible with M1 = 1 and M2 = 3
+    possible(n, m) = abs(m - n) <= 1 || ((n <= 3) ? (m == 0) : (m <= n - 3));
+    @test [n for n in 0:10 if (possible(n, 1) && possible(n, 3))] == [2, 4, 6, 7, 8, 9, 10];
 end
 
 # 14-Probabilistic-Reasoning/ex_15
@@ -231,6 +268,9 @@ end
     @test all(isapprox(by_enumeration[n], by_elimination[n]) for n in 1:3);
     @test isapprox(sum(by_enumeration[n] for n in 1:3), 1.0);
     @test argmax(n -> by_enumeration[n], 1:3) == 2;
+    # as in the community answer: <(e/2)^2, (1 - e)^2, (e/2)^2> normalized, with e = 0.1
+    @test isapprox(by_enumeration[2], 0.81 / (0.81 + 2 * 0.0025));
+    @test [round(by_enumeration[n], digits=4) for n in 1:3] == [0.0031, 0.9939, 0.0031];
 end
 
 # the politics network: BrokeElectionLaw, Indicted, PoliticallyMotivatedProsecutor, FoundGuilty, Jailed
@@ -256,12 +296,18 @@ end
 # 14-Probabilistic-Reasoning/ex_16
 @testset "ch14_ex16" begin
     @test isapprox(check_politics(true, true, false, true, true), 0.9 * 0.9 * 0.5 * 0.8 * 0.9);
+    # as in the community answer
+    @test isapprox(joint_probability(politics, Dict("B"=>true, "I"=>true, "M"=>false, "G"=>true, "J"=>true)), 0.2916);
+    @test isapprox(enumeration_ask("J", Dict("B"=>true, "I"=>true, "M"=>true), politics)[true], 0.81);
 end
 
 # 14-Probabilistic-Reasoning/ex_17
 @testset "ch14_ex17" begin
     # nobody is jailed without being found guilty
     @test check_politics(true, true, true, false, true) == 0;
+    # as in the community answer: 0 and 0.81, and G independent of B and M given ~I
+    @test isapprox(enumeration_ask("J", Dict("B"=>true, "I"=>true, "M"=>true), politics)[true], 0.81);
+    @test all(enumeration_ask("G", Dict("B"=>b, "I"=>false, "M"=>m), politics)[true] == 0 for b in (true, false) for m in (true, false));
 end
 
 # a network that counts the domain lookups made by the inference algorithms
@@ -281,6 +327,7 @@ aima.variable_values(c::CountingNetwork, v::String) = (c.lookups[] += 1; variabl
     local e = Dict("JohnCalls"=>true, "MaryCalls"=>true);
     @test isapprox(elimination_ask("Burglary", e, aima.burglary_network)[true], enumeration_ask("Burglary", e, aima.burglary_network)[true]);
     @test isapprox(elimination_ask("Burglary", e, aima.burglary_network)[true], 0.2842, atol=1e-4);
+    @test round(elimination_ask("Burglary", e, aima.burglary_network)[true], digits=3) == 0.284;    # as in the community answer
     # on the chain X1 -> ... -> Xn, P(X1 | Xn = true) costs exponentially many lookups by enumeration
     # and linearly many by elimination
     local chain(n) = BayesianNetwork(vcat([("X1", "", 0.5)], [(string("X", i), string("X", i - 1), Dict(true=>0.7, false=>0.2)) for i in 2:n]));
@@ -319,6 +366,15 @@ end
         local sentence = join(("(" * join(((sign ? s : "~" * s) for (s, sign) in clause), " | ") * ")" for clause in clauses), " & ");
         @test (p_sat > 0) == (dpll_satisfiable(expr(sentence)) !== false);
     end
+    # as in the community answer: (X1 | X2 | ~X3) & (~X1 | X2 | X3) has 12 models over X0, ..., X3
+    local clauses = [[("X1", true), ("X2", true), ("X3", false)], [("X1", false), ("X2", true), ("X3", true)]];
+    local specs = Any[(s, "", 0.5) for s in ["X0", "X1", "X2", "X3"]];
+    for (k, clause) in enumerate(clauses)
+        push!(specs, (string("Clause", k), join(first.(clause), " "),
+                        Dict(v => (any(x == sign for (x, (_, sign)) in zip(v, clause)) ? 1.0 : 0.0) for v in all_booleans(3))));
+    end
+    push!(specs, ("All", "Clause1 Clause2", Dict(v => (all(v) ? 1.0 : 0.0) for v in all_booleans(2))));
+    @test isapprox(joint_probability(BayesianNetwork(specs), Dict("All"=>true)), 12 / 16);
 end
 
 # 14-Probabilistic-Reasoning/ex_20
@@ -347,6 +403,23 @@ end
         local draws = [sampler() for _ in 1:N];
         @test all(abs(count(isequal(o), draws) / N - q) < 0.01 for (o, q) in zip(outcomes, p));
     end
+    # the table of the community answer, for the probabilities 0.1, 0.4, 0.2, 0.3 (with the
+    # indices from 1)
+    function alias_table(p)
+        local k = length(p);
+        local scaled = p .* k;
+        local prob, alias = ones(k), collect(1:k);
+        local small, large = [i for i in 1:k if (scaled[i] < 1)], [i for i in 1:k if (scaled[i] >= 1)];
+        while (!isempty(small) && !isempty(large))
+            local s, l = pop!(small), pop!(large);
+            prob[s], alias[s] = scaled[s], l;
+            scaled[l] = scaled[l] - (1 - scaled[s]);
+            push!((scaled[l] < 1) ? small : large, l);
+        end
+        return prob, alias;
+    end
+    local answer_prob, answer_alias = alias_table([0.1, 0.4, 0.2, 0.3]);
+    @test all(isapprox.(answer_prob, [0.4, 1.0, 0.8, 0.4])) && answer_alias == [4, 2, 4, 2];    # as in the community answer
 end
 
 # 14-Probabilistic-Reasoning/ex_21
@@ -373,6 +446,10 @@ end
     local p_cloudy_rain = joint_probability(bn, merge(e, Dict("Cloudy"=>true, "Rain"=>true))) / joint_probability(bn, e);
     @test isapprox(stationary[1], p_cloudy_rain);
     @test abs(gibbs_ask("Rain", e, bn, 5000, rng=MersenneTwister(21))[true] - p_rain) < 0.05;
+    # as in the community answer
+    @test isapprox(Q, [0.6296 0.0926 0.2778 0; 0.4074 0.1164 0 0.4762; 0.2222 0 0.3856 0.3922; 0 0.0238 0.1078 0.8683], atol=1e-4);
+    @test isapprox(stationary, [0.1424, 0.0324, 0.1780, 0.6472], atol=1e-4);
+    @test round(p_rain, digits=4) == 0.3204;
 end
 
 # 14-Probabilistic-Reasoning/ex_24
@@ -392,4 +469,32 @@ end
     @test exact["lose"] > exact["win"];
     local estimate = gibbs_ask("BC", e, bn, 20000, rng=MersenneTwister(24));
     @test all(abs(estimate[o] - exact[o]) < 0.03 for o in outcomes);
+    # as in the community answer: its table of P(win | d), with P(loss | d) = P(win | -d)
+    local win = Dict(-3=>0.05, -2=>0.1, -1=>0.2, 0=>0.35, 1=>0.5, 2=>0.7, 3=>0.85);
+    local answer_game(t1, t2) = (string(t1, t2), [t1, t2], outcomes,
+                                Dict((a, b) => [win[a - b], 1 - win[a - b] - win[b - a], win[b - a]] for a in qualities for b in qualities));
+    local answer_net = DiscreteBayesianNetwork([team("A"), team("B"), team("C"), answer_game("A", "B"), answer_game("A", "C"), answer_game("B", "C")]);
+    local answer_exact = enumeration_ask("BC", e, answer_net);
+    @test [round(answer_exact[o], digits=3) for o in outcomes] == [0.290, 0.251, 0.460];
+    @test [round(sum(q * enumeration_ask(t, e, answer_net)[q] for q in qualities), digits=2) for t in ("A", "B", "C")] == [1.94, 1.02, 1.61];
+end
+
+# 14-Probabilistic-Reasoning/ex_9
+@testset "ch14_ex9" begin
+    local starts = Dict((i, g, sm) => 0.0 for i in (true, false) for g in (true, false) for sm in (true, false));
+    starts[(true, true, true)], starts[(true, true, false)] = 0.99, 0.10;
+    local net = BayesianNetwork([("IcyWeather", "", 0.05), ("Gas", "", 0.95),
+                                ("Battery", "IcyWeather", Dict(true=>0.80, false=>0.95)),
+                                ("StarterMotor", "IcyWeather", Dict(true=>0.90, false=>0.98)),
+                                ("Radio", "Battery", Dict(true=>0.95, false=>0.0)), ("Ignition", "Battery", Dict(true=>0.97, false=>0.0)),
+                                ("Starts", "Ignition Gas StarterMotor", starts), ("Moves", "Starts", Dict(true=>0.90, false=>0.0))]);
+    @test length(net.variables) == 8 && 2^8 - 1 == 255;    # as in the community answer
+    @test sum(2^length(variable_node(net, v).parents) for v in net.variables) == 20;    # as in the community answer
+    # Starts is a noisy-AND with r = 0.99, q_Ignition = q_Gas = 0 and q_StarterMotor = 0.1 / 0.99
+    local r, q = 0.99, Dict("Ignition"=>0.0, "Gas"=>0.0, "StarterMotor"=>0.1 / 0.99);
+    local node = variable_node(net, "Starts");
+    for values in all_booleans(3)
+        local noisy_and = r * prod((q[p] for (p, v) in zip(node.parents, values) if !v), init=1.0);
+        @test isapprox(probability(node, true, Dict(zip(node.parents, values))), noisy_and, atol=1e-12);
+    end
 end
