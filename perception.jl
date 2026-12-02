@@ -29,17 +29,22 @@ end
 """
     convolve2d(image, kernel)
 
-Return the 2D convolution of the image with the kernel, of the size of the image and centred as
-the full convolution (scipy.signal.convolve2d with mode "same"), the image padded with zeros.
+Return the 2D convolution of the image with the kernel of equation (21.8) along both dimensions,
+i.e., z_{i,j} = sum_{a,b} k_{a,b} x_{a+i-(m1+1)/2, b+j-(m2+1)/2} for a kernel of m1 rows and m2
+columns, with the conventions of conv1D: the kernel is not flipped, the image is padded with
+zeros, the result has the size of the image, and the extra element of an even side of the kernel
+lies below and to the right.
 """
 function convolve2d(image::AbstractMatrix, kernel::AbstractMatrix)
     local (n1, n2), (m1, m2) = size(image), size(kernel);
-    local full = zeros(n1 + m1 - 1, n2 + m2 - 1);
+    local r, c = div(m1 + 1, 2), div(m2 + 1, 2);
+    local result = zeros(n1, n2);
     for j in 1:n2, i in 1:n1, b in 1:m2, a in 1:m1
-        full[i + a - 1, j + b - 1] += image[i, j] * kernel[a, b];
+        if 1 <= a + i - r <= n1 && 1 <= b + j - c <= n2
+            result[i, j] += kernel[a, b] * image[a + i - r, b + j - c];
+        end
     end
-    local r, c = div(m1 - 1, 2), div(m2 - 1, 2);
-    return full[(r + 1):(r + n1), (c + 1):(c + n2)];
+    return result;
 end
 
 # the convolution of the image padded by replicating its border pixels, so that the frame of the
