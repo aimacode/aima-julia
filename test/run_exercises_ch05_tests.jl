@@ -6,44 +6,59 @@ using aima;
 
 # Exercises of chapter 5 (Adversarial Search), by the ids of aima-exercises
 
-# a pursuit-evasion game on a small graph: the pursuer P (MAX) and the evader E move in turn
-# along an edge; the state is "<P node>,<E node>,<depth>" and the game ends at the capture,
-# which is worth more to P the sooner it happens, or at the depth bound, which is worth 0
+# The pursuit-evasion game of the figure: the map is the path a-b-c-d, with e and f attached to d;
+# the pursuer P and the evader E move in turn along an edge, the state being "<player to move>,<P
+# node>,<E node>,<time>", and P gets minus the time taken to meet, or -100 if E is still free after
+# 'bound' moves.
 struct PursuitEvasionGame <: AbstractGame
     initial::String
-    graph::Dict{String, Vector{String}}
     bound::Int64
 end
 
-pursuit_split(state::String) = (s = split(state, ","); (String(s[1]), String(s[2]), parse(Int64, s[3])));
-aima.to_move(game::PursuitEvasionGame, state::String) = iseven(pursuit_split(state)[3]) ? "P" : "E";
-aima.terminal_test(game::PursuitEvasionGame, state::String) =
-    (((p, e, d) = pursuit_split(state)); p == e || d == game.bound);
+const pursuit_map = Dict("a"=>["b"], "b"=>["a", "c"], "c"=>["b", "d"], "d"=>["c", "e", "f"], "e"=>["d"], "f"=>["d"]);
+
+PursuitEvasionGame(pursuer::String, evader::String, bound::Int64) = PursuitEvasionGame(string("P,", pursuer, ",", evader, ",0"), bound);
+pursuit_split(state::String) = (s = split(state, ","); (String(s[1]), String(s[2]), String(s[3]), parse(Int64, s[4])));
+aima.to_move(game::PursuitEvasionGame, state::String) = pursuit_split(state)[1];
+aima.terminal_test(game::PursuitEvasionGame, state::String) = (((w, p, e, t) = pursuit_split(state)); p == e || t >= game.bound);
 function aima.actions(game::PursuitEvasionGame, state::String)
-    local p, e, d = pursuit_split(state);
-    return sort(game.graph[iseven(d) ? p : e]);
+    local w, p, e, t = pursuit_split(state);
+    return sort(pursuit_map[(w == "P") ? p : e]);
 end
 function aima.result(game::PursuitEvasionGame, state::String, move::String)
-    local p, e, d = pursuit_split(state);
-    return iseven(d) ? string(move, ",", e, ",", d + 1) : string(p, ",", move, ",", d + 1);
+    local w, p, e, t = pursuit_split(state);
+    return (w == "P") ? string("E,", move, ",", e, ",", t + 1) : string("P,", p, ",", move, ",", t + 1);
 end
 function aima.utility(game::PursuitEvasionGame, state::String, player::String)
-    local p, e, d = pursuit_split(state);
-    local value = (p == e) ? Float64(game.bound - d + 1) : 0.0;
+    local w, p, e, t = pursuit_split(state);
+    local value = (p == e) ? -Float64(t) : -100.0;
     return (player == "P") ? value : -value;
+end
+
+# the plain recursive minimax value of a state for 'player'
+function minimax_value(game, state, player)
+    aima.terminal_test(game, state) && return aima.utility(game, state, player);
+    local values = [minimax_value(game, aima.result(game, state, a), player) for a in aima.actions(game, state)];
+    return (aima.to_move(game, state) == player) ? maximum(values) : minimum(values);
 end
 
 @testset "ch05_ex3" begin
     # 5-Adversarial-Search/ex_3
-    local graph = Dict("a"=>["b", "d"], "b"=>["a", "c"], "c"=>["b", "d"], "d"=>["a", "c", "e"], "e"=>["d"]);
-    for bound in 2:6
-        local game = PursuitEvasionGame("a,e,0", graph, bound);
-        local minimax_value = aima.minimax_max_value(game, "P", game.initial);
-        @test aima.alphabeta_full_search_max_value(game, "P", game.initial, -Inf64, Inf64) == minimax_value;
-        @test minimax_decision(game.initial, game) == alphabeta_full_search(game.initial, game);
+    for (pursuer, evader) in (("a", "f"), ("b", "e"), ("a", "d"))
+        local game = PursuitEvasionGame(pursuer, evader, 6);
+        local root = minimax_value(game, game.initial, "P");
+        for search in (minimax_decision, alphabeta_full_search)
+            @test minimax_value(game, aima.result(game, game.initial, search(game.initial, game)), "P") == root;
+        end
     end
-    # with 4 plies the pursuer catches the evader cornered in e
-    @test aima.minimax_max_value(PursuitEvasionGame("a,e,0", graph, 4), "P", "a,e,0") > 0;
+    # P on b, E on d: the root is worth -4 and P moves to c; cc is -2, de and df are -4, as in the
+    # community answer
+    local game = PursuitEvasionGame("b", "d", 10);
+    @test minimax_value(game, game.initial, "P") == -4;
+    @test minimax_decision(game.initial, game) == alphabeta_full_search(game.initial, game) == "c";
+    @test minimax_value(game, "E,c,d,1", "P") == -4;
+    @test aima.utility(game, "P,c,c,2", "P") == -2;
+    @test minimax_value(game, "E,d,e,3", "P") == -4 && minimax_value(game, "E,d,f,3", "P") == -4;
 end
 
 @testset "ch05_ex7" begin
@@ -118,12 +133,44 @@ function loop_minimax(game, state, player, path::Set)
     return (aima.to_move(game, state) == player) ? maximum(values) : minimum(values);
 end
 
+# The values for A of every state, by retrograde analysis: a state is won for the mover if some
+# move wins, lost if every move loses, and stays undecided (nothing) when play can loop forever.
+function loop_aware_values(game::LineGame)
+    local states = [string(a, ",", b, ",", w) for w in ("A", "B") for a in 1:game.n for b in 1:game.n if (a != b)];
+    local value = Dict{String, Any}(st => (aima.terminal_test(game, st) ? aima.utility(game, st, "A") : nothing) for st in states);
+    local changed = true;
+    while (changed)
+        changed = false;
+        for st in states
+            (value[st] === nothing) || continue;
+            local win = (aima.to_move(game, st) == "A") ? 1 : -1;
+            local children = [value[aima.result(game, st, m)] for m in aima.actions(game, st)];
+            if (win in children)
+                value[st] = win;
+            elseif (all(c -> c == -win, children))
+                value[st] = -win;
+            else
+                continue;
+            end
+            changed = true;
+        end
+    end
+    return value;
+end
+
 @testset "ch05_ex8" begin
     # 5-Adversarial-Search/ex_8
     for n in 3:8
         local game = LineGame(n);
         @test loop_minimax(game, game.initial, "A", Set()) == (iseven(n) ? 1 : -1);
     end
+    for n in 3:11
+        @test loop_aware_values(LineGame(n))[LineGame(n).initial] == (iseven(n) ? 1 : -1);
+    end
+    # the backed-up values of the tree for n = 4, as in the community answer
+    local values = loop_aware_values(LineGame(4));
+    @test values["1,4,A"] == values["2,4,B"] == values["2,3,A"] == 1;
+    @test values["1,3,B"] == values["1,2,A"] == values["3,2,B"] == -1;
 end
 
 # the evaluation 3 X2 + X1 - (3 O2 + O1) of tic-tac-toe, where Xn (On) is the number of lines
@@ -186,7 +233,39 @@ end
     local counts = count_games(ttt, ttt.initial, Dict());
     @test counts[1] == 131184 && counts[-1] == 77904 && counts[0] == 46080;
     @test sum(values(counts)) == 255168;
+    # the twelve positions at depth 2, and the values of the first moves of X by depth-2
+    # minimax, as in the community answer
+    local depth2 = Dict(((2, 2), (1, 1))=>1, ((2, 2), (1, 2))=>2,
+                        ((1, 1), (1, 2))=>1, ((1, 1), (1, 3))=>0, ((1, 1), (2, 2))=>-1,
+                        ((1, 1), (2, 3))=>1, ((1, 1), (3, 3))=>0,
+                        ((1, 2), (1, 1))=>-1, ((1, 2), (2, 2))=>-2, ((1, 2), (2, 1))=>0,
+                        ((1, 2), (3, 1))=>-1, ((1, 2), (3, 2))=>0);
+    for ((x, o), expected) in depth2
+        @test ttt_evaluation(aima.result(ttt, aima.result(ttt, ttt.initial, x), o)) == expected;
+    end
+    local value(move) = (s = aima.result(ttt, ttt.initial, move); minimum(ttt_evaluation(aima.result(ttt, s, r)) for r in aima.actions(ttt, s)));
+    @test (value((2, 2)), value((1, 1)), value((1, 2))) == (1, -1, -2);
 end
+
+# tic-tac-toe generalized to N squares and any winning sets; the state is (player to move, utility,
+# squares of X, squares of O, free squares)
+struct GeneralizedTicTacToe <: AbstractGame
+    initial::Tuple
+    winning::Vector{Set{Int64}}
+end
+
+GeneralizedTicTacToe(n::Int64, winning) = GeneralizedTicTacToe(("X", 0, Set{Int64}(), Set{Int64}(), collect(1:n)), collect(Set{Int64}, winning));
+aima.actions(g::GeneralizedTicTacToe, s::Tuple) = s[5];
+function aima.result(g::GeneralizedTicTacToe, s::Tuple, m::Int64)
+    local mine = union((s[1] == "X") ? s[3] : s[4], Set([m]));
+    local won = any(issubset(w, mine) for w in g.winning);
+    local u = won ? ((s[1] == "X") ? 1 : -1) : 0;
+    local free = [q for q in s[5] if (q != m)];
+    return (s[1] == "X") ? ("O", u, mine, s[4], free) : ("X", u, s[3], mine, free);
+end
+aima.terminal_test(g::GeneralizedTicTacToe, s::Tuple) = (s[2] != 0 || isempty(s[5]));
+aima.utility(g::GeneralizedTicTacToe, s::Tuple, p::String) = (p == "X") ? s[2] : -s[2];
+aima.to_move(g::GeneralizedTicTacToe, s::Tuple) = s[1];
 
 function count_nodes(game, state)
     return aima.terminal_test(game, state) ? 1 : 1 + sum(count_nodes(game, aima.result(game, state, m)) for m in aima.actions(game, state));
@@ -201,6 +280,17 @@ end
         local n = h * v;
         @test count_nodes(game, game.initial) == sum(factorial(n) ÷ factorial(n - k) for k in 0:n);
     end
+    # as in the community answer: N squares without winning sets give the sum of N!/(N - k)!
+    # nodes, and two winning pairs on 5 squares shrink the tree to 262 nodes
+    @test [count_nodes(g, g.initial) for g in (GeneralizedTicTacToe(n, Set{Int64}[]) for n in 1:6)] == [2, 5, 16, 65, 326, 1957];
+    local winning = GeneralizedTicTacToe(5, [Set([1, 2]), Set([3, 4])]);
+    @test count_nodes(winning, winning.initial) == 262;
+    # the largest N searched in the time at 2 * 10^9 instructions per second and 100 N instructions
+    # per node, visiting all the nodes or their square root
+    tree_size(n) = sum(factorial(big(n)) ÷ factorial(big(n - k)) for k in 0:n);
+    largest(seconds, visited) = maximum(n for n in 1:39 if visited(tree_size(n)) * 100 * n <= 2e9 * seconds);
+    @test [largest(t, identity) for t in (1, 60, 3600)] == [9, 11, 12];
+    @test [largest(t, sqrt) for t in (1, 60, 3600)] == [14, 17, 20];
 end
 
 # a game that plays another one with the moves in reverse order
@@ -316,6 +406,44 @@ function chance_tree_value(g::ChanceTreeGame, s::Int64)
     return (aima.to_move(g, s) == "MAX") ? maximum(values) : minimum(values);
 end
 
+# *-alpha-beta (section 5.5): expectiminimax with alpha-beta at the decision nodes and, at a chance
+# node, a window for each child derived from the bounds [low, high] of the leaf values; a node is a
+# number (a leaf), ("max" or "min", children) or ("chance", [(probability, child), ...]).
+function star_alpha_beta(node, alpha, beta, low, high, counter::Ref{Int64})
+    if (node isa Number)
+        counter[] = counter[] + 1;
+        return node;
+    end
+    local kind, children = node;
+    if (kind == "chance")
+        local done, rest = 0.0, 1.0;
+        for (p, child) in children
+            rest = rest - p;
+            local lower = (alpha - done - rest * high) / p;
+            local upper = (beta - done - rest * low) / p;
+            local value = star_alpha_beta(child, max(lower, low), min(upper, high), low, high, counter);
+            value <= lower && return done + p * value + rest * high;   # an upper bound, at most alpha
+            value >= upper && return done + p * value + rest * low;    # a lower bound, at least beta
+            done = done + p * value;
+        end
+        return done;
+    end
+    local v = (kind == "max") ? -Inf : Inf;
+    for child in children
+        local value = star_alpha_beta(child, alpha, beta, low, high, counter);
+        if (kind == "max")
+            v = max(v, value);
+            v >= beta && return v;
+            alpha = max(alpha, v);
+        else
+            v = min(v, value);
+            v <= alpha && return v;
+            beta = min(beta, v);
+        end
+    end
+    return v;
+end
+
 @testset "ch05_ex18" begin
     # 5-Adversarial-Search/ex_18
     # a trivial game as in the figure: 2 moves for MAX, fair coins, 2 moves for MIN; the values
@@ -330,6 +458,14 @@ end
     local values = [chance_tree_value(game, c) for c in game.moves[1]];
     @test values == [1.5, -0.5];
     @test expectiminimax(1, game) == findmax(values)[2];
+    # as in the community answer: the internal values, and *-alpha-beta with leaf values in
+    # [-2, 2], which evaluates the first 5 leaves and prunes the leaves 6, 7 and 8
+    @test [chance_tree_value(game, m) for m in (4, 5, 6, 7)] == [2, 1, 0, -1];
+    local tree = ("max", [("chance", [(0.5, ("min", [2.0, 2.0])), (0.5, ("min", [1.0, 2.0]))]),
+                            ("chance", [(0.5, ("min", [0.0, 2.0])), (0.5, ("min", [-1.0, 0.0]))])]);
+    local counter = Ref(0);
+    @test star_alpha_beta(tree, -Inf, Inf, -2.0, 2.0, counter) == 1.5;
+    @test counter[] == 5;
 end
 
 @testset "ch05_ex20" begin
@@ -397,4 +533,97 @@ end
         pruned = pruned + length(game.leaves) - counter[];
     end
     @test pruned > 0;
+end
+
+@testset "ch05_ex2" begin
+    # 5-Adversarial-Search/ex_2
+    local goal = (1, 2, 3, 4, 5, 6, 7, 8, 0);
+    local puzzle = EightPuzzle(goal);
+    local distance, frontier = Dict(goal => 0), [goal];
+    local i = 1;
+    while (i <= length(frontier))
+        local state = frontier[i];
+        i = i + 1;
+        for action in aima.actions(puzzle, state)
+            local child = aima.get_result(puzzle, state, action);
+            if (!haskey(distance, child))
+                distance[child] = distance[state] + 1;
+                push!(frontier, child);
+            end
+        end
+    end
+    @test length(distance) == factorial(9) ÷ 2 == 181440;    # as in the community answer
+    @test length(distance)^2 == 32920473600;                 # as in the community answer
+    neighbors(state) = [aima.get_result(puzzle, state, a) for a in aima.actions(puzzle, state)];
+    # bipartite, as in the community answer
+    @test all(abs(distance[n] - d) == 1 for (st, d) in distance for n in neighbors(st));
+    # as in the community answer
+    @test all(any(distance[n] == 3 for n in neighbors(st)) for (st, d) in distance if (d == 2));
+end
+
+# A uniform game tree of branching b and depth m, whose leaves have values drawn at random and whose
+# moves are tried from the best to the worst (perfect move ordering); it counts the leaves evaluated.
+mutable struct OrderedTree <: AbstractGame
+    initial::Tuple
+    m::Int64
+    value::Dict{Tuple, Float64}
+    order::Dict{Tuple, Vector{Int64}}
+    leaves::Int64
+end
+
+function OrderedTree(b::Int64, m::Int64, rng::AbstractRNG)
+    local tree = OrderedTree((), m, Dict{Tuple, Float64}(), Dict{Tuple, Vector{Int64}}(), 0);
+    local build;
+    build = function(path)
+        if (length(path) == m)
+            tree.value[path] = rand(rng);
+            return tree.value[path];
+        end
+        local vals = [build((path..., i)) for i in 1:b];
+        tree.value[path] = iseven(length(path)) ? maximum(vals) : minimum(vals);
+        tree.order[path] = sortperm(vals, rev=iseven(length(path)));
+        return tree.value[path];
+    end
+    build(());
+    return tree;
+end
+
+aima.actions(g::OrderedTree, s::Tuple) = (length(s) < g.m) ? g.order[s] : Int64[];
+aima.result(g::OrderedTree, s::Tuple, a::Int64) = (s..., a);
+aima.terminal_test(g::OrderedTree, s::Tuple) = (length(s) == g.m);
+aima.utility(g::OrderedTree, s::Tuple, p::String) = (g.leaves = g.leaves + 1; g.value[s]);
+aima.to_move(g::OrderedTree, s::Tuple) = iseven(length(s)) ? "MAX" : "MIN";
+
+@testset "ch05_ex15" begin
+    # 5-Adversarial-Search/ex_15
+    # as in the community answer: with perfect move ordering alpha-beta examines
+    # b^ceil(m/2) + b^floor(m/2) - 1 leaves of a uniform tree of branching b and depth m
+    for (b, m) in ((2, 3), (3, 4), (3, 5), (4, 4), (2, 8)), seed in 1:3
+        local game = OrderedTree(b, m, MersenneTwister(10 * b + m + seed));
+        local move = alphabeta_full_search(game.initial, game);
+        @test game.value[(move,)] == game.value[()];
+        @test game.leaves == b^cld(m, 2) + b^div(m, 2) - 1;
+    end
+end
+
+@testset "ch05_ex16" begin
+    # 5-Adversarial-Search/ex_16
+    # as in the community answer: 16-byte entries in 1 GB, nodes in three minutes, evaluations per
+    # disk seek
+    local entries = 2^30 ÷ 16;
+    @test entries == 2^26 && round(entries / 1e7, digits=1) == 6.7;
+    local nodes = 5_000_000 * 180;
+    @test nodes == 9 * 10^8 && round(nodes / entries) == 13;
+    @test 10e-3 * 5_000_000 == 5e4 && round(0.1e-3 * 5_000_000) == 500;
+end
+
+@testset "ch05_ex17" begin
+    # 5-Adversarial-Search/ex_17
+    # as in the community answer: 16-byte entries in 2 GB, nodes in three minutes, evaluations per
+    # disk seek
+    local entries = 2^31 ÷ 16;
+    @test entries == 2^27 && round(entries / 1e8, digits=2) == 1.34;
+    local nodes = 10_000_000 * 180;
+    @test nodes == 1.8 * 10^9 && round(nodes / entries) == 13;
+    @test 10e-3 * 10_000_000 == 1e5 && round(0.1e-3 * 10_000_000) == 1000;
 end

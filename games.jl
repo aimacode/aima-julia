@@ -400,8 +400,16 @@ function alphabeta_full_search(state, game::T) where {T <: AbstractGame}
         return nothing;     # no move is defined at a terminal state
     end
     local player::String = to_move(game, state);
-    return argmax(collect(actions(game, state)),
-                    (action -> alphabeta_full_search_min_value(game, player, result(game, state, action), -Inf64, Inf64)));
+    # the root is a MAX node whose alpha grows with the best value found, as in MAX-VALUE, so that
+    # the later moves are searched with the window (best, +inf); a tie keeps the first move
+    local best_action, best_value = nothing, -Inf64;
+    for action in actions(game, state)
+        local v = alphabeta_full_search_min_value(game, player, result(game, state, action), best_value, Inf64);
+        if (best_action === nothing || v > best_value)
+            best_action, best_value = action, v;
+        end
+    end
+    return best_action;
 end
 
 function alphabeta_search_max_value(game::T, player::String, cutoff_test_fn::Function, evaluation_fn::Function, state::String, alpha::Number, beta::Number, depth::Int64) where {T <: AbstractGame}
