@@ -1126,6 +1126,10 @@ function walksat(clauses::Array{Expression, 1}; p::Float64=0.5, max_flips::Int64
             return model;
         end
         clause = rand(rng, unsatisfied);
+        # a false clause without symbols (e.g., FALSE) is made true by no flip
+        if (isempty(proposition_symbols(clause)))
+            return nothing;
+        end
         if (p > rand(rng))
             symbol = rand(rng, proposition_symbols(clause));
         else
