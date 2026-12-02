@@ -52,6 +52,8 @@ forward_plan(problem::PDDL) = solution(astar_search(ForwardPlan(problem), h=igno
     @test reaches_goals(problem, plan) && length(plan) == 7;
     # the robot never holds two objects
     @test all(count(e -> e.operator == "Holding", s) <= 1 for s in plan_states(problem, plan));
+    # as in the community answer: one object at a time, so three trips
+    @test sort([a.operator for a in plan]) == ["Drop", "Drop", "Go", "Go", "Go", "Pick", "Pick"];
 end
 
 @testset "ch10_ex3" begin
@@ -66,6 +68,14 @@ end
     local fly = Set(a for a in aima.actions(ForwardPlan(problem), Set{Expression}(facts)) if a.operator == "Fly");
     @test fly == expected;
     @test fly == Set(map(expr, ["Fly(P1, SFO, JFK)", "Fly(P2, JFK, SFO)"]));
+    # as in the community answer: the schema of Fly applies to two flights, and to two more with
+    # from = to; the ground actions of the library bind distinct objects to distinct variables, so
+    # the applicable instances are enumerated here from the preconditions of the schema
+    local schema_fly = first(a for a in problem.actions if a.name == "Fly");
+    local applicable = Set((p, from, to) for p in objects for from in objects for to in objects
+                            if all(has(aima.substitute(schema_fly, c, (p, from, to))) for c in schema_fly.precondition_positive));
+    @test Set(map(t -> string.(t), collect(applicable))) ==
+            Set([("P1", "SFO", "JFK"), ("P2", "JFK", "SFO"), ("P1", "SFO", "SFO"), ("P2", "JFK", "JFK")]);
 end
 
 @testset "ch10_ex4" begin
@@ -85,6 +95,12 @@ end
     local plan = forward_plan(problem);
     @test reaches_goals(problem, plan);
     @test map(a -> a.operator, plan) == ["Go", "Push", "ClimbUp", "Grasp"];
+    # as in the community answer: grab the bananas and leave the box where it was
+    local climb_down = schema("ClimbDown(b)", ["On(Monkey, b)", "Height(Monkey, High)"], [], ["Height(Monkey, Low)"], ["On(Monkey, b)", "Height(Monkey, High)"]);
+    local tidy = goals_pddl(problem.kb.clauses, vcat(problem.actions, [climb_down]), ["Have(Monkey, Bananas)", "At(Box, B)"]);
+    local tidy_plan = forward_plan(tidy);
+    @test reaches_goals(tidy, tidy_plan);
+    @test map(a -> a.operator, tidy_plan) == ["Go", "Push", "ClimbUp", "Grasp", "ClimbDown", "Push"];
 end
 
 @testset "ch10_ex5" begin
@@ -131,6 +147,8 @@ end
         local final = plan_states(second, forward_plan(second))[end];
         @test expr(second_goal) in final && !(expr(first_goal) in final);
     end
+    # as in the community answer: the three-step plan
+    @test forward_plan(sussman()) == map(expr, ["MoveToTable(C, A)", "Move(B, Table, C)", "Move(A, Table, B)"]);
 end
 
 @testset "ch10_ex10" begin
@@ -194,6 +212,13 @@ end
         for (atom, k) in depth
             @test atom in graph_atoms && graph_level(atom) <= k;
         end
+        # as in the community answer, for the cake: the levelled-off graph holds Have(Cake) and
+        # Eaten(Cake) (the answer also lists NotHave(Cake), a literal that this graph keeps among
+        # the negated ones), and Eaten(Cake) is reached in 1 step
+        if (make === have_cake_and_eat_cake_too_pddl)
+            @test graph_atoms == Set(map(expr, ["Have(Cake)", "Eaten(Cake)"]));
+            @test depth[expr("Eaten(Cake)")] == 1;
+        end
     end
 end
 
@@ -204,6 +229,8 @@ end
     local illegal = expr(string(axioms, " & ~HaveArrow0 & Shoot0 & WumpusAlive0"));
     @test tt_entails(illegal, expr("~HaveArrow1 & WumpusAlive1"));
     @test !tt_entails(illegal, expr("~WumpusAlive1"));
+    # as in the community answer: with the arrow the same axioms kill the wumpus
+    @test tt_entails(expr(string(axioms, " & HaveArrow0 & Shoot0 & WumpusAlive0")), expr("~HaveArrow1 & ~WumpusAlive1"));
 end
 
 # one SAT call for a plan of 't_max' steps over the states S<x><t> and the actions A<x><t> of a
@@ -244,4 +271,7 @@ end
     @test "C" in visited;
     # C is two moves away, so a single step cannot reach it
     @test sat_plan_disjunctive(transitions, "A", "C", 1) === nothing;
+    # as in the community answer: the model may go on after the goal, and with T_max = 2 the plan
+    # is Right, Right
+    @test sat_plan_disjunctive(transitions, "A", "C", 2) == ["Right", "Right"];
 end
