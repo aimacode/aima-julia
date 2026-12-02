@@ -33,7 +33,7 @@ struct MarkovDecisionProcess{T} <: AbstractMarkovDecisionProcess
     reward::Dict
 
     function MarkovDecisionProcess{T}(initial::T, actions_list::Set{T}, terminal_states::Set{T}, transitions::Dict, states::Union{Nothing, Set{T}}, gamma::Float64) where T
-        if (!(0 < gamma <= 1))
+        if (!(0 <= gamma <= 1))
             error("MarkovDecisionProcess(): The gamma variable of an MDP must be between 0 and 1, the constructor was given ", gamma, "!");
         end
         local new_states::Set{typeof(initial)};
@@ -102,7 +102,7 @@ struct GridMarkovDecisionProcess <: AbstractMarkovDecisionProcess
     reward::Dict
 
     function GridMarkovDecisionProcess(initial::Tuple{Int64, Int64}, terminal_states::Set{Tuple{Int64, Int64}}, grid::Array{Union{Nothing, Float64}, 2}; states::Union{Nothing, Set{Tuple{Int64, Int64}}}=nothing, gamma::Float64=0.9)
-        if (!(0 < gamma <= 1))
+        if (!(0 <= gamma <= 1))
             error("GridMarkovDecisionProcess(): The gamma variable of an MDP must be between 0 and 1, the constructor was given ", gamma, "!");
         end
         local new_states::Set{Tuple{Int64, Int64}};
@@ -321,7 +321,7 @@ end
 
     matrices are given in the order of 'actions', as in aima-python. The discount factor
 
-    'gamma' must be in (0, 1].
+    'gamma' must be in [0, 1].
 
 =#
 struct POMDP <: AbstractMarkovDecisionProcess
@@ -333,7 +333,7 @@ struct POMDP <: AbstractMarkovDecisionProcess
     gamma::Float64
 
     function POMDP(actions::AbstractVector, transitions::AbstractVector, evidences::AbstractVector, rewards::AbstractVector, states::AbstractVector; gamma::Float64=0.95)
-        if (!(0 < gamma <= 1))
+        if (!(0 <= gamma <= 1))
             error("POMDP(): The gamma variable of a POMDP must be between 0 and 1, the constructor was given ", gamma, "!");
         end
         local to_matrix::Function = (m -> (typeof(m) <: AbstractMatrix) ? Array{Float64, 2}(m) : Array{Float64, 2}(permutedims(hcat(m...))));
@@ -511,7 +511,7 @@ struct MDP2{T} <: AbstractMarkovDecisionProcess
 
     function MDP2(initial::T, actions_list::Set, terminal_states::Set, transitions::Dict;
                 reward::Union{Nothing, Dict}=nothing, states::Union{Nothing, Set}=nothing, gamma::Float64=0.9) where T
-        if (!(0 < gamma <= 1))
+        if (!(0 <= gamma <= 1))
             error("MDP2(): The gamma variable of an MDP must be between 0 and 1, the constructor was given ", gamma, "!");
         end
         local all_states = (states === nothing) ?
