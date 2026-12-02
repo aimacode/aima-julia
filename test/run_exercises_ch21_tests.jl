@@ -304,6 +304,15 @@ end
     end
     # U is about linear in x and y when the goal is in a corner, not when it is in the middle
     @test mean_gap[(10, 10)] < mean_gap[(5, 5)] / 2;
+    # the values that MersenneTwister gives with this seed, which change with the Julia version; the
+    # book fixes no outcome
+    local pinned = Dict(v"1.10" => (0.05627223400621552, 0.1294154770071045),
+                        v"1.11" => (0.01126937515800237, 0.12289510396563438),
+                        v"1.13" => (0.011270017375629384, 0.1546577694778926));
+    local version = VersionNumber(VERSION.major, VERSION.minor);
+    if haskey(pinned, version)
+        @test all(isapprox.((mean_gap[(10, 10)], mean_gap[(5, 5)]), pinned[version], atol=1e-12));
+    end
 end
 
 # the softmax policy pi_theta(s, a) proportional to exp(theta[(s, a)]), with theta a Dict that
@@ -406,11 +415,12 @@ random_tic_tac_toe_player(rng::AbstractRNG) = (function(game, state)
                                                     return moves[min(floor(Int64, rand(rng) * length(moves)) + 1, length(moves))];
                                                 end);
 
-# the games that a player loses against the random player, as X and as O
-function tic_tac_toe_losses(game::TicTacToeGame, player::Function, rng::AbstractRNG; games::Int64=100)
+# the games that a player wins, draws and loses against the random player, as X and as O
+function tic_tac_toe_outcomes(game::TicTacToeGame, player::Function, rng::AbstractRNG; games::Int64=100)
     local opponent = random_tic_tac_toe_player(rng);
-    return (count(play_tic_tac_toe(game, player, opponent) < 0 for _ in 1:games),
-            count(play_tic_tac_toe(game, opponent, player) > 0 for _ in 1:games));
+    local as_x = [play_tic_tac_toe(game, player, opponent) for _ in 1:games];
+    local as_o = [-play_tic_tac_toe(game, opponent, player) for _ in 1:games];
+    return Tuple((count(u > 0 for u in us), count(u == 0 for u in us), count(u < 0 for u in us)) for us in (as_x, as_o));
 end
 
 function check_ch21_ex9(seed::Int64)
@@ -418,18 +428,34 @@ function check_ch21_ex9(seed::Int64)
     local weights = td_self_play(game, tic_tac_toe_features, episodes=1500, alpha=0.02, rng=MersenneTwister(seed));
     local learned = linear_evaluation_player(weights, tic_tac_toe_features, depth=2);
     local untrained = linear_evaluation_player(zeros(8), tic_tac_toe_features, depth=2);
-    local learned_x, learned_o = tic_tac_toe_losses(game, learned, MersenneTwister(seed));
-    local untrained_x, untrained_o = tic_tac_toe_losses(game, untrained, MersenneTwister(seed));
-    return weights, (learned_x, learned_o), (untrained_x, untrained_o);
+    return weights, tic_tac_toe_outcomes(game, learned, MersenneTwister(seed)),
+           tic_tac_toe_outcomes(game, untrained, MersenneTwister(seed));
 end
 
 # 21-Reinforcement-Learning/ex_9
 @testset "ch21_ex9" begin
-    local weights, (learned_x, learned_o), (untrained_x, untrained_o) = check_ch21_ex9(9);
+    local weights, learned_results, untrained_results = check_ch21_ex9(9);
+    local learned_x, learned_o = (r[3] for r in learned_results);
+    local untrained_x, untrained_o = (r[3] for r in untrained_results);
     # the centre is worth having for X, more than for O (the sign of the weight of O in the centre
     # is not the same for every seed)
     @test weights[3] > 0 && weights[3] > weights[4];
     # a pair of the player to move wins
     @test weights[8] < 0 < weights[5];
     @test learned_x == 0 && learned_x + learned_o < untrained_x + untrained_o;
+    # the weights and the games won, drawn and lost (as X, as O) that MersenneTwister gives with this
+    # seed, which change with the Julia version; the book fixes no outcome
+    local since_1_11 = ([0.08930342708395131, 0.10657985647341743, 0.3240446685347326, -0.13988146139174001,
+                         0.3661908183627314, -0.13228164929341926, 0.02721954962052444, -1.146820258760053],
+                        ((99, 1, 0), (86, 14, 0)), ((93, 2, 5), (76, 9, 15)));
+    local pinned = Dict(v"1.10" => ([0.12902404130013356, 0.1556295252090311, 0.33693339336553535, -0.11392277386862594,
+                                     0.4571978994988194, -0.06259531258430734, 0.04125216982396168, -1.2317961987267212],
+                                    ((97, 3, 0), (88, 12, 0)), ((92, 3, 5), (71, 10, 19))),
+                        v"1.11" => since_1_11, v"1.13" => since_1_11);
+    local version = VersionNumber(VERSION.major, VERSION.minor);
+    if haskey(pinned, version)
+        local expected_weights, expected_learned, expected_untrained = pinned[version];
+        @test all(isapprox.(weights, expected_weights, atol=1e-12));
+        @test learned_results == expected_learned && untrained_results == expected_untrained;
+    end
 end

@@ -363,6 +363,17 @@ aima.predict(h::HiddenUnitsLearner, example::AbstractVector) = predict(h.learner
     end
     @test learner.size == argmin(errV);
     @test all(errV[learner.size] <= e for e in errV);
+    # the errors that MersenneTwister gives with these seeds, which change with the Julia version; the
+    # book fixes no outcome
+    local pinned = Dict(v"1.10" => ([7, 10, 9] ./ 12, 1),
+                        v"1.11" => ([7, 6, 9, 6, 9, 7, 6, 8] ./ 12, 7),
+                        v"1.13" => ([9, 10, 10, 7, 7, 8, 8, 7, 7, 5, 7, 7] ./ 12, 10));
+    local version = VersionNumber(VERSION.major, VERSION.minor);
+    if haskey(pinned, version)
+        local errors, size = pinned[version];
+        @test length(errV) == length(errors) && all(isapprox.(errV, errors, atol=1e-12));
+        @test learner.size == size;
+    end
 end
 
 # 18-Learning-From-Examples/ex_33
