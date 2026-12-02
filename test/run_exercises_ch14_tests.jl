@@ -160,6 +160,20 @@ end
             end
         end
     end
+    # as in the community answer, with its priors 0.3, 0.1, 0.01: inhibitor roots I_C and deterministic
+    # E_C = C and not I_C
+    local answer_priors = Dict("Cold"=>0.3, "Flu"=>0.1, "Malaria"=>0.01);
+    local answer_roots = [(c, "", answer_priors[c]) for c in causes];
+    local compact = BayesianNetwork(vcat(answer_roots, [("Fever", "Cold Flu Malaria", noisy_or)]));
+    local inhibited = BayesianNetwork(vcat(answer_roots, [(string("I", c), "", inhibit[c]) for c in causes],
+                                            [(string("E", c), string(c, " I", c), Dict((true, true)=>0.0, (true, false)=>1.0, (false, true)=>0.0, (false, false)=>0.0))
+                                            for c in causes],
+                                            [("Fever", "ECold EFlu EMalaria", Dict(k => (any(k) ? 1.0 : 0.0) for k in all_booleans(3)))]));
+    for values in all_booleans(3)
+        local e = Dict(zip(causes, values));
+        @test isapprox(enumeration_ask("Fever", e, inhibited)[true], enumeration_ask("Fever", e, compact)[true]);
+    end
+    @test isapprox(enumeration_ask("Fever", Dict("Cold"=>true, "Flu"=>true, "Malaria"=>false), inhibited)[true], 0.88);
 end
 
 # 14-Probabilistic-Reasoning/ex_11
@@ -310,7 +324,8 @@ end
     @test all(enumeration_ask("G", Dict("B"=>b, "I"=>false, "M"=>m), politics)[true] == 0 for b in (true, false) for m in (true, false));
 end
 
-# a network that counts the domain lookups made by the inference algorithms
+# a network that counts the lookups in the conditional probability tables made by the inference
+# algorithms: its nodes count the calls of probability() and pass them on
 struct CountingNetwork <: AbstractBayesianNetwork
     bn::BayesianNetwork
     variables::AbstractVector
@@ -318,9 +333,18 @@ struct CountingNetwork <: AbstractBayesianNetwork
     CountingNetwork(bn::BayesianNetwork) = new(bn, bn.variables, Ref(0));
 end
 
-aima.variable_node(c::CountingNetwork, v::String) = variable_node(c.bn, v);
+struct CountingNode
+    node::BayesianNetworkNode
+    lookups::Base.RefValue{Int}
+end
 
-aima.variable_values(c::CountingNetwork, v::String) = (c.lookups[] += 1; variable_values(c.bn, v));
+Base.getproperty(n::CountingNode, s::Symbol) = (s in (:node, :lookups)) ? getfield(n, s) : getproperty(getfield(n, :node), s);
+
+aima.probability(n::CountingNode, value::Bool, event::Dict) = (n.lookups[] += 1; probability(n.node, value, event));
+
+aima.variable_node(c::CountingNetwork, v::String) = CountingNode(variable_node(c.bn, v), c.lookups);
+
+aima.variable_values(c::CountingNetwork, v::String) = variable_values(c.bn, v);
 
 # 14-Probabilistic-Reasoning/ex_18
 @testset "ch14_ex18" begin
@@ -342,6 +366,15 @@ aima.variable_values(c::CountingNetwork, v::String) = (c.lookups[] += 1; variabl
     end
     @test all(enumeration_lookups[k + 1] >= 1.9 * enumeration_lookups[k] for k in 1:(length(enumeration_lookups) - 1));
     @test length(Set(diff(elimination_lookups))) == 1;
+    # as in the community answer: the lookups on the burglary network, and on the chains of 4 to 9 nodes
+    local counted = CountingNetwork(aima.burglary_network);
+    enumeration_ask("Burglary", e, counted);
+    local by_enumeration = counted.lookups[];
+    counted.lookups[] = 0;
+    elimination_ask("Burglary", e, counted);
+    @test (by_enumeration, counted.lookups[]) == (30, 16);
+    @test enumeration_lookups[1:6] == [3 * 2^(n - 1) - 2 for n in 4:9] == [22, 46, 94, 190, 382, 766];
+    @test elimination_lookups[1:6] == [4 * n - 4 for n in 4:9];
 end
 
 # 14-Probabilistic-Reasoning/ex_19
