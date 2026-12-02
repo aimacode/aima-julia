@@ -262,3 +262,24 @@ let game = TakeAwayGame("3,MAX")
     # every move loses: the tie goes to the first move, as for minimax
     @test alphabeta_search("3,MAX", game) == "1";
 end
+
+# [Section 5.5] expectiminimax on a game whose chance event is certain: a single move is the
+# decision, and two moves of the same expected value give the first one in the order of the actions
+struct TableStochasticGame <: AbstractStochasticGame
+    initial::String
+    moves::Dict{String, Dict{String, String}}
+    utilities::Dict{String, Float64}
+end
+aima.actions(game::TableStochasticGame, state::String) = sort(collect(keys(get(game.moves, state, Dict{String, String}()))));
+aima.result(game::TableStochasticGame, state::String, move::String) = game.moves[state][move];
+aima.terminal_test(game::TableStochasticGame, state::String) = haskey(game.utilities, state);
+aima.utility(game::TableStochasticGame, state::String, player::String) = game.utilities[state];
+aima.to_move(game::TableStochasticGame, state::String) = "MAX";
+aima.chances(game::TableStochasticGame, state::String) = ["sure"];
+aima.outcome(game::TableStochasticGame, state::String, chance::String) = state;
+aima.probability(game::TableStochasticGame, chance::String) = 1.0;
+let single = TableStochasticGame("S", Dict("S"=>Dict("only"=>"T")), Dict("T"=>-3.0)),
+    tied = TableStochasticGame("S", Dict("S"=>Dict("a"=>"Ta", "b"=>"Tb", "c"=>"Tc")), Dict("Ta"=>1.0, "Tb"=>4.0, "Tc"=>4.0))
+    @test expectiminimax("S", single) == "only";
+    @test expectiminimax("S", tied) == "b";
+end
