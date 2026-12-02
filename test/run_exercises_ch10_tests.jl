@@ -121,6 +121,19 @@ end
     # every action is applicable when it is executed, and Box2 ends in R2
     @test plan_states(problem, plan) !== nothing && reaches_goals(problem, plan);
     @test expr("TurnOn(S1, R1)") in plan;
+    # as in the community answer, on its formulation: the locations L1, D12 (the door) and L2 in the rooms
+    # R1 and R2, Shakey and Box2 at L1, and the goal Box2 at L2
+    local answer = goals_pddl(["At(Shakey, L1)", "At(Box2, L1)", "In(L1, R1)", "In(D12, R1)", "In(D12, R2)", "In(L2, R2)",
+                                "Box(Box2)", "OnFloor", "Loc(L1)", "Loc(D12)", "Loc(L2)", "Room(R1)", "Room(R2)"],
+                                [schema("Go(x, y, r)", ["At(Shakey, x)", "In(x, r)", "In(y, r)", "OnFloor", "Loc(x)", "Loc(y)", "Room(r)"], [],
+                                        ["At(Shakey, y)"], ["At(Shakey, x)"]),
+                                schema("Push(b, x, y, r)", ["At(Shakey, x)", "At(b, x)", "Box(b)", "In(x, r)", "In(y, r)", "OnFloor",
+                                                            "Loc(x)", "Loc(y)", "Room(r)"], [],
+                                        ["At(b, y)", "At(Shakey, y)"], ["At(b, x)", "At(Shakey, x)"])],
+                                ["At(Box2, L2)"]);
+    local answer_plan = forward_plan(answer);
+    @test reaches_goals(answer, answer_plan);
+    @test answer_plan == [expr("Push(Box2, L1, D12, R1)"), expr("Push(Box2, D12, L2, R2)")];
 end
 
 @testset "ch10_ex8" begin
@@ -151,6 +164,64 @@ end
     @test forward_plan(sussman()) == map(expr, ["MoveToTable(C, A)", "Move(B, Table, C)", "Move(A, Table, B)"]);
 end
 
+# the planning graph as aima-python builds it, for the counts of the community answer: a state level is
+# a set of literals, a deleted atom A being the literal NotA; an action level has the persistence action
+# of each literal and the ground actions whose preconditions are all in the state and not pairwise mutex;
+# two actions are mutex for competing needs, interference or inconsistent effects; two literals of the
+# next level are mutex when every pair of actions supporting them is, and a literal of the current
+# level is mutex with its negation; return the first n + 1 state levels with their actions (the
+# persistence actions left out) and the mutexes of their literals
+function python_planning_graph(problem::PDDL, n::Int64)
+    local negate(l) = startswith(l.operator, "Not") ? Expression(l.operator[4:end], l.arguments...) :
+                                                    Expression("Not" * l.operator, l.arguments...);
+    local ground = expand_actions(problem);
+    local levels = [(state=Set{Expression}(problem.kb.clauses), actions=Expression[], mutexes=Set{Set{Expression}}())];
+    for _ in 1:n
+        local state, state_mutexes = levels[end].state, levels[end].mutexes;
+        local pre, eff = Dict{Expression, Vector{Expression}}(), Dict{Expression, Vector{Expression}}();
+        for l in state
+            pre[Expression("P", l)] = [l];
+            eff[Expression("P", l)] = [l];
+        end
+        for a in ground
+            local preconditions = vcat(a.precondition_positive, map(negate, a.precondition_negated));
+            if (all(p in state for p in preconditions) &&
+                !any(Set([p, q]) in state_mutexes for p in preconditions for q in preconditions if p != q))
+                local name = Expression(a.name, a.arguments...);
+                pre[name] = preconditions;
+                eff[name] = vcat(a.effect_add_list, map(negate, a.effect_delete_list));
+            end
+        end
+        local names = collect(keys(pre));
+        local action_mutexes = Set{Set{Expression}}();
+        for i in 1:length(names), j in (i + 1):length(names)
+            local a1, a2 = names[i], names[j];
+            if (any(Set([p, q]) in state_mutexes for p in pre[a1] for q in pre[a2]) ||
+                any(negate(p) in eff[a2] for p in pre[a1]) || any(negate(p) in eff[a1] for p in pre[a2]) ||
+                any(negate(e) in eff[a2] for e in eff[a1]))
+                push!(action_mutexes, Set([a1, a2]));
+            end
+        end
+        local supports = Dict{Expression, Vector{Expression}}();
+        for a in names, e in eff[a]
+            push!(get!(supports, e, Expression[]), a);
+        end
+        local next = collect(keys(supports));
+        local mutexes = Set{Set{Expression}}();
+        for i in 1:length(next), j in (i + 1):length(next)
+            if (all(Set([a1, a2]) in action_mutexes for a1 in supports[next[i]] for a2 in supports[next[j]]))
+                push!(mutexes, Set([next[i], next[j]]));
+            end
+        end
+        for l in state
+            (negate(l) in state) && push!(mutexes, Set([l, negate(l)]));
+        end
+        levels[end] = (state=state, actions=[a for a in names if a.operator != "P"], mutexes=state_mutexes);
+        push!(levels, (state=Set(next), actions=Expression[], mutexes=mutexes));
+    end
+    return levels;
+end
+
 @testset "ch10_ex10" begin
     # 10-Classical-Planning/ex_10
     local problem = air_cargo_pddl();
@@ -170,6 +241,14 @@ end
     @test Set([Expression("Persistence", expr("At(P1, SFO)")), expr("Fly(P1, SFO, JFK)")]) in graph.levels[1].mutex_links;
     # the two planes fly independently
     @test !(Set([expr("Fly(P1, SFO, JFK)"), expr("Fly(P2, JFK, SFO)")]) in graph.levels[1].mutex_links);
+    # as in the community answer: literals per level, actions per level (besides the persistence
+    # actions), the 16 mutexes of S1, and the goal first in S3, on the graph of aima-python
+    local levels = python_planning_graph(problem, 3);
+    @test [length(l.state) for l in levels[1:3]] == [10, 18, 24];
+    @test [length(l.actions) for l in levels[1:2]] == [4, 10];
+    @test length(levels[2].mutexes) == 16;
+    @test !any(expr(g) in levels[3].state for g in ("At(C1, JFK)", "At(C2, SFO)"));
+    @test all(expr(g) in levels[4].state for g in ("At(C1, JFK)", "At(C2, SFO)"));
 end
 
 @testset "ch10_ex11" begin
