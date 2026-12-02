@@ -743,3 +743,17 @@ end
 let cpd = CountingProbabilityDistribution(["a"])
     @test cpd["a"] == 1.0 && cpd["b"] == 0.0;
 end
+
+# [Figure 19.8] when a single size fits the examples (here the size 1, which predicts the target
+# x1 while every larger size predicts 1 - x1), model selection returns it once the training
+# errors of the larger sizes stop changing
+struct OneSizeLearner <: aima.AbstractLearner
+    size::Int64
+end
+OneSizeLearner(ds::DataSet, size::Int64) = OneSizeLearner(size);
+aima.predict(l::OneSizeLearner, example::AbstractVector) = (l.size == 1) ? example[1] : 1 - example[1];
+let ds = DataSet(examples=[0 1 0; 1 0 1; 1 1 1; 0 0 0], attributes=[1, 2, 3], target=3)
+    for seed in 1:3
+        @test cross_validation_wrapper(OneSizeLearner, ds, k=2, rng=MersenneTwister(seed)).size == 1;
+    end
+end
