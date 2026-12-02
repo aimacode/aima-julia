@@ -33,6 +33,7 @@ answers_fc(kb, q::String, v::String) = bound_values(fol_fc_ask(kb, E(q)), E(v));
     for (q, v) in (("Grandchild(c, Elizabeth)", "c"), ("Greatgrandchild(Zara, g)", "g"), ("Ancestor(a, Eugenie)", "a"))
         @test answers_bc(kb, q, v) == answers_fc(kb, q, v);
     end
+    # Elizabeth has 8 grandchildren, Louise and James included, as in the community answer
     @test answers_bc(kb, "Grandchild(c, Elizabeth)", "c") ==
             Set(map(E, ["William", "Harry", "Peter", "Zara", "Beatrice", "Eugenie", "Louise", "James"]));
     @test answers_bc(kb, "Greatgrandchild(Zara, g)", "g") == Set(map(E, ["George", "Mum"]));
@@ -66,6 +67,9 @@ end
     # 8-First-Order-Logic/ex_33
     local kb = FirstOrderLogicKnowledgeBase(vcat(gate_facts(), [FULL_ADDER, FOUR_BIT_ADDER]));
     check_four_bit_adder(kb, [(x, y, c) for x in 0:15 for y in 0:15 for c in 0:1]);
+    # as in the community answer: 11 + 6 = 17, with the bits 1, 0, 0, 0 and the carry 1
+    local answer = only(fol_bc_ask(kb, E("Adder4(1, 1, 0, 1, 0, 1, 1, 0, 0, z1, z2, z3, z4, c4)")));
+    @test [aima.full_substitute(answer, E(v)) for v in ("z1", "z2", "z3", "z4", "c4")] == map(E, ["1", "0", "0", "0", "1"]);
 end
 
 @testset "ch08_ex34" begin
@@ -90,4 +94,57 @@ end
     local rng = MersenneTwister(34);
     tell(kb, FOUR_BIT_ADDER);
     check_four_bit_adder(kb, [(rand(rng, 0:15), rand(rng, 0:15), rand(rng, 0:1)) for _ in 1:20]);
+end
+
+@testset "ch08_ex6" begin
+    # 8-First-Order-Logic/ex_6
+    # D^c times, for each predicate of arity k, 2^(D^k) and, for each partial function of arity k,
+    # (D + 1)^(D^k) models
+    formula(D, c, p, f) = D^c * prod(2^(p[k] * D^k) * (D + 1)^(f[k] * D^k) for k in keys(p));
+    function enumerate_models(D, c, p, f)
+        local relations = [Iterators.product(fill((true, false), D^k)...) for k in keys(p) for _ in 1:p[k]];
+        local functions = [Iterators.product(fill(vcat(collect(1:D), [nothing]), D^k)...) for k in keys(f) for _ in 1:f[k]];
+        return count(_ -> true, Iterators.product(Iterators.product(fill(1:D, c)...), relations..., functions...));
+    end
+    for (D, c, p, f) in ((2, 1, Dict(1=>1), Dict(1=>1)), (2, 2, Dict(1=>1, 2=>1), Dict(1=>0, 2=>0)),
+                        (3, 1, Dict(1=>1), Dict(1=>1)), (2, 0, Dict(1=>0, 2=>1), Dict(1=>1, 2=>0)))
+        @test enumerate_models(D, c, p, f) == formula(D, c, p, f);     # as in the community answer
+    end
+end
+
+@testset "ch08_ex13" begin
+    # 8-First-Order-Logic/ex_13
+    # as in the community answer: the one-directional sentence (b) gives understanding both ways,
+    # and with mutual understanding leading to friendship and transitivity, friendship propagates
+    local kb = FirstOrderLogicKnowledgeBase(map(E, ["(SpeaksLanguage(x, l) & SpeaksLanguage(y, l)) ==> Understands(x, y)",
+                                                    "(Understands(x, y) & Understands(y, x)) ==> Friend(x, y)",
+                                                    "(Friend(x, y) & Friend(y, z)) ==> Friend(x, z)",
+                                                    "SpeaksLanguage(Ann, Italian)", "SpeaksLanguage(Bob, Italian)",
+                                                    "SpeaksLanguage(Bob, Greek)", "SpeaksLanguage(Cid, Greek)"]));
+    @test !isempty(fol_fc_ask(kb, E("Understands(Bob, Ann)"))) && !isempty(fol_fc_ask(kb, E("Understands(Ann, Bob)")));
+    @test !isempty(fol_fc_ask(kb, E("Friend(Ann, Cid)")));
+    @test isempty(fol_fc_ask(kb, E("Understands(Ann, Cid)")));
+end
+
+@testset "ch08_ex18" begin
+    # 8-First-Order-Logic/ex_18
+    # the counter-model of the community answer, restricted to a finite slice: naturals ("n", k)
+    # and extra numbers ("a", k), all NatNum
+    local N = 12;
+    S(x) = (x[1], x[2] + 1);
+    function plus(x, y)
+        x[1] == "a" && return x;
+        for _ in 1:x[2]
+            y = S(y);
+        end
+        return y;
+    end
+    local domain = [(kind, k) for kind in ("n", "a") for k in 0:(N - 1)];
+    local zero = ("n", 0);
+    @test all(S(x) != zero for x in domain);
+    @test all(S(x) != S(y) for x in domain for y in domain if (x != y));
+    @test all(plus(zero, m) == m for m in domain);
+    @test all(plus(S(m), n) == S(plus(m, n)) for m in domain for n in domain);
+    local one, a0 = ("n", 1), ("a", 0);
+    @test plus(a0, one) == a0 && plus(one, a0) == ("a", 1);    # as in the community answer
 end
