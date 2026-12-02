@@ -117,14 +117,18 @@ gaussian_kernel(size::Int64=3) = [gaussian((size - 1) / 2, 0.1, x) for x in 0:(s
 """
     conv1D(x::AbstractVector, k::AbstractVector)
 
-Return the 1D convolution of 'x' with the kernel 'k', of the length of the longer of the two and
-centred as the full convolution (numpy.convolve with mode "same").
+Return the 1D convolution of 'x' with the kernel 'k' of equation (21.8),
+z_i = sum_{j=1..l} k_j x_{j+i-(l+1)/2}, where l is the length of 'k'. As in the book (footnote 4
+of chapter 21), the kernel is not flipped, i.e., this is the cross-correlation of signal
+processing, and as in figure 21.5 'x' is padded with zeros, so that z is as long as 'x' also when
+'k' is longer than 'x'. For an even l, (l+1)/2 is rounded down: the kernel covers one element more
+to the right of x_i than to the left, as the "same" padding of the deep-learning libraries.
 """
 function conv1D(x::AbstractVector, k::AbstractVector)
-    local n, m = length(x), length(k);
-    local full = [sum(x[i] * k[j - i + 1] for i in max(1, j - m + 1):min(j, n)) for j in 1:(n + m - 1)];
-    local start = div(min(n, m) - 1, 2);
-    return full[(start + 1):(start + max(n, m))];
+    local n, l = length(x), length(k);
+    local c = div(l + 1, 2);
+    return [sum((k[j] * x[j + i - c] for j in 1:l if 1 <= j + i - c <= n); init=zero(promote_type(eltype(x), eltype(k))))
+            for i in 1:n];
 end
 
 # A 1D convolution layer: each unit convolves its channel with a Gaussian kernel.

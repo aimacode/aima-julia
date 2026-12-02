@@ -43,8 +43,11 @@ end
 @test SoftMax()([0.0, 0.0]) == [0.5, 0.5];
 
 # the layers
-@test conv1D([1, 2, 3], [0, 1, 0.5]) == [1.0, 2.5, 4.0];
-@test conv1D([1, 2, 3, 4, 5], [1, 1]) == [1, 3, 5, 7, 9];
+# [Equation 21.8] the kernel is not flipped, and an even kernel covers one element more to the right
+@test conv1D([1, 2, 3], [0, 1, 0.5]) == [2.0, 3.5, 3.0];
+@test conv1D([1, 2, 3, 4, 5], [1, 1]) == [3, 5, 7, 9, 5];
+@test conv1D([1, 2, 3, 4], [1, 0, -1]) == [-2, -2, -2, 3];
+@test conv1D([1, 2, 3, 4], [1, -1]) == [-1, -1, -1, 4];
 let conv = ConvLayer1D(2, kernel_size=3), pool = MaxPoolingLayer1D(2, kernel_size=2)
     @test length(forward!(conv, [[1.0, 2.0, 3.0], [0.0, 1.0, 0.0]])[1]) == 3;
     @test forward!(pool, [[1.0, 3.0, 2.0], [4.0, 0.0, 5.0]]) == [[3.0, 3.0], [4.0, 5.0]];
@@ -88,10 +91,12 @@ end
 
 # edge cases
 
-# a kernel of one element scales the input, a longer kernel than the input keeps the longer length
+# a kernel of one element scales the input, a kernel longer than the input keeps the length of the
+# input (equation 21.8 with zero padding)
 @test conv1D([1.0, 2.0, 3.0], [1.0]) == [1.0, 2.0, 3.0];
 @test conv1D([1.0, 2.0, 3.0], [0.0]) == [0.0, 0.0, 0.0];
-@test length(conv1D([1.0], [1.0, 1.0, 1.0])) == 3;
+@test conv1D([1.0], [1.0, 1.0, 1.0]) == [1.0];
+@test conv1D([1, 2, 3], [1, 2, 3, 4, 5]) == [26, 20, 14];
 
 # max pooling with a window of 1 is the identity, with a window as long as the channel its maximum
 @test forward!(MaxPoolingLayer1D(1, kernel_size=1), [[1.0, 3.0, 2.0]]) == [[1.0, 3.0, 2.0]];
