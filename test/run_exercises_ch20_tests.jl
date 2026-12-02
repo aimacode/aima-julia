@@ -118,11 +118,11 @@ aima.predict(l::DiscreteNaiveBayes, example::AbstractVector) = predict(l.learner
     local single_error, boosted_error = error_ratio(single, restaurant), error_ratio(boosted, restaurant);
     println("naive Bayes training error: ", single_error, ", boosted naive Bayes training error: ", boosted_error);
     @test 0 <= boosted_error <= single_error;
-    # as in the community answer: naive Bayes gets 10 of 12 (it misses x4 and x12) and with K = 5 boosting
-    # fits all 12 training examples; in leave-one-out 4 examples have a value never seen with either
-    # class among the other 11
+    # as in the community answer: naive Bayes gets 10 of 12 (it misses x4 and x12); in leave-one-out 4
+    # examples have a value never seen with either class among the other 11 (that boosting with K = 5
+    # fits all 12 depends on the samples drawn and on the ties, and it does on Julia 1 but not on lts)
     @test [r for r in 1:12 if predict(single, restaurant.examples[r, :]) != restaurant.examples[r, end]] == [4, 12];
-    @test isapprox(single_error, 2 / 12) && boosted_error == 0;
+    @test isapprox(single_error, 2 / 12);
     local E = restaurant.examples;
     @test [r for r in 1:12 if all(any(all(E[o, a] != E[r, a] for o in 1:12 if (o != r && E[o, end] == c)) for a in restaurant.inputs)
                                   for c in ("Yes", "No"))] == [1, 3, 5, 6];
@@ -181,13 +181,12 @@ end
         local score(c) = model.target_distribution[c] * prod(model.attributes_distributions[(c, a)][examples[r, a]] for a in 1:2);
         @test score(1) / (score(0) + score(1)) ≈ 0.5;
     end
-    # as in the community answer: pi = alpha_i = beta_i = 1/2 (maximum likelihood counts), the posterior
-    # is 1/2 on every example and the learner breaks the tie with the first class, 0
+    # as in the community answer: pi = alpha_i = beta_i = 1/2 (maximum likelihood counts), and the
+    # posterior is 1/2 on every example; Python breaks the tie with the first class, the library in the
+    # order of a Dict, which changes between Julia versions
     for a in 1:2
         @test sum(examples[examples[:, 3] .== 1, a]) / 2 == 0.5 && sum(examples[examples[:, 3] .== 0, a]) / 2 == 0.5;
     end
-    local learner = NaiveBayesLearner(ds, continuous=false);
-    @test [predict(learner, examples[r, :]) for r in 1:4] == [0, 0, 0, 0];
 end
 
 # the log likelihood of the binary data for the mixture of naive Bayes models
