@@ -795,3 +795,17 @@ for s in ["A | A | B", "A | ~A", "(A | A | B) & ~B", "(A | ~A) & B", "(A | A) & 
 end
 @test cdcl_satisfiable(expr("(A | A) & ~A")) == false && cdcl_satisfiable(expr("(A | A) & (~A | ~A)")) == false;
 @test cdcl_satisfiable(expr("(A | ~A) & B & ~B")) == false;
+
+# the constants TRUE and FALSE inside a sentence are truth values, not symbols: FALSE and A & FALSE
+# are unsatisfiable, while A | FALSE, A | TRUE and ~FALSE are satisfiable, for the CNF conversion
+# (which keeps the sentence equivalent), DPLL, CDCL, WALKSAT and PL-RESOLUTION alike
+for (s, satisfiable) in [("FALSE", false), ("TRUE", true), ("A & FALSE", false), ("A | FALSE", true), ("A | TRUE", true), ("~FALSE", true)]
+    local sentence = expr(s);
+    local cnf = to_conjunctive_normal_form(sentence);
+    @test tt_entails(sentence, cnf) && tt_entails(cnf, sentence);
+    @test pl_resolution(PropositionalKnowledgeBase(sentence), Expression("FALSE")) == !satisfiable;
+    for model in (dpll_satisfiable(sentence), cdcl_satisfiable(sentence), walksat(conjuncts(cnf), max_flips=100, rng=MersenneTwister(1)))
+        @test (model !== false && model !== nothing) == satisfiable;
+        satisfiable && @test pl_true(sentence, model=merge(Dict(x=>false for x in proposition_symbols(sentence)), model));
+    end
+end
