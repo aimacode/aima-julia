@@ -347,8 +347,29 @@ end
         estimate_U(tabular);
     end
     errors["4x3"] = due_errors(tabular, linear, U, mdp1.terminal_states);
-    println(VERSION, " ", errors);
-    @test false;
+    # as in the community answer, the linear estimates are close to the tabular ones and to the true
+    # utilities with the goal in the corner, and worse than the tabular ones with the goal in the
+    # middle; that they are better in the corner and worse in the 4x3 world holds with Julia 1.11
+    # only, as the tabular estimates, which halve the old estimate at each trial, stay noisy
+    @test errors[(10, 10)][2] < errors[(5, 5)][2] / 2;
+    @test errors[(5, 5)][2] > errors[(5, 5)][1];
+    @test errors[(10, 10)][3] < errors[(5, 5)][3] / 2;
+    # the errors (tabular, linear) in the corner, in the middle and in the 4x3 world; they cannot
+    # equal those of aima-python, (0.044, 0.020), (0.030, 0.145) and (0.076, 0.117)
+    local pinned_errors = Dict(v"1.10" => ((0.034554295639100126, 0.05627223400621552),
+                                           (0.03615725864972583, 0.12941547700710448),
+                                           (0.2120792129537944, 0.07860977281605473)),
+                               v"1.11" => ((0.045463947195113825, 0.011001105859579384),
+                                           (0.035274193250255194, 0.12289510396563438),
+                                           (0.11621484762799689, 0.24738962398263492)),
+                               v"1.13" => ((0.0476445800822406, 0.011270017375629387),
+                                           (0.03936153745436999, 0.15465776947789256),
+                                           (0.14172335854760817, 0.1335816414510241)));
+    if haskey(pinned_errors, version)
+        for (world, values) in zip([(10, 10), (5, 5), "4x3"], pinned_errors[version])
+            @test all(isapprox.(errors[world][1:2], values, atol=1e-12));
+        end
+    end
 end
 
 # the softmax policy pi_theta(s, a) proportional to exp(theta[(s, a)]), with theta a Dict that
