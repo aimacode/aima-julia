@@ -227,7 +227,7 @@ function check_dataset_fields(ds::DataSet, values_bool::Bool)
         error("check_dataset_fields(): The 'inputs' field must be a subset of 'attributes'!");
     end
     if (values_bool)
-        map(check_example, (ds for i in ds.examples), ds.examples);
+        check_example(ds, ds.examples);
     end
     nothing;
 end
@@ -236,22 +236,17 @@ function check_example(ds::DataSet, example::AbstractVector)
     if (length(ds.values) != 0)
         for attribute in ds.attributes
             if (!(example[attribute] in ds.values[attribute]))
-                error("check_example(): Found bad value ", example[attribute], " for attribute ", 
-                        ds.attribute_names[attribute], " in ", example, "!");
+                error("check_example(): Found bad value ", example[attribute], " for attribute ",
+                        ds.attributes_names[attribute], " in ", example, "!");
             end
         end
     end
     nothing;
 end
 
-function check_example(ds::DataSet, example::AbstractMatrix)
-    if (length(ds.values) != 0)
-        for attribute in ds.attributes
-            if (!(example[attribute, :] in ds.values[attribute]))
-                error("check_example(): Found bad value ", example[attribute, :], " for attribute ", 
-                        ds.attribute_names[attribute], " in ", example, "!");
-            end
-        end
+function check_example(ds::DataSet, examples::AbstractMatrix)
+    for r in 1:size(examples, 1)
+        check_example(ds, examples[r, :]);
     end
     nothing;
 end
@@ -2224,18 +2219,19 @@ function gaussian_mixture_em(data::AbstractMatrix, k::Int64; epsilon::Float64=1e
 end
 
 """
-    naive_bayes_em(data::AbstractMatrix, k::Int64; epsilon::Float64=1e-4, max_iterations::Int64=100, rng::AbstractRNG=RandomDeviceInstance, initial_probabilities=nothing)
+    naive_bayes_em(data::AbstractMatrix, k::Int64; epsilon::Float64=1e-4, max_iterations::Int64=100, rng::AbstractRNG=RandomDeviceInstance, initial_probabilities=nothing, initial_weights=nothing)
 
 Learn by the EM algorithm (section 20.3.2) a naive Bayes model with a hidden class of 'k' values from the
 binary feature vectors in the rows of 'data', e.g., the bags of candy, starting from the k x d matrix
-'initial_probabilities' if given, otherwise from random distinct components. Return a Dict with the class
-"weights", the "probabilities" (k x d, P(feature f = 1 | class i)) and the "responsibilities".
+'initial_probabilities' if given, otherwise from random distinct components, and from the class weights
+'initial_weights' if given, otherwise uniform. Return a Dict with the class "weights", the "probabilities"
+(k x d, P(feature f = 1 | class i)) and the "responsibilities" of the last expectation step.
 """
 function naive_bayes_em(data::AbstractMatrix, k::Int64; epsilon::Float64=1e-4, max_iterations::Int64=100, rng::AbstractRNG=RandomDeviceInstance,
-                        initial_probabilities::Union{Nothing, AbstractMatrix}=nothing)
+                        initial_probabilities::Union{Nothing, AbstractMatrix}=nothing, initial_weights::Union{Nothing, AbstractVector}=nothing)
     local X = Matrix{Float64}(data);
     local n, d = size(X);
-    local weights = fill(1 / k, k);
+    local weights = (initial_weights === nothing) ? fill(1 / k, k) : collect(Float64, initial_weights);
     # the components must start out distinct, as a symmetric start is a fixed point of EM
     local theta = (initial_probabilities === nothing) ? 0.25 .+ 0.5 .* rand(rng, k, d) : Matrix{Float64}(initial_probabilities);
     local log_likelihood = -Inf;
