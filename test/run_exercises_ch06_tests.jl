@@ -25,6 +25,13 @@ end
 
 solves(problem, assignment) = (assignment !== nothing) && aima.goal_test(problem, assignment);
 
+# all the complete assignments that satisfy every constraint, by enumerating the domains
+function all_solutions(problem)
+    local vars = problem.vars;
+    return [Dict(zip(vars, values)) for values in Iterators.product((problem.domains[v] for v in vars)...)
+            if aima.goal_test(problem, Dict(zip(vars, values)))];
+end
+
 @testset "ch06_ex1" begin
     # 6-Constraint-Satisfaction-Problems/ex_1
     local counts = Dict{Int64, Int64}();
@@ -61,6 +68,9 @@ end
         @test !any(attack(n, a, b) for a in values(solution) for b in values(solution));
         @test backtracking_search(knights_csp(n, bound + 1), inference=forward_checking) === nothing;
     end
+    # ceil(n^2 / 2) for n >= 3, and all 4 squares for n = 2, as in the community answer
+    @test maximum(count_ones(s) for s in 0:15 if !any(((s >> (a - 1)) & 1 == 1) && ((s >> (b - 1)) & 1 == 1) && attack(2, a, b)
+                                                    for a in 1:4 for b in (a + 1):4)) == 4;
 end
 
 @testset "ch06_ex3" begin
@@ -152,6 +162,10 @@ end
     local value(word) = foldl((n, c) -> 10 * n + solution[string(c)], word; init=0);
     @test length(Set(solution[l] for l in letters)) == 6;
     @test value("TWO") + value("TWO") == value("FOUR");
+    # the puzzle has 7 solutions, among them 734 + 734 = 1468, as in the community answer
+    local solutions = sort([100 * t + 10 * w + o for t in 1:9 for w in 0:9 for o in 0:9 for f in 1:9 for u in 0:9 for r in 0:9
+                            if (allunique((t, w, o, f, u, r)) && 2 * (100 * t + 10 * w + o) == 1000 * f + 100 * o + 10 * u + r)]);
+    @test solutions == [734, 765, 836, 846, 867, 928, 938] && value("TWO") in solutions;
 end
 
 @testset "ch06_ex6" begin
@@ -173,6 +187,9 @@ end
     local zebra = ZebraCSP();
     local solution = backtracking_search(zebra, select_unassigned_variable=minimum_remaining_values, inference=forward_checking);
     @test solves(zebra, solution);
+    # the Japanese owns the zebra and the Norwegian drinks water, as in the community answer
+    @test solution["Zebra"] == solution["Japanese"] == 5;
+    @test solution["Water"] == solution["Norwegian"] == 1 && solution["Blue"] == 2;
     # any other solution differs in some variable, and none exists with any variable changed
     for var in zebra.vars
         local other = ZebraCSP();
@@ -224,11 +241,23 @@ function australia_with(fixed::Dict)
     return problem;
 end
 
+# the domains after the revisions of the arcs in the order of the community answer
+function revise_in_order(fixed::Dict)
+    local problem = australia_with(fixed);
+    for (xi, xj) in (("SA", "WA"), ("SA", "V"), ("NT", "WA"), ("NT", "SA"), ("NSW", "V"), ("NSW", "SA"),
+                    ("Q", "SA"), ("Q", "NT"), ("Q", "NSW"))
+        aima.revise(problem, xi, xj, []);
+    end
+    return Dict(v=>join(problem.current_domains[v]) for v in problem.vars);
+end
+
 @testset "ch06_ex11" begin
     # 6-Constraint-Satisfaction-Problems/ex_11
     local problem = australia_with(Dict("WA"=>"G", "V"=>"R"));
     @test AC3(problem) == false;
     @test any(isempty(problem.current_domains[v]) for v in problem.vars);
+    # as in the community answer: the revisions in the order of the answer empty Q
+    @test revise_in_order(Dict("WA"=>"G", "V"=>"R")) == Dict("SA"=>"B", "WA"=>"G", "NT"=>"R", "Q"=>"", "NSW"=>"G", "V"=>"R", "T"=>"RGB");
 end
 
 @testset "ch06_ex12" begin
@@ -236,6 +265,8 @@ end
     local problem = australia_with(Dict("WA"=>"R", "V"=>"B"));
     @test AC3(problem) == false;
     @test any(isempty(problem.current_domains[v]) for v in problem.vars);
+    # as in the community answer: the revisions in the order of the answer empty Q
+    @test revise_in_order(Dict("WA"=>"R", "V"=>"B")) == Dict("SA"=>"G", "WA"=>"R", "NT"=>"B", "Q"=>"", "NSW"=>"R", "V"=>"B", "T"=>"RGB");
 end
 
 @testset "ch06_ex14" begin
@@ -288,6 +319,10 @@ end
         return assignment;
     end
     @test root_to_leaf(make()) === nothing;
+    # the chain of the community answer, with the domains in its order
+    local chain() = binary_csp(["A", "B", "C"], Dict("A"=>[2, 1], "B"=>[1, 2], "C"=>[1]), Dict("A"=>["B"], "B"=>["A", "C"], "C"=>["B"]), differ);
+    @test root_to_leaf(chain()) === nothing;
+    @test tree_csp_solver(chain()) == Dict("A"=>1, "B"=>2, "C"=>1);    # as in the community answer
 end
 
 @testset "ch06_ex16" begin
@@ -307,6 +342,10 @@ end
         end
         # the given cells have a single value, which min-conflicts never changes
         @test all(sudoku.domains[grid_cell(i)] == [parse(Int64, c)] for (i, c) in given);
+        # 32 givens, as in the community answer (the steps taken by min-conflicts depend on the
+        # random choices, drawn here by Julia's generator, so the counts of the answer are not
+        # ported)
+        @test length(given) == 32;
     end
 end
 
@@ -336,6 +375,12 @@ end
     @test sum(length(ell.neighbors[v]) for v in ell.vars) == 2 * 5;
     @test length(topological_sort(ell, ell.vars[1])[1]) == 6;
     @test solves(domino_csp([(1, 1), (2, 1), (3, 1), (4, 1), (4, 2), (4, 3)]), tree_csp_solver(ell));
+    @test length(all_solutions(domino_csp(board(2, 5)))) == 8;    # as in the community answer
+    # as in the community answer: the only tiling of the row of 6 squares, and none of the T of 4
+    local six = domino_csp(board(1, 6));
+    @test all_solutions(six) == [tree_csp_solver(domino_csp(board(1, 6)))];
+    @test tree_csp_solver(domino_csp(board(1, 6))) == Dict(string(1, ",", j)=>(isodd(j) ? "R" : "L") for j in 1:6);
+    @test isempty(all_solutions(domino_csp([(1, 1), (1, 2), (1, 3), (2, 2)])));
 end
 
 # Backtracking along a fixed order of the variables, chronological or with conflict-directed
@@ -421,4 +466,7 @@ end
     @test length(cycle_cutset(graphs[1]...)) == 1;
     @test length(cycle_cutset(graphs[2]...)) == 3;
     @test length(cycle_cutset(graphs[3]...)) == 2;
+    # as in the community answer
+    @test [length(cycle_cutset(g...)) for g in graphs] == [1, 3, 2];
+    @test cycle_cutset(graphs[1]...) == Set(["SA"]);
 end
