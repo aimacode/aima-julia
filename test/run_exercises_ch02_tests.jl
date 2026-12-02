@@ -62,6 +62,18 @@ const all_configurations = [(location, sA, sB) for location in squares for sA in
         end
         @test book_score(history) == best;
     end
+    # over 1000 steps, starting in A, as in the community answer
+    for (sA, sB, expected) in [("Clean", "Clean", 2000), ("Dirty", "Clean", 2000), ("Clean", "Dirty", 1999), ("Dirty", "Dirty", 1998)]
+        @test book_score(last(vacuum_history(ReflexVacuumAgent, sA, sB, aima.loc_A, 1000))) == expected;
+    end
+    # going to B first when both are dirty scores 1996, as in the community answer
+    local plan = vcat(["Right", "Suck", "Left", "Suck"], fill("NoOp", 996));
+    local state, score = (1, true, true), 0;
+    for action in plan
+        state = model_step(state, action);
+        score = score + !state[2] + !state[3];
+    end
+    @test score == 1996;
 end
 
 @testset "ch02_ex11" begin
@@ -84,6 +96,9 @@ end
     local agent, history = vacuum_history(ReflexVacuumAgent, "Dirty", "Dirty", aima.loc_A, T);
     @test [h[1] for h in history[1:4]] == ["Suck", "Right", "Suck", "Left"];
     @test book_score(history) == 1 + 1 + 2 * (T - 2);
+    # the reflex agent averages 1999.25 over the 8 configurations, as in the community answer
+    @test sum(book_score(last(vacuum_history(ReflexVacuumAgent, sA, sB, location, 1000)))
+                for (location, sA, sB) in all_configurations) / 8 == 1999.25;
 end
 
 @testset "ch02_ex12" begin
@@ -100,6 +115,12 @@ end
     # the agent's own square is clean): the losses are 0, 0, 1 and 2 for each location
     @test sum(scores) / length(scores) == 2 * T - 3 / 4;
     @test sort(scores) == sort(repeat([2.0 * T, 2.0 * T, 2.0 * T - 1, 2.0 * T - 2], 2));
+    # in the order (A, B, location) of the answer, with A before B and Clean before Dirty, as in
+    # the community answer
+    local ordered = [book_score(last(vacuum_history(ReflexVacuumAgent, sA, sB, location, T)))
+                    for sA in ("Clean", "Dirty") for sB in ("Clean", "Dirty") for location in squares];
+    @test ordered == [2000, 2000, 1999, 2000, 2000, 1999, 1998, 1998];
+    @test sum(ordered) / 8 == 1999.25;
 end
 
 @testset "ch02_ex13" begin
@@ -201,7 +222,10 @@ end
 # A reflex agent with state that uses only the dirt and bump percepts: it keeps its position
 # relative to the start by dead reckoning and explores depth first, backtracking along its path.
 function bump_only_explorer()
+    # the turns go through the headings in this order, and the neighbors are tried east, west,
+    # (0, -1), (0, 1), as in the answer
     local headings = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+    local tried = [(1, 0), (-1, 0), (0, -1), (0, 1)];
     local pos, heading = (0, 0), (1, 0);
     local visited, blocked = Set([(0, 0)]), Set{Tuple{Int64, Int64}}();
     local path, plan = Tuple{Int64, Int64}[], String[];
@@ -237,7 +261,7 @@ function bump_only_explorer()
                 push!(visited, target);
             end
         end
-        for direction in headings
+        for direction in tried
             local n = (pos[1] + direction[1], pos[2] + direction[2]);
             if (!(n in visited) && !(n in blocked))
                 go(direction, false);
@@ -254,13 +278,27 @@ end
 
 @testset "ch02_ex15" begin
     # 2-Intelligent-Agent/ex_15
+    local finished = [];
     for (width, height, walls, dirt) in room_layouts
         local env = walled_room(width, height, walls, dirt);
         local cells = reachable(env, (1, 1));
         # every reachable square is entered, every wall bumped and every square left at most a
         # few times, each move needing at most 3 turns
-        local visited = run_and_track(env, Agent(PerceptFunctionProgram(bump_only_explorer())), (1, 1), 16 * length(cells));
+        local agent = Agent(PerceptFunctionProgram(bump_only_explorer()));
+        agent.heading = (1, 0);
+        add_object(env, agent, location=(1, 1));
+        local visited, done = Set([(1, 1)]), nothing;
+        for t in 1:(16 * length(cells))
+            aima.step(env);
+            push!(visited, agent.location);
+            if (done === nothing && visited == cells && !any(some_objects_at(env, d, Dirt) for d in dirt))
+                done = t;
+            end
+        end
         @test visited == cells;
         @test !any(some_objects_at(env, d, Dirt) for d in dirt);
+        push!(finished, (length(cells), done));
     end
+    # as in the community answer
+    @test finished == [(16, 36), (13, 35), (20, 79)];
 end
