@@ -49,6 +49,20 @@ end
     P = boolean_joint(["A", "B", "C"], (a, b, c) -> (c == xor(a, b)) ? 0.25 : 0.0);
     @test isapprox(enumerate_joint_ask("A", Dict("B"=>true), P)[true], enumerate_joint_ask("A", Dict(), P)[true]);
     @test !isapprox(enumerate_joint_ask("A", Dict("B"=>true, "C"=>true), P)[true], enumerate_joint_ask("A", Dict("C"=>true), P)[true]);
+    p(P, X, e) = enumerate_joint_ask(X, e, P)[true];
+    # as in the community answer: a and b mutually exclusive, P(a) = 0.3, P(b) = 0.5, c always true
+    local exclusive = Dict((true, false)=>0.3, (false, true)=>0.5, (false, false)=>0.2, (true, true)=>0.0);
+    P = boolean_joint(["A", "B", "C"], (a, b, c) -> c ? exclusive[(a, b)] : 0.0);
+    @test p(P, "A", Dict("B"=>true, "C"=>true)) == p(P, "B", Dict("A"=>true, "C"=>true)) == 0;
+    @test isapprox(p(P, "A", Dict("C"=>true)), 0.3) && isapprox(p(P, "B", Dict("C"=>true)), 0.5);
+    # statement 2: A independent of (B, C), but B = C, as in the community answer
+    P = boolean_joint(["A", "B", "C"], (a, b, c) -> (b == c) ? 0.25 : 0.0);
+    @test isapprox(p(P, "A", Dict("B"=>true, "C"=>true)), 0.5);
+    @test isapprox(p(P, "B", Dict("C"=>true)), 1) && isapprox(p(P, "B", Dict()), 0.5);
+    # statement 3: A = B xor C with B and C independent, as in the community answer
+    P = boolean_joint(["A", "B", "C"], (a, b, c) -> (a == (b != c)) ? 0.25 : 0.0);
+    @test isapprox(p(P, "A", Dict("B"=>true)), 0.5) && isapprox(p(P, "A", Dict("C"=>true)), 0.5);
+    @test p(P, "A", Dict("B"=>true, "C"=>true)) == 0;
 end
 
 # 13-Quantifying-Uncertainity/ex_8
@@ -60,6 +74,10 @@ end
     @test isapprox(toothache[true], entries((t, c, v) -> t && v) / entries((t, c, v) -> v));
     @test isapprox(toothache[true] + toothache[false], 1.0);
     @test isapprox(cavity_given_toothache_or_catch(dentist), entries((t, c, v) -> v && (t || c)) / entries((t, c, v) -> t || c));
+    # as in the community answer
+    @test isapprox(enumerate_joint_ask("Cavity", Dict(), dentist)[true], 0.2);
+    @test isapprox(toothache[true], 0.6);
+    @test isapprox(entries((t, c, v) -> v && (t || c)), 0.192) && isapprox(entries((t, c, v) -> !v && (t || c)), 0.224);
 end
 
 # 13-Quantifying-Uncertainity/ex_9
@@ -69,6 +87,9 @@ end
     @test isapprox(enumerate_joint_ask("Catch", Dict(), dentist)[true], entries((t, c, v) -> c));
     @test isapprox(enumerate_joint_ask("Cavity", Dict("Catch"=>true), dentist)[true], entries((t, c, v) -> c && v) / entries((t, c, v) -> c));
     @test isapprox(cavity_given_toothache_or_catch(dentist), 0.192 / 0.416);
+    # as in the community answer
+    @test isapprox(enumerate_joint_ask("Catch", Dict(), dentist)[true], 0.34);
+    @test round(enumerate_joint_ask("Cavity", Dict("Catch"=>true), dentist)[true], digits=4) == 0.5294;
 end
 
 # a disease and a test whose positive rate is 'sensitivity' with the disease and 'false_positive' without
@@ -84,6 +105,7 @@ bayes_rule(prior, sensitivity, false_positive) = prior * sensitivity / (prior * 
     @test isapprox(posterior_a, bayes_rule(0.01, 0.95, 0.10));
     @test isapprox(posterior_b, bayes_rule(0.01, 0.90, 0.05));
     @test posterior_b > posterior_a;
+    @test (round(posterior_a, digits=4), round(posterior_b, digits=4)) == (0.0876, 0.1538);    # as in the community answer
 end
 
 # 13-Quantifying-Uncertainity/ex_18
@@ -91,6 +113,7 @@ end
     local posterior = enumeration_ask("Disease", Dict("Positive"=>true), disease_test(1 / 10000, 0.99, 0.01))[true];
     @test isapprox(posterior, bayes_rule(1 / 10000, 0.99, 0.01));
     @test posterior < 0.01;
+    @test round(posterior, digits=4) == 0.0098;    # as in the community answer
 end
 
 # 13-Quantifying-Uncertainity/ex_19
@@ -98,6 +121,7 @@ end
     local posterior = enumeration_ask("Disease", Dict("Positive"=>true), disease_test(1 / 100000, 0.99, 0.01))[true];
     @test isapprox(posterior, bayes_rule(1 / 100000, 0.99, 0.01));
     @test posterior < enumeration_ask("Disease", Dict("Positive"=>true), disease_test(1 / 10000, 0.99, 0.01))[true];
+    @test round(posterior, digits=5) == 0.00099;    # as in the community answer
 end
 
 # 13-Quantifying-Uncertainity/ex_22
@@ -111,6 +135,11 @@ end
         # the procedure errs when a normal coin shows k heads, as a fake coin never shows a tail
         @test isapprox(aima.enumerate_all(bn.variables, merge(heads, Dict("Fake"=>false)), bn), (n - 1) / n / 2^k);
     end
+    # as in the community answer: 2^k / (2^k + n - 1), and an error of 0.014 for n = 10 and k = 6
+    local bn = BayesianNetwork(vcat([("Fake", "", 1 / 10)], [(string("Head", i), "Fake", Dict(true=>1.0, false=>0.5)) for i in 1:6]));
+    local heads = Dict(string("Head", i)=>true for i in 1:6);
+    @test round(aima.enumerate_all(bn.variables, merge(heads, Dict("Fake"=>false)), bn), digits=3) == 0.014;
+    @test isapprox(2 / (2 + 10 - 1), 2 / 11);
 end
 
 # 13-Quantifying-Uncertainity/ex_23
@@ -120,6 +149,9 @@ end
     local P = ProbabilityDistribution(variable_name="Meningitis", frequencies=unnormalized);
     @test isapprox(P[true] + P[false], 1.0);
     @test isapprox(P[true] / P[false], unnormalized[true] / unnormalized[false]);
+    # as in the community answer
+    @test isapprox(unnormalized[true], 0.000014) && isapprox(unnormalized[false], 0.0099998);
+    @test round(P[true], digits=4) == 0.0014;
 end
 
 # 13-Quantifying-Uncertainity/ex_26
@@ -128,6 +160,7 @@ end
     @test isapprox(enumeration_ask("Blue", Dict("LooksBlue"=>true), taxi(0.1))[true], bayes_rule(0.1, 0.75, 0.25));
     @test enumeration_ask("Blue", Dict("LooksBlue"=>true), taxi(0.1))[true] < 0.5;
     @test isapprox(enumeration_ask("Blue", Dict("LooksBlue"=>true), taxi(0.5))[true], 0.75);
+    @test isapprox(bayes_rule(0.1, 0.75, 0.25), 0.25);    # as in the community answer
 end
 
 # 13-Quantifying-Uncertainity/ex_27
@@ -144,6 +177,13 @@ end
         local expected = prior * like(true) / (prior * like(true) + (1 - prior) * like(false));
         @test isapprox(enumeration_ask("Cause", e, bn)[true], expected);
     end
+    # the network of the community answer: E1 and E3 observed, E2 not
+    local answer = BayesianNetwork([("Cause", "", 0.3), ("E1", "Cause", Dict(true=>0.8, false=>0.3)),
+                                    ("E2", "Cause", Dict(true=>0.4, false=>0.9)), ("E3", "Cause", Dict(true=>0.6, false=>0.5))]);
+    local unnormalized = Dict(c => (c ? 0.3 : 0.7) * (c ? 0.8 : 0.3) * (1 - (c ? 0.6 : 0.5)) for c in (true, false));
+    # as in the community answer
+    @test isapprox(unnormalized[true], 0.096) && isapprox(unnormalized[false], 0.105);
+    @test round(enumeration_ask("Cause", Dict("E1"=>true, "E3"=>false), answer)[true], digits=3) == 0.478;
 end
 
 # 13-Quantifying-Uncertainity/ex_28
@@ -153,6 +193,15 @@ end
     local learner = NaiveBayesLearner(Dict((c, 0.5) => CountingProbabilityDistribution(collect(words), default=1) for (c, words) in corpus), simple=true);
     @test predict(learner, ["goal", "team", "ball"]) == "sports";
     @test predict(learner, ["vote", "senate", "law"]) == "politics";
+    # the documents of the community answer, with the counts smoothed by one: "ball goal" (without
+    # "team", which occurs in every sport document) is sport, "vote law" politics
+    local vocabulary = ["ball", "goal", "team", "vote", "party", "law"];
+    local documents = [("ball goal team", "sport"), ("goal team", "sport"), ("ball team", "sport"),
+                        ("vote party", "politics"), ("party law", "politics"), ("vote law party", "politics")];
+    local examples = permutedims(reduce(hcat, [vcat(Any[Int(w in split(text)) for w in vocabulary], [label]) for (text, label) in documents]));
+    local discrete = NaiveBayesLearner(DataSet(examples=examples, attributes=collect(1:7), target=7), continuous=false);
+    @test predict(discrete, [1, 1, 0, 0, 0, 0, nothing]) == "sport";      # "ball goal", as in the community answer
+    @test predict(discrete, [0, 0, 0, 1, 0, 1, nothing]) == "politics";   # "vote law"
 end
 
 # the pits of the frontier [1,3], [2,2], [3,1] consistent with breezes in [1,2] and [2,1] (section 13.6)
@@ -176,6 +225,9 @@ consistent_frontier(p13, p22, p31) = (p13 || p22) && (p22 || p31);
     local independent = boolean_joint(frontier, (a, b, c) -> consistent_frontier(a, b, c) ? prod(x ? 0.2 : 0.8 for x in (a, b, c)) : 0.0);
     @test !isapprox(p13[true], enumerate_joint_ask("P13", Dict(), independent)[true], atol=1e-3);
     @test !isapprox(p22[true], enumerate_joint_ask("P22", Dict(), independent)[true], atol=1e-3);
+    # as in the community answer: 21/76 and 66/76, and 13/455 for two given squares
+    @test isapprox(p13[true], 21 / 76) && isapprox(p22[true], 66 / 76);
+    @test isapprox(binomial(13, 1) / binomial(15, 3), 13 / 455) && binomial(15, 3) == 455;
 end
 
 # 13-Quantifying-Uncertainity/ex_30
@@ -194,6 +246,7 @@ end
         else
             # with rare pits, one pit in [2,2] explains both breezes: [1,3] is almost surely safe
             @test p13 < 0.02 && p22 > 0.98;
+            @test (round(p13, digits=4), round(p22, digits=4)) == (0.0197, 0.9902);    # as in the community answer
         end
     end
 end
@@ -249,4 +302,173 @@ end
     end
     @test !provably_unsafe_risk && best;
     @test risks > 10;
+end
+
+@testset "ch13_ex4" begin
+    # 13-Quantifying-Uncertainity/ex_4
+    # the payoffs to Agent 1, who believes P(a) = 0.4, P(b) = 0.3 and P(a or b) = p_or, when Agent 2
+    # bets on a, on b and on not (a or b) at the odds that Agent 1 considers fair (Figure 13.2)
+    function de_finetti_payoffs(p_or; stake=10)
+        local payoffs = Dict{Tuple{Bool, Bool}, Float64}();
+        for a in (true, false), b in (true, false)
+            local total = sum(holds ? -stake * (1 - q) : stake * q for (holds, q) in ((a, 0.4), (b, 0.3)));
+            total = total + ((a || b) ? stake * (1 - p_or) : -stake * p_or);
+            payoffs[(a, b)] = round(total, digits=9);
+        end
+        return payoffs;
+    end
+    # as in the community answer: P(a & b) = 0.2, the two tables of payoffs, and zero expectation
+    @test isapprox(0.4 + 0.3 - 0.5, 0.2);
+    @test de_finetti_payoffs(0.5) == Dict((true, true)=>-8, (true, false)=>2, (false, true)=>2, (false, false)=>2);
+    @test de_finetti_payoffs(0.7) == Dict((true, true)=>-10, (true, false)=>0, (false, true)=>0, (false, false)=>0);
+    for (p_or, joint) in ((0.5, Dict((true, true)=>0.2, (true, false)=>0.2, (false, true)=>0.1, (false, false)=>0.5)),
+                        (0.7, Dict((true, true)=>0.0, (true, false)=>0.4, (false, true)=>0.3, (false, false)=>0.3)))
+        local P = boolean_joint(["A", "B"], (a, b) -> joint[(a, b)]);
+        @test isapprox(enumerate_joint_ask("A", Dict(), P)[true], 0.4) && isapprox(enumerate_joint_ask("B", Dict(), P)[true], 0.3);
+        @test isapprox(1 - joint[(false, false)], p_or);
+        @test isapprox(sum(joint[k] * de_finetti_payoffs(p_or)[k] for k in keys(joint)), 0, atol=1e-9);
+    end
+end
+
+@testset "ch13_ex5" begin
+    # 13-Quantifying-Uncertainity/ex_5
+    # as in the community answer: atomic events exclude each other, cover everything, and their
+    # disjunction over the models of a proposition is equivalent to it
+    local symbols = map(expr, ["X1", "X2", "X3"]);
+    local atoms = [associate("&", Tuple(v ? x : Expression("~", x) for (x, v) in zip(symbols, values)))
+                    for values in Iterators.product((true, false), (true, false), (true, false))][:];
+    for (i, a) in enumerate(atoms), b in atoms[(i + 1):end]
+        @test tt_entails(Expression("&", a, b), expr("A & ~A"));
+    end
+    @test tt_true(associate("|", Tuple(atoms)));
+    for phi in map(expr, ["X1 ==> (X2 | ~X3)", "(X1 <=> X2) & X3", "X1 | X2 | X3"])
+        local dnf = associate("|", Tuple(a for a in atoms if tt_entails(a, phi)));
+        @test tt_true(Expression("<=>", dnf, phi));
+    end
+end
+
+@testset "ch13_ex7" begin
+    # 13-Quantifying-Uncertainity/ex_7
+    # as in the community answer: hands, royal flushes and fours of a kind
+    local hands = binomial(52, 5);
+    @test hands == 2598960;
+    @test hands ÷ 4 == 649740 && hands % 4 == 0;
+    local fours = count(kicker ÷ 4 != r for r in 0:12 for kicker in 0:51);
+    @test fours == 624 && hands ÷ fours == 4165 && hands % fours == 0;
+end
+
+@testset "ch13_ex10" begin
+    # 13-Quantifying-Uncertainity/ex_10
+    # as in the community answer: E, needing 3 points against 5, wins with probability 99/128
+    p_win(a, b) = (a == 0) ? 1 // 1 : ((b == 0) ? 0 // 1 : (p_win(a - 1, b) + p_win(a, b - 1)) / 2);
+    @test p_win(3, 5) == 99 // 128;
+    for a in 1:6, b in 1:6
+        local n = a + b - 1;
+        @test p_win(a, b) == sum(binomial(n, k) for k in a:n) // 2^n;
+    end
+end
+
+@testset "ch13_ex11" begin
+    # 13-Quantifying-Uncertainity/ex_11
+    local symbols = ("bar", "bell", "lemon", "cherry");
+    function payout(w)
+        (w[1] == w[2] == w[3]) && return Dict("bar"=>20, "bell"=>15, "lemon"=>5, "cherry"=>3)[w[1]];
+        (w[1] == w[2] == "cherry") && return 2;
+        return (w[1] == "cherry") ? 1 : 0;
+    end
+    local outcomes = [(a, b, c) for a in symbols for b in symbols for c in symbols];
+    local payback = sum(payout(w) for w in outcomes) // length(outcomes);
+    @test payback == 61 // 64;                                       # as in the community answer
+    @test count(w -> payout(w) > 0, outcomes) // 64 == 19 // 64;      # as in the community answer
+    @test count(w -> payout(w) > 1, outcomes) // 64 == 7 // 64;       # as in the community answer
+    # Wald's identity: the coins decrease by at most 1 per play, so the player goes broke exactly at 0
+    @test 10 / (1 - payback) == 640 // 3;                            # as in the community answer
+end
+
+@testset "ch13_ex12" begin
+    # 13-Quantifying-Uncertainity/ex_12
+    # as in the community answer: payback 63/64, a payout with probability 19/64 (7/64 a net gain),
+    # mean 512 plays (Wald) and median 15 plays from 8 coins
+    local payout = Dict{Int64, Rational{Int64}}();
+    for reels in Iterators.product(fill(("BAR", "BELL", "LEMON", "CHERRY"), 3)...)
+        local win = (reels[1] == reels[2] == reels[3]) ? Dict("BAR"=>21, "BELL"=>16, "LEMON"=>5, "CHERRY"=>3)[reels[1]] :
+                    ((reels[1] == reels[2] == "CHERRY") ? 2 : ((reels[1] == "CHERRY") ? 1 : 0));
+        payout[win] = get(payout, win, 0 // 1) + 1 // 64;
+    end
+    @test sum(w * p for (w, p) in payout) == 63 // 64;
+    @test 1 - payout[0] == 19 // 64;
+    @test sum(p for (w, p) in payout if (w > 1)) == 7 // 64;
+    @test 8 / (1 - 63 // 64) == 512;
+    local coins, broke, t = Dict(8=>1.0), 0.0, 0;
+    while (broke < 0.5)
+        t = t + 1;
+        local next = Dict{Int64, Float64}();
+        for (c, p) in coins, (w, q) in payout
+            if (c - 1 + w == 0)
+                broke = broke + p * q;
+            else
+                next[c - 1 + w] = get(next, c - 1 + w, 0.0) + p * q;
+            end
+        end
+        coins = next;
+    end
+    @test t == 15 && isapprox(broke, 0.514, atol=5e-4);
+end
+
+@testset "ch13_ex13" begin
+    # 13-Quantifying-Uncertainity/ex_13
+    local eps, delta = 0.001, 0.01;
+    p_correct(n) = (1 - eps)^(n + 1) + (n + 1) * eps * (1 - eps)^n;
+    local n = 1;
+    while (p_correct(n + 1) >= 1 - delta)
+        n = n + 1;
+    end
+    @test n == 147;    # as in the community answer
+    @test round(p_correct(147), digits=6) == 0.990125 && round(p_correct(148), digits=6) == 0.989998;    # as in the community answer
+end
+
+@testset "ch13_ex14" begin
+    # 13-Quantifying-Uncertainity/ex_14
+    # as in the community answer: with eps = 0.002 and delta = 0.01 the largest n is 73
+    local eps, delta = 0.002, 0.01;
+    correct(n) = (1 - eps)^(n + 1) + (n + 1) * eps * (1 - eps)^n;
+    local n = 0;
+    while (correct(n + 1) >= 1 - delta)
+        n = n + 1;
+    end
+    @test n == 73;
+    @test isapprox(correct(73), 0.99018, atol=1e-5) && isapprox(correct(74), 0.98992, atol=1e-5);
+end
+
+@testset "ch13_ex17" begin
+    # 13-Quantifying-Uncertainity/ex_17
+    # as in the community answer: with x equal to 0.9 or 0.1, P(H2) = 0.5 but P(H2 | H1) = 0.82
+    local net = BayesianNetwork([("Bias", "", 0.5), ("H1", "Bias", Dict(true=>0.9, false=>0.1)), ("H2", "Bias", Dict(true=>0.9, false=>0.1))]);
+    @test isapprox(enumeration_ask("H2", Dict(), net)[true], 0.5);
+    @test isapprox(enumeration_ask("H2", Dict("H1"=>true), net)[true], 0.82);
+    for bias in (true, false)
+        @test isapprox(enumeration_ask("H2", Dict("H1"=>true, "Bias"=>bias), net)[true], bias ? 0.9 : 0.1);
+    end
+end
+
+@testset "ch13_ex25" begin
+    # 13-Quantifying-Uncertainity/ex_25
+    # as in the community answer: X and Y are independent given Z iff ag = ce and bh = df, the
+    # entries a, ..., h of the joint being in the order (T, T, T), (T, T, F), ..., (F, F, F)
+    local order = [(x, y, z) for x in (true, false) for y in (true, false) for z in (true, false)];
+    joint(entries) = boolean_joint(["X", "Y", "Z"], (x, y, z) -> entries[findfirst(==((x, y, z)), order)]);
+    cond_indep(P) = all(isapprox(enumerate_joint_ask("X", Dict("Y"=>y, "Z"=>z), P)[true], enumerate_joint_ask("X", Dict("Z"=>z), P)[true])
+                        for y in (true, false) for z in (true, false));
+    local rng = MersenneTwister(25);
+    for _ in 1:50
+        local pz, px, py = rand(rng), [rand(rng), rand(rng)], [rand(rng), rand(rng)];
+        local ent = [(z ? pz : 1 - pz) * (x ? px[z ? 1 : 2] : 1 - px[z ? 1 : 2]) * (y ? py[z ? 1 : 2] : 1 - py[z ? 1 : 2]) for (x, y, z) in order];
+        local (a, b, c, d, e, f, g, h) = ent;
+        @test cond_indep(joint(ent));
+        @test isapprox(a * g, c * e, atol=1e-12) && isapprox(b * h, d * f, atol=1e-12);
+        local noisy = [v + rand(rng) for v in ent];
+        noisy = noisy ./ sum(noisy);
+        (a, b, c, d, e, f, g, h) = noisy;
+        @test cond_indep(joint(noisy)) == (isapprox(a * g, c * e) && isapprox(b * h, d * f));
+    end
 end
