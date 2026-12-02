@@ -473,12 +473,35 @@ end
 @testset "ch07_ex26" begin
     # 7-Logical-Agents/ex_26
     check_clausal_form(S1_S6_EX26);
-    # as in the community answer, DPLL on the clauses with the symbols in alphabetical order ends
-    # with A, C, E false and D true (the calls on the way are not observable from outside the
-    # library, so they are not ported)
+    # as in the community answer: the calls of DPLL, branching on the symbols in alphabetical order; the
+    # recursion of aima.dpll() is written here with the same steps, to record the model of each call
     local sentence = associate("&", Tuple(S1_S6_EX26));
-    local model = aima.dpll(conjuncts(to_conjunctive_normal_form(sentence)), sort(proposition_symbols(sentence), by=string), Dict());
+    local clauses = conjuncts(to_conjunctive_normal_form(sentence));
+    local calls = String[];
+    local recorded;
+    recorded = function(symbols, model)
+        push!(calls, join([(v ? "" : "~") * string(k) for (k, v) in sort(collect(model), by=kv -> string(kv[1]))]));
+        local unknown = Expression[];
+        for c in clauses
+            local val = aima.pl_true(c, model=model);
+            (val == false) && return false;
+            (val != true) && push!(unknown, c);
+        end
+        isempty(unknown) && return model;
+        local P, value = aima.find_pure_symbol(symbols, unknown);
+        (P === nothing) && ((P, value) = aima.find_unit_clause(clauses, model));
+        (P !== nothing) && return recorded(aima.removeall(symbols, P), aima.extend(model, P, value));
+        P, value = aima.no_branching_heuristic(symbols, unknown);
+        local result = recorded(aima.removeall(symbols, P), aima.extend(model, P, value));
+        return (result isa Dict) ? result : recorded(aima.removeall(symbols, P), aima.extend(model, P, !value));
+    end
+    local symbols = sort(proposition_symbols(sentence), by=string);
+    local model = recorded(symbols, Dict());
+    @test calls == ["", "D", "AD", "ABD", "ABCD", "ABCD~F", "AB~CD", "AB~CDE", "A~BD", "A~BDF",
+                    "A~B~CDF", "A~B~CDEF", "~AD", "~AD~E", "~A~CD~E"];
     @test model == Dict(E("A")=>false, E("C")=>false, E("D")=>true, E("E")=>false);
+    # and the library reaches the same model
+    @test aima.dpll(clauses, symbols, Dict()) == model;
 end
 
 # a random k-CNF sentence with m clauses over n symbols, each clause of k distinct symbols
