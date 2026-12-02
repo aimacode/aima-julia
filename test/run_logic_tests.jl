@@ -784,3 +784,14 @@ end
 # Propositional-Logic-Sentence: a single symbol is its own only proposition symbol, without variables
 @test proposition_symbols(expr("P")) == [expr("P")] && isempty(variables(expr("P")));
 @test pl_true(expr("P"), model=Dict(expr("P")=>false)) == false;
+
+# CDCL with repeated literals and tautologies in a clause: (A | A | B) is a clause of 2 literals,
+# (A | ~A) is always true, and the model found satisfies the sentence whenever DPLL finds one
+for s in ["A | A | B", "A | ~A", "(A | A | B) & ~B", "(A | ~A) & B", "(A | A) & ~A", "(A | ~A | B) & (~B | ~B) & (B | C)",
+          "(A | A) & (~A | ~A)", "(A | ~A) & (B | B | ~C) & ~B & C"]
+    local model = cdcl_satisfiable(expr(s));
+    @test (model == false) == (dpll_satisfiable(expr(s)) == false);
+    (model == false) || @test pl_true(expr(s), model=merge(Dict(x=>false for x in proposition_symbols(expr(s))), model));
+end
+@test cdcl_satisfiable(expr("(A | A) & ~A")) == false && cdcl_satisfiable(expr("(A | A) & (~A | ~A)")) == false;
+@test cdcl_satisfiable(expr("(A | ~A) & B & ~B")) == false;
