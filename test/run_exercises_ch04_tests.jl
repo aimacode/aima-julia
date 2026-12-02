@@ -45,6 +45,28 @@ value(p::TourProblem, s::Vector{Int64}) = -aima.value(p.tsp, (s..., first(s)));
 
 permutations_of(v::Vector) = length(v) <= 1 ? [v] : [vcat([x], q) for (i, x) in enumerate(v) for q in permutations_of(deleteat!(copy(v), i))];
 
+# A tour as a permutation, whose neighbors reverse a segment that keeps the first city (2-opt).
+struct TwoOptTour <: AbstractProblem
+    initial::Vector{Int64}
+    tsp::TravelingSalesman
+end
+
+actions(p::TwoOptTour, s::Vector{Int64}) = [(i, j) for i in 2:length(s) for j in (i + 1):length(s)];
+get_result(p::TwoOptTour, s::Vector{Int64}, a::Tuple) = vcat(s[1:(a[1] - 1)], reverse(s[a[1]:a[2]]), s[(a[2] + 1):end]);
+path_cost(p::TwoOptTour, cost::Float64, s1::AbstractVector, a::Tuple, s2::AbstractVector) = cost + 1;
+value(p::TwoOptTour, s::Vector{Int64}) = -aima.value(p.tsp, (s..., first(s)));
+
+const answer_tsp_cities = [
+    Dict(1=>(0.23796462709189137, 0.5442292252959519), 2=>(0.36995516654807925, 0.6039200385961945), 3=>(0.625720304108054, 0.06552885923981311),
+        4=>(0.013167991554874137, 0.83746908209646), 5=>(0.25935401432800764, 0.23433096104669637), 6=>(0.9956448355104628, 0.47026350752244794),
+        7=>(0.8364614512743888, 0.47635320869933495)),
+    Dict(1=>(0.7953777363901549, 0.7710533444242457), 2=>(0.2936375589891831, 0.3999248364301772), 3=>(0.7572331227919857, 0.373923000357958),
+        4=>(0.35061715748682687, 0.536956842403011), 5=>(0.07617061945251735, 0.2614725429393774), 6=>(0.9867893552508322, 0.2487353446641133),
+        7=>(0.806722542500113, 0.005807666171849912)),
+    Dict(1=>(0.05889783655064684, 0.20075055214988602), 2=>(0.44029332129081866, 0.5713271788858642), 3=>(0.41979170818884726, 0.6723452075327679),
+        4=>(0.9906606717844875, 0.1260285590323753), 5=>(0.1624145537526681, 0.4821152789124664), 6=>(0.644515434616931, 0.7563054392595282),
+        7=>(0.4996130806972451, 0.8830574894234556))];
+
 @testset "ch04_ex3" begin
     # 4-Beyond-Classical-Search/ex_3
     local rng = MersenneTwister(3);
@@ -60,6 +82,18 @@ permutations_of(v::Vector) = length(v) <= 1 ? [v] : [vcat([x], q) for (i, x) in 
         @test all(value(p, get_result(p, tour, a)) <= value(p, tour) for a in actions(p, tour));
         @test astar_search(tsp).path_cost ≈ best;
     end
+    # the cities of the community answer, as aima-python draws them: the optimal tours, and the
+    # tours of 2-opt hill climbing from the tour 1, 2, ..., 7, which are optimal (the genetic
+    # algorithm of the answer draws its population with Python's generator, so it is not ported)
+    local optima = Float64[];
+    for cities in answer_tsp_cities
+        local tsp = TravelingSalesman(cities, initial=(1,));
+        local best = minimum(aima.value(tsp, (1, q..., 1)) for q in permutations_of(collect(2:7)));
+        push!(optima, round(best, digits=4));
+        local tour = hill_climbing(TwoOptTour(collect(1:7), tsp));
+        @test sort(tour) == collect(1:7) && aima.value(tsp, (tour..., first(tour))) ≈ best;   # as in the community answer
+    end
+    @test optima == [2.7012, 2.6456, 2.7664];    # as in the community answer
 end
 
 # The 8 queens with one queen in each column, moved within its column.
@@ -88,6 +122,8 @@ value(p::CompleteQueens, s::Vector{Int64}) = -attacking_pairs(s);
     local p = CompleteQueens(rand(rng, 1:8, 8));
     local s = random_restart_hill_climbing(p, (() -> rand(rng, 1:8, 8)), restarts=200);
     @test attacking_pairs(s) == 0;
+    # every state has 56 neighbours, as in the community answer
+    @test length(actions(p, p.initial)) == 56;
 end
 
 # Execute a conditional plan of the erratic vacuum world against every outcome of each action.
@@ -158,6 +194,19 @@ actions(p::SensorlessVacuum, b::Tuple) = ["Left", "Right", "Suck"];
 get_result(p::SensorlessVacuum, b::Tuple, a::String) = Tuple(sort(unique([vacuum_model(s, a) for s in b])));
 goal_test(p::SensorlessVacuum, b::Tuple) = all(s[2] == 0 && s[3] == 0 for s in b);
 
+# the sensorless vacuum world counting the nodes it expands
+mutable struct CountingBelief <: AbstractProblem
+    initial::Tuple
+    expanded::Int64
+end
+
+function actions(p::CountingBelief, b::Tuple)
+    p.expanded = p.expanded + 1;
+    return actions(SensorlessVacuum(b), b);
+end
+get_result(p::CountingBelief, b::Tuple, a::String) = get_result(SensorlessVacuum(b), b, a);
+goal_test(p::CountingBelief, b::Tuple) = goal_test(SensorlessVacuum(b), b);
+
 @testset "ch04_ex7" begin
     # 4-Beyond-Classical-Search/ex_7
     local physical = [(l, a, b) for l in 1:2 for a in 0:1 for b in 0:1];
@@ -170,6 +219,18 @@ goal_test(p::SensorlessVacuum, b::Tuple) = all(s[2] == 0 && s[3] == 0 for s in b
     @test h(p, Node{Tuple}(p.initial)) <= bfs.path_cost;
     @test all(h(p, n) <= bfs.path_cost - n.path_cost for n in path(bfs));
     @test astar_search(p, h=h).path_cost == bfs.path_cost;
+    # as in the community answer
+    @test sort(collect(values(hstar))) == [0, 0, 1, 1, 2, 2, 3, 3];
+    @test h(p, Node{Tuple}(p.initial)) == 3;
+    local subsets = [Tuple(sort([physical[i] for i in 1:8 if ((mask >> (i - 1)) & 1 == 1)])) for mask in 1:255];
+    @test count(h(p, Node{Tuple}(b)) == breadth_first_search(SensorlessVacuum(b)).path_cost for b in subsets) == 95;
+    local expanded = Int64[];
+    for heuristic in (h, ((q, n) -> 0.0))
+        local counted = CountingBelief(p.initial, 0);
+        astar_search(counted, h=heuristic);
+        push!(expanded, counted.expanded);
+    end
+    @test expanded == [10, 10];
 end
 
 # The sensorless erratic vacuum world (Fig. 4.9): an action not available in a state leaves it unchanged.
@@ -203,6 +264,11 @@ end
     local p = SensorlessErratic(Tuple("State_$i" for i in 1:8));
     @test breadth_first_search(p) === nothing;
     @test !any(goal_test(p, b) for b in reachable_beliefs(p));
+    # as in the community answer: only three belief states are reachable
+    local left, right = Tuple("State_$i" for i in (1, 3, 5, 7)), Tuple("State_$i" for i in (2, 4, 6, 8));
+    @test reachable_beliefs(p) == Set([p.initial, left, right]);
+    @test get_result(p, p.initial, "Suck") == p.initial;
+    @test get_result(p, left, "Suck") == left && get_result(p, right, "Suck") == right;
 end
 
 @testset "ch04_ex11" begin
@@ -210,6 +276,11 @@ end
     local p = SensorlessErratic(("State_1", "State_3", "State_5", "State_7"));
     @test breadth_first_search(p) === nothing;
     @test !any(goal_test(p, b) for b in reachable_beliefs(p));
+    # two belief states, Suck leaves each unchanged, as in the community answer
+    local left, right = p.initial, ("State_2", "State_4", "State_6", "State_8");
+    @test reachable_beliefs(p) == Set([left, right]);
+    @test get_result(p, left, "Suck") == left && get_result(p, right, "Suck") == right;
+    @test get_result(p, left, "Right") == right && get_result(p, right, "Left") == left;
 end
 
 # The unbounded grid, the state being the string "x,y"
@@ -252,6 +323,36 @@ function online_iterative_deepening(p::InfiniteGrid; max_depth::Int64=10)
     return nothing;
 end
 
+# the complete online agent of the community answer: depth-limited walks of growing limit from
+# the start, goal-testing the observed successors and walking back on failure; return the squares
+# it visits
+function visited_by_deepening(p::InfiniteGrid, start::String)
+    local visited = [start];
+    local dls;
+    dls = function(s, limit, path)
+        for a in actions(p, s)
+            if (goal_test(p, get_result(p, s, a)))
+                push!(visited, get_result(p, s, a));
+                return true;
+            end
+        end
+        limit == 0 && return false;
+        for a in actions(p, s)
+            local t = get_result(p, s, a);
+            if (!(t in path))
+                push!(visited, t);
+                dls(t, limit - 1, union(path, Set([t]))) && return true;
+                push!(visited, s);
+            end
+        end
+        return false;
+    end
+    for limit in 0:20
+        (goal_test(p, start) || dls(start, limit, Set([start]))) && return visited;
+    end
+    return nothing;
+end
+
 @testset "ch04_ex16" begin
     # 4-Beyond-Classical-Search/ex_16
     local p = InfiniteGrid("0,0", "1,-1");
@@ -266,7 +367,18 @@ end
     @test s == "100,0";
     local steps = online_iterative_deepening(p);
     @test !(steps === nothing) && steps <= 2 * (4 + 4 * 4);
+    # online DFS only walks along the positive x axis, as in the community answer
+    local seen, state, agent = Set{String}(), "0,0", OnlineDFSAgentProgram(InfiniteGrid("0,0", "1,-1"));
+    for _ in 1:50
+        push!(seen, state);
+        state = get_result(p, state, execute(agent, state));
+    end
+    @test seen == Set("$x,0" for x in 0:49);
+    # the complete agent of the answer, trying right, up, left, down and goal-testing the observed
+    # successors, visits (0, 0), (1, 0), (1, -1), as in the community answer
+    @test visited_by_deepening(InfiniteGrid("0,0", "1,-1"), "0,0") == ["0,0", "1,0", "1,-1"];
 end
+
 
 # The vacuum world in which a move may fail and leave the agent in place: the state is the string
 # of the location and of the dirt in A and in B, e.g., "A10".
@@ -313,6 +425,8 @@ end
     @test and_or_graph_search(GraphProblemStochastic(start, goals, graph)) === nothing;
     local policy = strong_cyclic_plan(graph, goals);
     @test haskey(policy, start);
+    # [Suck, L: Right, if State = 5 then L else Suck], as in the community answer
+    @test policy[start] == "Suck" && policy["A01"] == "Right" && policy["B01"] == "Suck";
     local rng = MersenneTwister(6);
     for _ in 1:50
         local state, steps = start, 0;
@@ -376,6 +490,38 @@ cell_name(c) = string(c[1], ",", c[2]);
     @test state == cell_name(grid_goal);
 end
 
+# The scene of the figure of the exercise, in the units of its drawing.
+const figure_polygons = [
+    [(1255.16, 585.992), (1073.1, 1214.09), (909.242, 585.992)],
+    [(1592.2, 792.758), (1716.1, 221.57), (1979.44, 470.551)],
+    [(1878.71, 672.465), (1878.71, 1491.73), (2402.12, 1491.73), (2402.12, 672.465)],
+    [(281.148, 26.1602), (281.148, 422.141), (1532.79, 422.141), (1532.79, 26.1602)],
+    [(221.973, 717.98), (656.637, 617.848), (893.313, 1136.71), (602.016, 1537.24), (146.875, 1127.61)],
+    [(2677.48, 444.898), (2679.76, 133.121), (2424.87, 5.67969), (2179.1, 151.328), (2179.1, 442.621), (2461.29, 633.781)],
+    [(2661.84, 1505.6), (2807.69, 1350.64), (2734.77, 584.961), (2470.41, 1387.1)],
+    [(1590.6, 1537.33), (1809.38, 1309.44), (1280.67, 999.52), (1280.67, 1500.86)]];
+const figure_start, figure_goal = (165.02, 204.059), (2880.02, 1479.07);
+
+@testset "ch04_ex15_figure" begin
+    # 4-Beyond-Classical-Search/ex_15
+    local world = PolygonWorld(figure_polygons, figure_goal, width=3000, height=1600);
+    local problem = PolygonNavigationProblem(figure_start, figure_goal, aima.polygon_obstacles(world));
+    local state, route = figure_start, [figure_start];
+    while (state != figure_goal)
+        local best = argmin(q -> aima.utils.distance(q, figure_goal), actions(problem, state));
+        @test aima.utils.distance(best, figure_goal) < aima.utils.distance(state, figure_goal);   # never stuck here
+        state = best;
+        push!(route, state);
+    end
+    # as in the community answer: pentagon left and top vertices, quadrilateral top-left corner,
+    # top of the thin quadrilateral, G; about 3816 against 3344
+    @test route == [figure_start, (146.875, 1127.61), (602.016, 1537.24), (1590.6, 1537.33), (2661.84, 1505.6), figure_goal];
+    local len = sum(aima.utils.distance(a, b) for (a, b) in zip(route, route[2:end]));
+    local shortest = astar_search(problem).path_cost;
+    @test round(len) == 3816 && round(shortest) == 3344;
+    @test round(len / shortest - 1, digits=2) == 0.14;
+end
+
 # the world of exercise 3.9, with the goal in the top right corner
 const polygon_world_obstacles = [[(2, 1), (4, 1), (4, 4), (2, 4)], [(5, 2), (7, 3), (6, 6)], [(1, 5), (3, 5), (3, 7), (1, 7)]];
 
@@ -425,6 +571,59 @@ end
         end
         @test runs_with_two_errors > 0;   # the agent overcomes two motion errors in a run
     end
-    # going back to where the error happened costs more than replanning from where one is
-    @test totals["replan"] < totals["back"];
+    # going back to where the error happened costs more than replanning from where one is, and
+    # than following the rest of the old route; the distances per episode of the community answer
+    # (11.63, 7.29 and 6.61) come from the motion errors drawn by Python's generator, so only
+    # their order is checked here
+    @test totals["replan"] < totals["back"] && totals["route"] < totals["back"];
+end
+
+@testset "ch04_ex13" begin
+    # 4-Beyond-Classical-Search/ex_13
+    local squares = [(x, y) for x in 1:3 for y in 1:3];
+    local edges = [(a, b) for a in squares for b in squares if (a < b && abs(a[1] - b[1]) + abs(a[2] - b[2]) == 1)];
+    @test length(edges) == 12;                                  # as in the community answer
+    @test 2^length(edges) == 4096;                              # as in the community answer
+    @test length(squares) * 2^length(edges) == 36864;           # as in the community answer
+    @test length(squares) * 3^length(edges) == 4782969;         # as in the community answer
+    # the moves out of (1, 1) that may be blocked by an internal wall
+    local open_moves = [d for (_, d) in directions4 if ((1 + d[1], 1 + d[2]) in squares)];
+    @test length(open_moves) == 2 && 2^length(open_moves) == 4; # as in the community answer
+end
+
+@testset "ch04_ex14" begin
+    # 4-Beyond-Classical-Search/ex_14
+    # as in the community answer: the depth-first contingency plan from (3, 3) to (1, 1) in the
+    # 3 x 3 maze with unknown internal walls, trying Left, Down, Right, Up, over all 2^12 wall
+    # configurations
+    local cells = [(x, y) for x in 1:3 for y in 1:3];
+    local edges = vcat([(c, (c[1] + 1, c[2])) for c in cells if (c[1] < 3)], [(c, (c[1], c[2] + 1)) for c in cells if (c[2] < 3)]);
+    local moves = [(-1, 0), (0, -1), (1, 0), (0, 1)];
+    function run_maze(walls)
+        # the percept is the vector of the legal moves (vectors, not tuples of varying length, so
+        # that the sets below do not compile a method for each length)
+        legal(c) = [m for m in moves if ((c[1] + m[1], c[2] + m[2]) in cells && !(Set([c, (c[1] + m[1], c[2] + m[2])]) in walls))];
+        local c, visited, route, percepts, n_moves = (3, 3), Set([(3, 3)]), [(3, 3)], [legal((3, 3))], 0;
+        while (c != (1, 1))
+            local new = [(c[1] + m[1], c[2] + m[2]) for m in legal(c) if !((c[1] + m[1], c[2] + m[2]) in visited)];
+            if (!isempty(new))
+                c = new[1];
+                push!(visited, c);
+                push!(route, c);
+            else
+                pop!(route);
+                isempty(route) && break;
+                c = route[end];
+            end
+            n_moves = n_moves + 1;
+            push!(percepts, legal(c));
+        end
+        return percepts, n_moves;
+    end
+    local runs = [run_maze(Set(Set(e) for (e, wall) in zip(edges, bits) if wall)) for bits in Iterators.product(fill((false, true), 12)...)];
+    local leaves = Set(first(r) for r in runs);
+    local nodes = Set(q[1:i] for q in leaves for i in 0:length(q));
+    @test length(Set(q[1] for q in leaves)) == 4;
+    @test length(leaves) == 706 && length(nodes) == 2989;
+    @test maximum(last(r) for r in runs) == 14;
 end
