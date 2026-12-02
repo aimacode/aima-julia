@@ -127,6 +127,56 @@ end
 legal_path(problem, node::Node) = all(any(get_result(problem, n.parent.state, a) == n.state for a in actions(problem, n.parent.state))
                                     for n in path(node)[2:end]);
 
+# Wraps any problem and counts the nodes it expands (the calls of actions()) and generates (the
+# calls of get_result()), as the succs and the states of the InstrumentedProblem of aima-python.
+mutable struct Counted{P} <: AbstractProblem
+    problem::P
+    initial::Any
+    expanded::Int64
+    generated::Int64
+end
+
+Counted(problem) = Counted(problem, problem.initial, 0, 0);
+
+function actions(p::Counted, s)
+    p.expanded = p.expanded + 1;
+    return actions(p.problem, s);
+end
+function get_result(p::Counted, s, a)
+    p.generated = p.generated + 1;
+    return get_result(p.problem, s, a);
+end
+goal_test(p::Counted, s) = goal_test(p.problem, s);
+path_cost(p::Counted, c::Float64, s1::Tuple, a, s2::Tuple) = path_cost(p.problem, c, s1, a, s2);
+path_cost(p::Counted, c::Float64, s1::String, a::String, s2::String) = path_cost(p.problem, c, s1, a, s2);
+heuristic(p::Counted, n::Node) = heuristic(p.problem, n);
+
+# the nodes expanded by the search, run on a counted copy of the problem
+function expansions(search::Function, problem; kwargs...)
+    local counted = Counted(problem);
+    search(counted; kwargs...);
+    return counted.expanded;
+end
+
+# The cost of a shallowest solution, by breadth-first search, of a problem with unit step costs.
+bfs_cost(p) = (node = breadth_first_search(p); (node === nothing) ? nothing : Float64(length(solution(node))));
+
+# all the states reachable from the initial state
+function reachable_states(problem)
+    local seen, frontier = Set([problem.initial]), [problem.initial];
+    while (!isempty(frontier))
+        local s = pop!(frontier);
+        for a in actions(problem, s)
+            local t = get_result(problem, s, a);
+            if (!(t in seen))
+                push!(seen, t);
+                push!(frontier, t);
+            end
+        end
+    end
+    return seen;
+end
+
 # The sequence-rewriting puzzle: AC = E, AB = BC, BB = E and Ex = x.
 struct Rewriting <: AbstractProblem
     initial::String
@@ -151,6 +201,17 @@ get_result(p::Rewriting, s::String, a::Tuple) = s[1:(a[1] - 1)] * a[3] * s[(a[1]
 goal_test(p::Rewriting, s::String) = (s == p.goal);
 path_cost(p::Rewriting, cost::Float64, s1::String, a::Tuple, s2::String) = cost + 1;
 
+# Painting a row of floor squares: the state is (square of the agent, painted squares); the agent
+# paints the square under itself or moves to an adjacent unpainted floor square.
+struct Painting <: AbstractProblem
+    initial::Tuple{Int64, Set{Int64}}
+    floor::Set{Int64}
+end
+
+actions(p::Painting, s::Tuple) = vcat((s[1] in s[2]) ? Any[] : Any["Paint"], Any[q for q in (s[1] - 1, s[1] + 1) if (q in p.floor && !(q in s[2]))]);
+get_result(p::Painting, s::Tuple, a) = (a == "Paint") ? (s[1], union(s[2], Set([s[1]]))) : (a, s[2]);
+goal_test(p::Painting, s::Tuple) = (s[2] == p.floor);
+
 @testset "ch03_ex2" begin
     # 3-Solving-Problems-By-Searching/ex_2
     # the rewriting rules never lengthen a sequence, so the space is finite: from ABABAECCEC
@@ -165,6 +226,15 @@ path_cost(p::Rewriting, cost::Float64, s1::String, a::Tuple, s2::String) = cost 
     # already at the goal, or with no rule to apply
     @test breadth_first_search(Rewriting("E", "E")).state == "E";
     @test breadth_first_search(Rewriting("C", "E")) === nothing;
+    # as in the community answer: 58 strings are reachable from ABABAECCEC
+    @test length(reachable_states(Rewriting("ABABAECCEC", "E"))) == 58;
+    # painting a row of 3 floor squares: from an end the squares are painted along a Hamiltonian
+    # path (2|F| - 1 = 5 actions); from the middle there is none, and the optimal solution enters
+    # the middle square twice (6 actions), as in the community answer; a disconnected floor has
+    # no solution
+    @test bfs_cost(Painting((0, Set{Int64}()), Set([0, 1, 2]))) == 5;
+    @test bfs_cost(Painting((1, Set{Int64}()), Set([0, 1, 2]))) == 6;
+    @test bfs_cost(Painting((0, Set{Int64}()), Set([0, 2]))) === nothing;
 end
 
 # A maze on the grid, formulated by unit moves (GridProblem) or by moves straight ahead that
@@ -234,6 +304,19 @@ path_cost(p::Friends, cost::Float64, s1::Tuple{String, String}, a::Tuple, s2::Tu
     cost + max(get_linked_nodes(p.graph, s1[1], b=s2[1]), get_linked_nodes(p.graph, s1[2], b=s2[2]));
 straight_line(p::Friends, s::Tuple) = aima.utils.distance(p.graph.locations[s[1]], p.graph.locations[s[2]]);
 
+# the friends on the chain and the triangle of the community answer: the state is (city of the
+# first, city of the second, cities seen by the first, cities seen by the second)
+struct ChainTriangle <: AbstractProblem
+    initial::NTuple{4, String}
+    roads::Dict{String, String}
+    revisits::Bool
+end
+
+actions(p::ChainTriangle, s::NTuple{4, String}) = [(string(a), string(b)) for a in p.roads[s[1]] for b in p.roads[s[2]]
+                                                    if (p.revisits || (!(a in s[3]) && !(b in s[4])))];
+get_result(p::ChainTriangle, s::NTuple{4, String}, a::Tuple) = (a[1], a[2], s[3] * a[1], s[4] * a[2]);
+goal_test(p::ChainTriangle, s::NTuple{4, String}) = (s[1] == s[2]);
+
 @testset "ch03_ex5" begin
     # 3-Solving-Problems-By-Searching/ex_5
     local p = Friends(("A", "B"), aima.romania);
@@ -249,6 +332,11 @@ straight_line(p::Friends, s::Tuple) = aima.utils.distance(p.graph.locations[s[1]
         overestimated = overestimated || (2 * straight_line(p, s) > cost);
     end
     @test overestimated;
+    # a chain A-B-C-D and a triangle D-E-F, friends in D and A: they meet after 3 turns, and only
+    # if some friend visits a city twice, as in the community answer
+    local roads = Dict("A"=>"B", "B"=>"AC", "C"=>"BD", "D"=>"CEF", "E"=>"DF", "F"=>"DE");
+    @test length(solution(breadth_first_search(ChainTriangle(("D", "A", "D", "A"), roads, true)))) == 3;
+    @test breadth_first_search(ChainTriangle(("D", "A", "D", "A"), roads, false)) === nothing;
 end
 
 @testset "ch03_ex6" begin
@@ -268,6 +356,9 @@ end
     local p = PourProblem((0, 0, 0), [1], (12, 8, 3));
     local node = breadth_first_search(p);
     @test 1 in node.state && legal_path(p, node);
+    # 468 states and a 3-action solution, as in the community answer
+    @test length(reachable_states(p)) <= 13 * 9 * 4 == 468;
+    @test [n.state for n in path(node)] == [(0, 0, 0), (12, 0, 0), (4, 8, 0), (1, 8, 3)];
     local neighbors = "SA: WA NT Q NSW V; NT: WA Q; NSW: Q V; T: ";
     local coloring = backtracking_search(MapColoringCSP(["R", "G", "B", "Y"], neighbors));
     local graph = parse_neighbors(neighbors);
@@ -302,6 +393,11 @@ goal_test(p::MissionariesCannibals, s::NTuple{3, Int64}) = (s == (0, 0, 0));
     @test all(safe(n.state[1], n.state[2]) for n in path(node));
     @test legal_path(p, node);
     @test length(solution(uniform_cost_search(p))) == 11;
+    # as in the community answer: 20 safe states, 16 reachable, and this optimal path
+    @test count(safe(m, c) for m in 0:3 for c in 0:3 for b in 0:1) == 20;
+    @test length(reachable_states(p)) == 16;
+    @test [n.state for n in path(node)] == [(3, 3, 1), (3, 1, 0), (3, 2, 1), (3, 0, 0), (3, 1, 1), (1, 1, 0),
+                                            (2, 2, 1), (0, 2, 0), (0, 3, 1), (0, 1, 0), (1, 1, 1), (0, 0, 0)];
 end
 
 @testset "ch03_ex17" begin
@@ -409,6 +505,46 @@ function iterative_lengthening_search(problem)
     return nothing;
 end
 
+# Iterative lengthening search as the community answer writes it: recursive depth-first searches
+# bounded by the path cost, without a check of the ancestors, counting the iterations.
+function iterations_of_lengthening(problem)
+    local limit, iterations = 0.0, 0;
+    while (true)
+        iterations = iterations + 1;
+        local discarded = Inf;
+        local dfs;
+        dfs = function(node)
+            goal_test(problem, node.state) && return node;
+            for child in expand(node, problem)
+                if (child.path_cost > limit)
+                    discarded = min(discarded, child.path_cost);
+                else
+                    local found = dfs(child);
+                    (found === nothing) || return found;
+                end
+            end
+            return nothing;
+        end
+        local found = dfs(Node{typeof(problem.initial)}(problem.initial));
+        (!(found === nothing) || discarded == Inf) && return found, iterations;
+        limit = discarded;
+    end
+end
+
+# the scrambled 8-puzzles and the random cities of the community answer, as aima-python draws them
+const answer_scrambles = Dict(21=>[(1, 2, 3, 4, 5, 6, 0, 7, 8), (4, 1, 3, 7, 2, 5, 0, 8, 6)],
+                            26=>[(1, 2, 3, 4, 8, 5, 0, 7, 6), (7, 4, 3, 8, 1, 5, 0, 2, 6), (1, 3, 5, 4, 2, 6, 7, 8, 0), (1, 3, 0, 4, 2, 8, 7, 6, 5)],
+                            36=>[(1, 2, 5, 4, 3, 8, 0, 7, 6), (0, 8, 3, 4, 7, 1, 2, 6, 5), (4, 1, 5, 3, 0, 6, 7, 2, 8), (4, 3, 8, 2, 1, 5, 7, 6, 0),
+                                (0, 5, 2, 1, 8, 3, 4, 7, 6), (1, 6, 3, 4, 0, 5, 7, 2, 8), (0, 2, 3, 1, 7, 6, 5, 4, 8), (4, 1, 3, 2, 6, 8, 7, 5, 0)],
+                            40=>[(2, 5, 0, 1, 3, 8, 4, 7, 6), (0, 7, 3, 8, 4, 1, 2, 6, 5), (0, 1, 5, 4, 3, 6, 7, 2, 8), (4, 1, 3, 2, 0, 8, 7, 6, 5),
+                                (5, 2, 0, 1, 8, 3, 4, 7, 6)]);
+const answer_cities = Dict(21=>Dict(1=>(0.16494947983319797, 0.6897669242175674), 2=>(0.6349999404047206, 0.4791004720574512),
+                                    3=>(0.21601434789390284, 0.7926333582002464), 4=>(0.8078543019534277, 0.5124562396375931),
+                                    5=>(0.5050841534700117, 0.2360563634962105)),
+                        26=>Dict(1=>(0.7472912662232836, 0.20275263234590968), 2=>(0.20515865409715361, 0.6007571260930179),
+                                3=>(0.056757287143710644, 0.7763286005792798), 4=>(0.7644111475143869, 0.04173628039785637),
+                                5=>(0.6833949433521145, 0.5027374637992491)));
+
 @testset "ch03_ex21" begin
     # 3-Solving-Problems-By-Searching/ex_21
     local s = random_puzzle(MersenneTwister(21), 8);
@@ -417,6 +553,22 @@ end
     local cities = Dict(i => (rand(rng, 0:100), rand(rng, 0:100)) for i in 1:5);
     local tsp = TravelingSalesman(cities, initial=(1,));
     @test iterative_lengthening_search(tsp).path_cost ≈ uniform_cost_search(tsp).path_cost;
+    # as in the community answer: d + 1 iterations with unit costs, and about one iteration per
+    # node with real-valued costs
+    local found = [];
+    for state in answer_scrambles[21]
+        local counted = Counted(EightPuzzle(state));
+        local node, iterations = iterations_of_lengthening(counted);
+        push!(found, (iterations, counted.expanded, expansions(uniform_cost_search, EightPuzzle(state))));
+    end
+    @test found == [(3, 12, 6), (7, 367, 56)];
+    local answer_tsp = TravelingSalesman(answer_cities[21], initial=(1,));
+    @test round(uniform_cost_search(answer_tsp).path_cost, digits=3) == 1.788;
+    local counted = Counted(answer_tsp);
+    local node, iterations = iterations_of_lengthening(counted);
+    @test node.path_cost ≈ uniform_cost_search(answer_tsp).path_cost;
+    @test (counted.expanded, iterations) == (1197, 49);
+    @test expansions(uniform_cost_search, answer_tsp) == 48;
 end
 
 @testset "ch03_ex22" begin
@@ -432,32 +584,35 @@ end
     @test length(ids.expanded) == div(n * (n - 1), 2);
 end
 
-# The n x n vacuum world as a search problem: (x, y, bit mask of the dirty squares).
+# The n x n vacuum world as a search problem: the state is ((row, column) of the agent, dirty
+# squares), row 0 at the top, and the moves are Up, Down, Left and Right.
 struct GridVacuum <: AbstractProblem
-    initial::NTuple{3, Int64}
+    initial::Tuple{Tuple{Int64, Int64}, Set{Tuple{Int64, Int64}}}
     n::Int64
 end
 
-const vacuum_moves = ["Left"=>(-1, 0), "Right"=>(1, 0), "Up"=>(0, 1), "Down"=>(0, -1)];
-dirt_bit(p::GridVacuum, x, y) = 1 << ((y - 1) * p.n + x - 1);
+const vacuum_moves = ["Up"=>(-1, 0), "Down"=>(1, 0), "Left"=>(0, -1), "Right"=>(0, 1)];
 
-function actions(p::GridVacuum, s::NTuple{3, Int64})
-    return vcat([a for (a, d) in vacuum_moves if (1 <= s[1] + d[1] <= p.n && 1 <= s[2] + d[2] <= p.n)], ["Suck"]);
+function actions(p::GridVacuum, s::Tuple)
+    local (r, c), dirt = s;
+    return vcat(((r, c) in dirt) ? ["Suck"] : String[],
+                [a for (a, (dr, dc)) in vacuum_moves if (0 <= r + dr < p.n && 0 <= c + dc < p.n)]);
 end
 
-function get_result(p::GridVacuum, s::NTuple{3, Int64}, a::String)
-    a == "Suck" && return (s[1], s[2], s[3] & ~dirt_bit(p, s[1], s[2]));
-    local d = last(vacuum_moves[findfirst(m -> first(m) == a, vacuum_moves)]);
-    return (s[1] + d[1], s[2] + d[2], s[3]);
+function get_result(p::GridVacuum, s::Tuple, a::String)
+    local (r, c), dirt = s;
+    a == "Suck" && return ((r, c), setdiff(dirt, Set([(r, c)])));
+    local (dr, dc) = last(vacuum_moves[findfirst(m -> first(m) == a, vacuum_moves)]);
+    return ((r + dr, c + dc), dirt);
 end
-goal_test(p::GridVacuum, s::NTuple{3, Int64}) = (s[3] == 0);
-# each dirty square needs a Suck
-heuristic(p::GridVacuum, n::Node) = Float64(count_ones(n.state[3]));
+goal_test(p::GridVacuum, s::Tuple) = isempty(s[2]);
+# one Suck for each dirty square, plus the distance to the farthest one
+heuristic(p::GridVacuum, n::Node) = Float64(length(n.state[2]) +
+                                            maximum((abs(n.state[1][1] - x) + abs(n.state[1][2] - y) for (x, y) in n.state[2]), init=0));
 
 @testset "ch03_ex24" begin
     # 3-Solving-Problems-By-Searching/ex_24
-    local p0 = GridVacuum((2, 2, 0), 3);
-    local p = GridVacuum((2, 2, dirt_bit(p0, 1, 3) | dirt_bit(p0, 2, 3) | dirt_bit(p0, 3, 3)), 3);
+    local p = GridVacuum(((1, 1), Set([(0, 0), (0, 1), (0, 2)])), 3);
     local ucs = uniform_cost_search(p);
     local astar = astar_search(p);
     @test ucs.path_cost == astar.path_cost == 7;
@@ -465,9 +620,19 @@ heuristic(p::GridVacuum, n::Node) = Float64(count_ones(n.state[3]));
     for a in solution(astar)
         s = get_result(p, s, a);
     end
-    @test s[3] == 0;
+    @test goal_test(p, s);
     # with no dirt the start is the goal
-    @test solution(astar_search(p0)) == [];
+    @test solution(astar_search(GridVacuum(((1, 1), Set{Tuple{Int64, Int64}}()), 3))) == [];
+    # as in the community answer: the plan, and the nodes generated by each search
+    @test solution(astar) == ["Up", "Suck", "Left", "Suck", "Right", "Right", "Suck"];
+    local generated = Dict{String, Int64}();
+    for (name, search) in (("astar_search", astar_search), ("breadth_first_search", breadth_first_search),
+                            ("uniform_cost_search", uniform_cost_search))
+        local counted = Counted(p);
+        search(counted);
+        generated[name] = counted.generated;
+    end
+    @test generated == Dict("astar_search"=>64, "breadth_first_search"=>114, "uniform_cost_search"=>145);
 end
 
 @testset "ch03_ex26" begin
@@ -479,6 +644,28 @@ end
         local astar = astar_search(EightPuzzle(s), h=manhattan);
         @test rbfs.path_cost == astar.path_cost == distances[s];
     end
+    # as in the community answer: (optimal cost, A*, RBFS) on the scrambles of the answer; the
+    # expansions of RBFS with a noisy heuristic depend on the noise drawn, so only its optimality
+    # is checked
+    local table = [];
+    local noise_rng = MersenneTwister(26);
+    for state in answer_scrambles[26]
+        local cost = astar_search(EightPuzzle(state), h=manhattan).path_cost;
+        local noise = Dict{NTuple{9, Int64}, Float64}();
+        local noisy = (p, n) -> manhattan(n.state) + get!(() -> 0.1 * rand(noise_rng), noise, n.state);
+        @test recursive_best_first_search(EightPuzzle(state), h=MemoizedFunction(noisy)).path_cost == cost;
+        push!(table, (cost, expansions(astar_search, EightPuzzle(state), h=manhattan),
+                        expansions(recursive_best_first_search, EightPuzzle(state), h=MemoizedFunction(manhattan))));
+    end
+    @test table == [(4, 4, 4), (12, 20, 12), (6, 7, 6), (8, 13, 8)];
+    local tsp = TravelingSalesman(answer_cities[26], initial=(1,));
+    @test round(astar_search(tsp).path_cost, digits=3) == 2.173;
+    @test recursive_best_first_search(tsp, h=MemoizedFunction(heuristic)).path_cost ≈ astar_search(tsp).path_cost;
+    # the answer counts 136 expansions of RBFS; here they are 132, because the optimal tour and its
+    # reverse have the same cost up to the rounding of the sums, and the rounding in a different
+    # order of the additions sends RBFS into the other one at the end (both are optimal)
+    @test expansions(recursive_best_first_search, tsp, h=MemoizedFunction(heuristic)) in (132, 136);
+    @test expansions(astar_search, tsp) == 42;
 end
 
 # A GraphProblem that records the states it expands, and stops expanding after 'cap' of them.
@@ -512,6 +699,9 @@ heuristic(p::RecordingGraphProblem, n::Node) = heuristic(p.problem, n);
     local f = [uniform_cost_search(GraphProblem("L", s, aima.romania)).path_cost + heuristic(lb, Node{String}(s))
                 for s in recorded.expanded];
     @test issorted(f);
+    # as in the community answer: the order of expansion (Timisoara before Pitesti), and the cost
+    @test recorded.expanded == ["L", "M", "D", "C", "T", "P"];
+    @test astar.path_cost == 504;
 end
 
 @testset "ch03_ex29" begin
@@ -524,6 +714,12 @@ end
     @test optimal == 5.0;
     @test all(h[s] <= uniform_cost_search(WeightedDigraph(s, 4, edges)).path_cost for s in 0:4);
     @test astar_search(p).path_cost > optimal;
+    # the graph of the community answer: h(A) = 11 is admissible but inconsistent on A -> C, and
+    # A* returns S, B, C, G of cost 14 instead of the optimal 12
+    local answer = WeightedDigraph(0, 4, Dict(0=>[(1, 1.0), (2, 1.0)], 1=>[(3, 1.0)], 2=>[(3, 3.0)], 3=>[(4, 10.0)]),
+                                    h=Dict(0=>0.0, 1=>11.0, 2=>0.0, 3=>0.0, 4=>0.0));
+    @test uniform_cost_search(answer).path_cost == 12 && astar_search(answer).path_cost == 14;
+    @test [n.state for n in path(astar_search(answer))] == [0, 2, 3, 4];
 end
 
 @testset "ch03_ex31" begin
@@ -575,6 +771,18 @@ end
     # from Fagaras the tree search reaches Iasi along the optimal route
     local tree = greedy_best_first_tree_search(RecordingGraphProblem(fagaras_iasi), (n -> heuristic(fagaras_iasi, n)));
     @test tree.path_cost == uniform_cost_search(fagaras_iasi).path_cost;
+    # as in the community answer: graph search still finds the optimal 530 from Iasi
+    @test (greedy(iasi_fagaras).path_cost, uniform_cost_search(iasi_fagaras).path_cost) == (530, 530);
+    # and between Arad and Bucharest greedy search is misled in both directions
+    for (a, b) in (("A", "B"), ("B", "A"))
+        @test greedy(GraphProblem(a, b, aima.romania)).path_cost == 450;
+        @test uniform_cost_search(GraphProblem(a, b, aima.romania)).path_cost == 418;
+    end
+    local cities = sort(collect(keys(aima.romania.locations)));
+    local misled = count(all(greedy(q).path_cost > uniform_cost_search(q).path_cost
+                            for q in (GraphProblem(a, b, aima.romania), GraphProblem(b, a, aima.romania)))
+                        for (i, a) in enumerate(cities) for b in cities[(i + 1):end]);
+    @test misled == 41;
 end
 
 @testset "ch03_ex36" begin
@@ -592,6 +800,19 @@ end
         suboptimal = suboptimal || (cost > distances[s]);
     end
     @test suboptimal;
+    # as in the community answer: a noise of at most c = 3 added to the Manhattan distance costs
+    # at most c, and on the scrambles of the answer nothing (the noise is drawn here by Julia's
+    # generator, so the instances are those of the answer but not the noise)
+    local noise_rng = MersenneTwister(36);
+    for state in answer_scrambles[36]
+        local noise = Dict{NTuple{9, Int64}, Float64}();
+        local noisy = (p, n) -> get!(() -> manhattan(n.state) + rand(noise_rng, 0:3), noise, n.state);
+        @test astar_search(EightPuzzle(state), h=noisy).path_cost <= distances[state] + 3;
+    end
+    # twice the Manhattan distance overestimates and misleads A* on this instance
+    local state = (4, 3, 0, 5, 2, 8, 7, 6, 1);
+    @test (manhattan(state), distances[state]) == (12, 16);
+    @test astar_search(EightPuzzle(state), h=twice).path_cost == 18;
 end
 
 @testset "ch03_ex37" begin
@@ -635,6 +856,9 @@ end
         @test misplaced(s) <= gaschnig(s) <= distances[s];
     end
     @test gaschnig(puzzle_goal) == 0;
+    # as in the community answer
+    local state = (1, 5, 6, 4, 2, 3, 7, 0, 8);
+    @test (misplaced(state), manhattan(state), gaschnig(state), distances[state]) == (5, 5, 7, 13);
 end
 
 @testset "ch03_ex40" begin
@@ -653,10 +877,25 @@ end
         @test expanded["manhattan"] <= expanded["misplaced"];
         @test expanded["max"] <= expanded["gaschnig"];
     end
+    # with the goal of Nilsson's sequence score (blank in the centre), 181440 states are reachable
+    # and the farthest are 30 moves away, as in the community answer
+    local centre = (1, 2, 3, 8, 0, 4, 7, 6, 5);
+    local p = EightPuzzle(centre, goal=centre);
+    local depth, frontier = Dict(centre => 0), [centre];
+    local i = 1;
+    while (i <= length(frontier))
+        local st = frontier[i];
+        i = i + 1;
+        for a in actions(p, st)
+            local child = get_result(p, st, a);
+            if (!haskey(depth, child))
+                depth[child] = depth[st] + 1;
+                push!(frontier, child);
+            end
+        end
+    end
+    @test length(depth) == 181440 && maximum(values(depth)) == 30;
 end
-
-# The cost of a shallowest solution, by breadth-first search, of a problem with unit step costs.
-bfs_cost(p) = (node = breadth_first_search(p); (node === nothing) ? nothing : Float64(length(solution(node))));
 
 # Coloring the nine 3x3 sub-squares one at a time, row by row, so that adjacent sub-squares differ:
 # the state is the string of the colors so far.
@@ -688,6 +927,10 @@ goal_test(p::SubSquareColoring, s::String) = (length(s) == 9);
         @test all(s[i] != s[i + 3] for i in 1:6);
     end
     @test breadth_first_tree_search(p).state in solutions;
+    # the two checkerboards, with 5 and 4 red sub-squares (45 and 36 recolourings of the all-blue
+    # grid), as in the community answer
+    @test sort(solutions) == ["BRBRBRBRB", "RBRBRBRBR"];
+    @test sort([9 * count(==('R'), s) for s in solutions]) == [36, 45];
 end
 
 # The shortest path among polygonal obstacles: the states are the start, the goal and the vertices
@@ -782,6 +1025,33 @@ path_cost(p::VehiclesProblem, c::Float64, s1::Tuple, a::Tuple, s2::Tuple) = c + 
         local h = (q, node) -> Float64(maximum(cld(abs(x - gx) + abs(y - gy), 2) for ((x, y), (gx, gy)) in zip(node.state, q.goal)));
         @test astar_search(p, h=h).path_cost == bfs_cost(p);
     end
+    # as in the community answer, for n = 3: with vehicle 2 on its goal, vehicle 1 hops over it
+    # while vehicle 3 moves up, so the true cost 1 is below max h_i = 2
+    local p = VehiclesProblem(3);
+    local state = ((1, 3), (2, 3), (1, 2));
+    @test p.goal in actions(p, state);
+    @test [abs(x - gx) + abs(y - gy) for ((x, y), (gx, gy)) in zip(state, p.goal)] == [2, 0, 1];
+    # over the 504 states, max h_i overestimates in 130 of them and min h_i never does
+    local cells = [(x, y) for x in 1:3 for y in 1:3];
+    local states = [(a, b, c) for a in cells for b in cells for c in cells if allunique((a, b, c))];
+    local predecessors = Dict(st => Tuple[] for st in states);
+    for st in states, t in actions(p, st)
+        push!(predecessors[t], st);
+    end
+    local cost, frontier = Dict{Tuple, Int64}(p.goal => 0), Tuple[p.goal];
+    while (!isempty(frontier))
+        local st = popfirst!(frontier);
+        for q in predecessors[st]
+            if (!haskey(cost, q))
+                cost[q] = cost[st] + 1;
+                push!(frontier, q);
+            end
+        end
+    end
+    @test length(predecessors) == length(cost) == 504;
+    local h_i(st) = [abs(x - gx) + abs(y - gy) for ((x, y), (gx, gy)) in zip(st, p.goal)];
+    @test count(maximum(h_i(st)) > c for (st, c) in cost) == 130;
+    @test !any(minimum(h_i(st)) > c for (st, c) in cost);
 end
 
 # Knights on a 5 x 5 board, each moving to its own goal square; at each step any of them makes a
@@ -827,5 +1097,83 @@ end
         # the largest of the distances of the knights to their goals is admissible
         local h = (q, node) -> Float64(maximum(t[s] for (t, s) in zip(tables, node.state)));
         @test astar_search(p, h=h).path_cost == bfs_cost(p);
+        # as in the community answer: both take 4 actions
+        @test bfs_cost(p) == 4;
+    end
+    # as in the community answer: the sum of the single-knight costs overestimates
+    @test knight_distances((4, 4), 5)[(0, 0)] + knight_distances((3, 4), 5)[(1, 0)] == 6;
+    # and the branching factor is 9^k - 1 when the knights are far apart
+    for k in (2, 3)
+        local far = Tuple((10 * i, 10 * i) for i in 1:k);
+        @test length(actions(KnightsProblem(far, far, 40), far)) == 9^k - 1;
+    end
+end
+
+@testset "ch03_ex7" begin
+    # 3-Solving-Problems-By-Searching/ex_7
+    # the states of the incremental formulation, by expanding the whole search tree
+    function count_states(problem)
+        local stack, n = Any[problem.initial], 0;
+        while (!isempty(stack))
+            local state = pop!(stack);
+            n = n + 1;
+            append!(stack, [get_result(problem, state, row) for row in actions(problem, state)]);
+        end
+        return n;
+    end
+    lower_bound(n) = prod(n - 3 * i for i in 0:(div(n + 2, 3) - 1));
+    @test count_states(NQueensProblem(8)) == 2057;    # as in the community answer
+    @test count_states(NQueensProblem(10)) == 35539;  # as in the community answer
+    @test round(factorial(8)^(1 / 3)) == 34;          # as in the community answer
+    @test round(factorial(10)^(1 / 3)) == 154;        # as in the community answer
+    @test all(big(lower_bound(n))^3 >= factorial(big(n)) for n in 1:39);
+    @test round(Float64(factorial(big(28)))^(1 / 3) / 1e9, digits=1) == 6.7;    # as in the community answer
+    @test round(Float64(factorial(big(30)))^(1 / 3) / 1e10, digits=1) == 6.4;   # as in the community answer
+    @test round(Float64(factorial(big(32)))^(1 / 3) / 1e11, digits=1) == 6.4;   # as in the community answer
+end
+
+@testset "ch03_ex19" begin
+    # 3-Solving-Problems-By-Searching/ex_19
+    # (number of pieces, pegs, holes) of each kind of track piece
+    local pieces = Dict("straight"=>(12, 1, 1), "curved"=>(16, 1, 1), "fork1"=>(2, 2, 1), "fork2"=>(2, 1, 2));
+    local pegs = sum(n * p for (n, p, h) in values(pieces));
+    local holes = sum(n * h for (n, p, h) in values(pieces));
+    @test (pegs, holes) == (34, 34);                  # as in the community answer
+    @test (pegs - 2, holes - 1) == (32, 33);          # as in the community answer
+    @test (pegs - 1, holes - 2) == (33, 32);          # as in the community answer
+    local open_connectors = 2 + pieces["fork1"][1] + pieces["fork2"][1];
+    @test open_connectors == 6;                       # as in the community answer
+    local bound = prod(big(open_connectors * 4 * (32 - k)) for k in 1:31);
+    @test bound == big(24)^31 * factorial(big(31));
+    # the leading digit and the exponent of a number written as d.e+n
+    order(x) = (e = floor(Int64, log10(x)); (round(Int64, Float64(x / big(10)^e)), e));
+    @test order(bound) == (5, 76);                    # as in the community answer
+    local identical = factorial(big(12)) * factorial(big(16)) * 2 * 2;
+    @test order(identical) == (4, 22);                # as in the community answer
+    @test order(bound / identical) == (1, 54);        # as in the community answer
+end
+
+# A binary tree of depth d, with steps of cost 2 and every leaf a goal.
+struct BinaryTree <: AbstractProblem
+    initial::Tuple
+    d::Int64
+end
+
+actions(p::BinaryTree, s::Tuple) = (length(s) < p.d) ? [0, 1] : Int64[];
+get_result(p::BinaryTree, s::Tuple, a::Int64) = (s..., a);
+goal_test(p::BinaryTree, s::Tuple) = (length(s) == p.d);
+path_cost(p::BinaryTree, c::Float64, s1::Tuple, a::Int64, s2::Tuple) = c + 2;
+
+@testset "ch03_ex30" begin
+    # 3-Solving-Problems-By-Searching/ex_30
+    # as in the community answer: with h = h* - 1 off the goals, A* expands all the 2^d - 1 nodes
+    # above them
+    for d in 1:7
+        local counted = Counted(BinaryTree((), d));
+        local h = (p, n) -> Float64(max(2 * (d - length(n.state)) - 1, 0));
+        # the error 1 is within log2 h*
+        @test all(1 <= log2(2 * (d - k)) for k in 0:(d - 1));
+        @test astar_search(counted, h=h).path_cost == 2 * d;
+        @test counted.expanded == 2^d - 1;
     end
 end
