@@ -218,7 +218,8 @@ examples_positive = [Dict([map(expr, ("x", "Philip"))]),
 examples_negative = [Dict([map(expr, ("x", "Elizabeth"))]),
                     Dict([map(expr, ("x", "Sarah"))])];
 
-@test (choose_literal(small_family, literals, (examples_positive, examples_negative)) == expr("Male(x)"));
+# with the gain of the book Father(x, y) wins (2.49 against 1.16 for Male(x)), as in aima-python
+@test (choose_literal(small_family, literals, (examples_positive, examples_negative)) == expr("Father(x, y)"));
 
 # Initialize target literal and examples for new_clause().
 
@@ -266,6 +267,24 @@ clause = new_clause(test_network, (examples_positive, examples_negative), target
 @test (length(new_literals(small_family, (expr("p"), []))) == 8);
 
 @test (length(new_literals(small_family, (expr("p & q"), []))) == 20);
+
+# a literal already in the body is not a candidate again
+@test !(expr("Father(x, y)") in new_literals(small_family, (expr("Parent(x, y)"), [expr("Father(x, y)")])));
+
+# on a clause with 5 variables, P(u, v) gives 6 * 6 - 1 = 35 literals up to the renaming of the new
+# variables; Q(u, v, w) gives 125 with old variables only, 3 * 25 + 3 * 5 = 90 with one new variable and
+# 3 * 5 = 15 with two, i.e., 230 (not the 7^3 - 8 = 335 tuples)
+let literals = new_literals(FOILKnowledgeBase([expr("P(A, B)"), expr("Q(A, B, C)")]), (expr("T(a, b, c, d, e)"), Expression[]))
+    @test (count(l -> l.operator == "P", literals) == 35 && count(l -> l.operator == "Q", literals) == 230);
+end
+
+# the order of the literals is the same on every call, up to the names of the new variables
+let kb = FOILKnowledgeBase([expr("P(A, B)"), expr("Q(A)"), expr("R(A, B, C)")]),
+    shape = l -> string(l.operator, Tuple((a.operator in ("x", "y", "z")) ? a.operator : "new" for a in l.arguments))
+    local first_call = collect(map(shape, new_literals(kb, (expr("T(x, y, z)"), [expr("P(x, y)")]))));
+    @test (first_call == collect(map(shape, new_literals(kb, (expr("T(x, y, z)"), [expr("P(x, y)")])))));
+    @test (first_call[1:3] == ["P(\"x\", \"x\")", "P(\"x\", \"z\")", "P(\"x\", \"new\")"]);
+end
 
 # Initialize examples Tuple and target literal for foil().
 

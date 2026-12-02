@@ -424,23 +424,37 @@ end
 """
     new_literals(fkb::FOILKnowledgeBase, clause::Tuple{Expression, AbstractVector})
 
-Return a Tuple of literals given the known predicate symbols in the FOIL knowledge base 'fkb'
-and the horn clause 'clause'.
-
-Each literal in the returned literals share at least 1 variable with the given horn clause.
+Return a Tuple of the candidate literals (section 19.5.3) for the body of the horn clause 'clause':
+each known predicate symbol applied to variables, at least one of which already appears in the clause,
+and none of which is a literal already in the body. Two literals that differ only by the names of their
+new variables are the same candidate, and only one of them is generated: the new variables are introduced
+in a fixed order (the first new argument is always the first new variable, and so on), so that, e.g., a
+binary predicate on a clause with 5 variables gives 35 literals (exercise 19.7) and a ternary one 230. The
+literals come in a deterministic order (the predicates sorted by name and arity, the old variables in the
+order in which they appear in the clause), so that the ties of choose_literal() do not depend on the
+iteration order of a Set.
 """
 function new_literals(fkb::FOILKnowledgeBase, clause::Tuple{Expression, AbstractVector})
-    local share_known_variables::Set = variables(clause[1]);
-    for literal in clause[2]
-        union!(share_known_variables, variables(literal));
+    local old_variables = Expression[];
+    for literal in vcat([clause[1]], collect(clause[2]))
+        for x in subexpressions(literal)
+            if (is_logic_variable(x) && !(x in old_variables))
+                push!(old_variables, x);
+            end
+        end
     end
     local result::Tuple = ();
-    for (predicate, arity) in fkb.predicate_symbols
-        local new_variables::Set = Set(collect(standardize_variables(expr("x"), standardize_variables_counter)
-                                                for i in 1:(arity - 1)));
-        for arguments in iterable_cartesian_product(fill(union(share_known_variables, new_variables), arity))
-            if (any((variable in share_known_variables) for variable in arguments))
-                result = Tuple((result..., Expression(predicate, arguments...,)));
+    for (predicate, arity) in sort(collect(fkb.predicate_symbols))
+        local new_variables = [standardize_variables(expr("x"), standardize_variables_counter) for i in 1:(arity - 1)];
+        # reversed, so that the last argument varies fastest
+        for arguments in (reverse(t) for t in Iterators.product(fill(vcat(old_variables, new_variables), arity)...))
+            local used = [v for v in arguments if (v in new_variables)];
+            (length(used) == arity) && continue;
+            # the distinct new variables, in order of appearance, must be the first ones
+            (unique(used) != new_variables[1:length(unique(used))]) && continue;
+            local literal = Expression(predicate, arguments...);
+            if (!(literal in clause[2]))
+                result = Tuple((result..., literal));
             end
         end
     end
@@ -450,7 +464,10 @@ end
 """
     choose_literal(fkb::FOILKnowledgeBase, literals::Tuple, examples::Tuple{AbstractVector, AbstractVector})
 
-Return the best literal from the given literals 'literals' by comparing the information gained.
+Return the best literal from the given literals 'literals' by the information gain
+T (log2(p1 / (p1 + n1)) - log2(p0 / (p0 + n0))), where p0, n0 are the positive and negative examples, p1,
+n1 their extensions that satisfy the literal and T the positive examples with some extension; on a tie
+the first of the best literals is returned.
 """
 function choose_literal(fkb::FOILKnowledgeBase, literals::Tuple, examples::Tuple{AbstractVector, AbstractVector})
     local information_gain::Function = (function(literal::Expression)
@@ -474,7 +491,8 @@ function choose_literal(fkb::FOILKnowledgeBase, literals::Tuple, examples::Tuple
                                                     T = T + 1;
                                                 end
                                             end
-                                            return (literal, (T * log((extended_examples_positive * (examples_positive + examples_negative) + 0.0001)/((extended_examples_positive + extended_examples_negative) * examples_positive))));
+                                            return (literal, T * (log2(extended_examples_positive / (extended_examples_positive + extended_examples_negative) + 1e-12)
+                                                                  - log2(examples_positive / (examples_positive + examples_negative))));
                                         end);
 
     local gains::Tuple = map(information_gain, literals);
