@@ -10,7 +10,7 @@ const TESTS = ["agent", "search", "util", "game", "game_theory", "csp", "logic",
                "exercises_ch10", "exercises_ch11", "exercises_ch12", "exercises_ch13",
                "exercises_ch14", "exercises_ch15", "exercises_ch16", "exercises_ch17",
                "exercises_ch18", "exercises_ch19", "exercises_ch20", "exercises_ch21",
-               "exercises_ch22", "exercises_ch23", "exercises_ch25"];
+               "exercises_ch22", "exercises_ch23", "exercises_ch24", "exercises_ch25"];
 
 const CI = get(ENV, "GITHUB_ACTIONS", "") == "true";
 
