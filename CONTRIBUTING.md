@@ -33,7 +33,7 @@ Beyond the above rules, we use the [Julia Style Guide](https://docs.julialang.or
 
 - One line comments start with a space after the # sign.
 - Use 4 spaces instead of tabs.
-- Docstrings say what each argument does; the name of the argument is usually enough.
+- Docstrings describe the arguments whose names do not already make their role clear.
 - Not all constants have to be uppercase.
 - Parenthesize expressions consisting of multiple subexpressions to avoid confusion.
 
