@@ -21,13 +21,28 @@ function check_candy(p_strawberry, p_round, p_red)
 end
 
 # 16-Making-Simple-Decisions/ex_6
+candy_network(p, p_round, p_red) = BayesianNetwork([("Strawberry", "", p), ("Round", "Strawberry", Dict(true=>p_round[1], false=>p_round[2])),
+                                                    ("Red", "Strawberry", Dict(true=>p_red[1], false=>p_red[2]))]);
+
 @testset "ch16_ex6" begin
     check_candy(0.75, (0.7, 0.1), (0.7, 0.1));
+    # as in the community answer
+    local bn = candy_network(0.75, (0.7, 0.1), (0.7, 0.1));
+    @test enumeration_ask("Red", Dict(), bn)[true] ≈ 0.55;
+    @test enumeration_ask("Red", Dict("Round"=>true), bn)[true] ≈ 0.37 / 0.55;
+    @test enumeration_ask("Strawberry", Dict("Round"=>true, "Red"=>true), bn)[true] ≈ 0.3675 / 0.37;
+    @test round(0.3675 / 0.37, digits=3) == 0.993;
+    @test enumeration_ask("Strawberry", Dict("Red"=>true), bn)[true] ≈ 0.525 / 0.55 && enumeration_ask("Strawberry", Dict("Red"=>false), bn)[true] ≈ 0.5;
 end
 
 # 16-Making-Simple-Decisions/ex_7
 @testset "ch16_ex7" begin
     check_candy(0.7, (0.8, 0.1), (0.8, 0.1));
+    # as in the community answer
+    local bn = candy_network(0.7, (0.8, 0.1), (0.8, 0.1));
+    @test enumeration_ask("Red", Dict(), bn)[true] ≈ 0.59;
+    @test enumeration_ask("Strawberry", Dict("Round"=>true, "Red"=>true), bn)[true] ≈ 0.448 / 0.451;
+    @test round(0.448 / 0.451, digits=4) == 0.9933;
 end
 
 # 16-Making-Simple-Decisions/ex_20
@@ -47,6 +62,15 @@ end
     @test vpi(agent, "Rain") >= vpi(agent, "Forecast");
     local dn = DecisionNetwork(bn, "Rain", enumeration_ask, ((a, s) -> s ? 1.0 : 0.0));
     @test best_action(dn) == "Rain" && get_expected_utility(dn, "Rain", Dict("Forecast"=>true)) ≈ enumeration_ask("Rain", Dict("Forecast"=>true), bn)[true];
+    # the oil network of the community answer: drilling and passing are both worth 0, the survey
+    # 8.4 and the oil 12, as in the community answer
+    local oil = BayesianNetwork([("Oil", "", 0.4), ("Survey", "Oil", Dict(true=>0.9, false=>0.2))]);
+    local driller = InformationGatheringAgentProgram(oil, ["drill", "pass"], ((a, w) -> (a == "drill") ? (w["Oil"] ? 30.0 : -20.0) : 0.0),
+                                                    ["Oil"], ["Survey", "Oil"], (v -> 0.0));
+    @test isapprox(expected_utility(driller, "drill", Dict()), 0, atol=1e-12) && expected_utility(driller, "pass", Dict()) == 0;
+    @test vpi(driller, "Survey") ≈ 8.4 && vpi(driller, "Oil") ≈ 12;
+    @test first(best_action(driller, Dict("Survey"=>true))) == "drill" && first(best_action(driller, Dict("Survey"=>false))) == "pass";
+    @test enumeration_ask("Oil", Dict("Survey"=>true), oil)[true] ≈ 0.75;
 end
 
 # 16-Making-Simple-Decisions/ex_21
@@ -61,6 +85,8 @@ end
     @test eu(true) ≈ by_hand(true) && eu(false) ≈ by_hand(false);
     @test eu(true) ≈ 1620.0 && eu(false) ≈ 1300.0;
     @test argmax(eu, [true, false]) == true;
+    # as in the community answer
+    @test enumeration_ask("P", Dict("B"=>true), bn)[true] ≈ 0.86 && enumeration_ask("P", Dict("B"=>false), bn)[true] ≈ 0.65;
 end
 
 # 16-Making-Simple-Decisions/ex_23
@@ -79,6 +105,13 @@ end
     # the test cannot change the decision, so it is worth nothing and it is not worth its cost
     @test isapprox(vpi(agent, "Pass"), 0.0, atol=1e-9);
     @test execute(agent, Dict()) == "Buy";
+    # as in the community answer
+    @test p_pass ≈ 0.665;
+    @test round(enumeration_ask("Good", Dict("Pass"=>true), bn)[true], digits=4) == 0.8421;
+    @test round(enumeration_ask("Good", Dict("Pass"=>false), bn)[true], digits=4) == 0.4179;
+    @test expected_utility(agent, "Buy", Dict("Pass"=>true)) ≈ 259 / 0.665 && expected_utility(agent, "Buy", Dict("Pass"=>false)) ≈ 31 / 0.335;
+    @test round(259 / 0.665, digits=2) == 389.47 && round(31 / 0.335, digits=2) == 92.54;
+    @test first(best_action(agent, Dict("Pass"=>true))) == first(best_action(agent, Dict("Pass"=>false))) == "Buy";
 end
 
 # 16-Making-Simple-Decisions/ex_24
@@ -107,6 +140,8 @@ end
     local first_e1 = sum(0.5 * (sum(0.5 * last(best_action(agent, Dict("E1"=>e1, "E2"=>e2))) for e2 in (true, false))) for e1 in (true, false));
     local first_e2 = sum(0.5 * (sum(0.5 * last(best_action(agent, Dict("E1"=>e1, "E2"=>e2))) for e1 in (true, false))) for e2 in (true, false));
     @test first_e1 ≈ first_e2 ≈ both;
+    # as in the community answer
+    @test now ≈ 0.5 && last(best_action(agent, Dict("E1"=>true))) ≈ 0.5 && both - now ≈ 0.5;
 end
 
 # the airport-siting decision network: the chance nodes AirTraffic, Litigation and Construction do
@@ -168,4 +203,151 @@ end
     @test first(best_action(first(airport(noise_scale=0.5)), Dict())) == "North";
     @test first(best_action(first(airport(noise_weight=3.0)), Dict())) == "East";
     @test all(vpi(agent, v) >= -1e-12 for v in agent.utility_variables);
+end
+
+# the root of a continuous function f that changes sign on [a, b], by bisection
+function bisect(f, a, b; tolerance=1e-12)
+    local fa = f(a);
+    while (b - a > tolerance)
+        local m = (a + b) / 2;
+        if (sign(f(m)) == sign(fa))
+            a, fa = m, f(m);
+        else
+            b = m;
+        end
+    end
+    return (a + b) / 2;
+end
+
+# the expected maximum of k independent standard normal variables, the integral of
+# x k phi(x) Phi(x)^(k - 1) on [-12, 12] by the trapezoidal rule, with Phi integrated along
+function expected_max_normal(k; h=1e-4)
+    local xs = collect(-12:h:12);
+    local phi = exp.(-xs .^ 2 ./ 2) ./ sqrt(2 * pi);
+    local Phi = cumsum(vcat([0.0], (phi[1:(end - 1)] .+ phi[2:end]) .* (h / 2)));
+    local integrand = xs .* k .* phi .* Phi .^ (k - 1);
+    return sum((integrand[1:(end - 1)] .+ integrand[2:end]) .* (h / 2));
+end
+
+@testset "ch16_ex1" begin
+    # 16-Making-Simple-Decisions/ex_1
+    # at most 5 of 20 calibrated quartile intervals hit
+    local p = sum(binomial(20, k) for k in 0:5) / 2^20;
+    @test round(p, digits=2) == 0.02;                           # as in the community answer
+    @test round(sqrt(20 * 0.5 * 0.5), digits=1) == 2.2;          # as in the community answer
+end
+
+@testset "ch16_ex2" begin
+    # 16-Making-Simple-Decisions/ex_2
+    local e4, e10 = expected_max_normal(4), expected_max_normal(10);
+    @test round(e4, digits=2) == 1.03 && round(e10, digits=2) == 1.54;    # as in the community answer
+    @test round(e10 - e4, digits=2) == 0.51;                              # as in the community answer
+end
+
+@testset "ch16_ex3" begin
+    # 16-Making-Simple-Decisions/ex_3
+    local e5, e11 = expected_max_normal(5), expected_max_normal(11);
+    @test round(e5, digits=2) == 1.16 && round(e11, digits=2) == 1.59;    # as in the community answer
+    @test round(e11 - e5, digits=2) == 0.42;                              # as in the community answer
+end
+
+@testset "ch16_ex4" begin
+    # 16-Making-Simple-Decisions/ex_4
+    local a, b = 3.0, 1.0;
+    local eu = sum(2.0^-n * (a * log2(2.0^n) + b) for n in 1:199);
+    @test isapprox(eu, 2 * a + b) && isapprox(eu, a * log2(4) + b);    # as in the community answer
+    # the largest price for the St. Petersburg game with log2 utility and k of wealth
+    max_price(k; terms=200) = bisect(c -> sum(2.0^-n * log2(k - c + 2.0^n) for n in 1:(terms - 1)) - log2(k), 0, k + 1.999);
+    local table = Dict(1=>2.82, 10=>4.97, 100=>7.79, 1000=>10.95, 10000=>14.24, 10^6=>20.87, 10^9=>30.84);
+    for (k, price) in table
+        @test round(max_price(k), digits=2) == price;    # as in the community answer
+    end
+end
+
+@testset "ch16_ex10" begin
+    # 16-Making-Simple-Decisions/ex_10
+    local emv = 10 / 50 + 1_000_000 / 2_000_000 - 1;
+    @test isapprox(emv, -0.3);    # as in the community answer
+    # EU(buy) = (1/50) 10 U1 + U_M / 2e6 > U1  <=>  U_M > 1.6e6 U1 (with U1 = U(S_k+1) = 1)
+    eu_buy(u_million) = 10 / 50 + u_million / 2_000_000;
+    @test isapprox(eu_buy(1_600_000), 1);    # as in the community answer
+    @test eu_buy(1_600_001) > 1 > eu_buy(1_000_000);
+end
+
+@testset "ch16_ex11" begin
+    # 16-Making-Simple-Decisions/ex_11
+    local M2 = 10000;
+    U(x, R) = (1 - exp(-x / R)) / (1 - exp(-M2 / R));
+    # the certainty equivalent 3000 for [0.5, 10000; 0.5, 0]
+    local R = bisect(R -> U(3000, R) - 0.5, 100, 1e6, tolerance=1e-9);
+    @test round(R, digits=-1) == 5550;    # as in the community answer
+    local table = Dict(500=>0.10, 1000=>0.20, 2000=>0.36, 3000=>0.50, 5000=>0.71, 7500=>0.89);
+    for (m, p) in table
+        @test round(U(m, R), digits=2) == p;    # as in the community answer
+    end
+end
+
+# (U(sure), EU([p, prize; 1 - p, 0]), certainty equivalent) for U(x) = -exp(-x / R)
+function exponential_utility_lottery(R, sure, p, prize)
+    U(x) = -exp(-x / R);
+    local eu = p * U(prize) + (1 - p) * U(0);
+    return U(sure), eu, -R * log(-eu);
+end
+
+# R at which 100 for sure ~ [0.5, 500; 0.5, 0] with U(x) = -exp(-x / R)
+indifference_R() = bisect(R -> -exp(-100 / R) + 0.5 * exp(-500 / R) + 0.5, 10, 10000);
+
+@testset "ch16_ex14" begin
+    # 16-Making-Simple-Decisions/ex_14
+    local sure, lottery, ce = exponential_utility_lottery(500, 500, 0.6, 5000);
+    @test round(sure, digits=4) == -0.3679 && round(lottery, digits=4) == -0.4000;    # as in the community answer
+    @test sure > lottery && round(ce) == 458;                                         # as in the community answer
+    local R = indifference_R();
+    @test round(R, digits=2) == 152.38 && round(exp(-100 / R), digits=4) == 0.5188;   # as in the community answer
+end
+
+@testset "ch16_ex15" begin
+    # 16-Making-Simple-Decisions/ex_15
+    local sure, lottery, ce = exponential_utility_lottery(400, 400, 0.6, 5000);
+    @test round(sure, digits=4) == -0.3679 && round(lottery, digits=4) == -0.4000;    # as in the community answer
+    @test sure > lottery && round(ce) == 367;                                         # as in the community answer
+    @test round(indifference_R()) == 152;                                             # as in the community answer
+end
+
+@testset "ch16_ex16" begin
+    # 16-Making-Simple-Decisions/ex_16
+    local game1, game2 = [(0.5, 100), (0.5, 0)], [(0.25, 100), (0.5, 50), (0.25, 0)];
+    mean(g) = sum(p * x for (p, x) in g);
+    var(g) = sum(p * (x - mean(g))^2 for (p, x) in g);
+    @test mean(game1) == mean(game2) == 50;                  # as in the community answer
+    @test var(game1) == 2500 && var(game2) == 1250;           # as in the community answer
+    eu(g, U) = sum(p * U(x) for (p, x) in g);
+    for U in (sqrt, (x -> log(1 + x)))    # risk averse: game 2 preferred
+        @test eu(game2, U) > eu(game1, U);
+    end
+    @test eu(game2, x -> x * x) < eu(game1, x -> x * x);     # risk seeking: game 1 preferred
+end
+
+@testset "ch16_ex17" begin
+    # 16-Making-Simple-Decisions/ex_17
+    local g = Dict((0, 0)=>0, (0, 1)=>1, (1, 1)=>2, (1, 0)=>3);
+    V(x) = 4 * x[1] + g[(x[2], x[3])];
+    local outcomes = [(a, b, c) for a in 0:1 for b in 0:1 for c in 0:1];
+    @test sort(outcomes, by=V) == [(0, 0, 0), (0, 0, 1), (0, 1, 1), (0, 1, 0),
+                                    (1, 0, 0), (1, 0, 1), (1, 1, 1), (1, 1, 0)];    # as in the community answer
+    # is the order of the outcomes differing only on the pair the same for every value of the third?
+    function preferentially_independent(pair)
+        local (i, j), k = pair, 6 - sum(pair);
+        function order(z)
+            function outcome(a, b)
+                local x = zeros(Int64, 3);
+                x[i], x[j], x[k] = a, b, z;
+                return Tuple(x);
+            end
+            return sort([(a, b) for a in 0:1 for b in 0:1], by=(ab -> V(outcome(ab...))));
+        end
+        return order(0) == order(1);
+    end
+    @test preferentially_independent((1, 2)) && preferentially_independent((2, 3));    # as in the community answer
+    @test !preferentially_independent((1, 3));                                       # as in the community answer
 end
