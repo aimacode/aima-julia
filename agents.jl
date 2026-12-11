@@ -674,7 +674,7 @@ end
 """
     percept(e, agent, act)
 
-Returns a percept representing what the agent perceives in the enviroment.
+Returns a percept representing what the agent perceives in the environment.
 """
 function percept(e::T1, a::T2, act::T3) where {T1 <: Environment, T2 <: EnvironmentAgent, T3 <: String}    #implement this later
     println("percept() is not implemented yet for ", typeof(e), "!");
