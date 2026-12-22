@@ -91,6 +91,32 @@ let v = (c -> length(c)^2)
     @test is_in_core(["a", "b", "c"], v, core_point(["a", "b", "c"], v));
 end
 
+# BACKWARD-INDUCTION: [Fig. 5.2] on a zero-sum game backward induction is minimax, MAX plays A1 for
+# the value 3 and MIN answers B1, C1 and D3
+function as_tree(game::AbstractGame, state)
+    if (aima.terminal_test(game, state))
+        return (aima.utility(game, state, "MAX"), aima.utility(game, state, "MIN"));
+    end
+    local player = (aima.to_move(game, state) == "MAX") ? 1 : 2;
+    return (player, [a=>as_tree(game, aima.result(game, state, a)) for a in aima.actions(game, state)]);
+end
+
+let game = Figure52Game(), (payoffs, strategy) = backward_induction(as_tree(game, game.initial))
+    @test payoffs == (3, -3);
+    @test strategy == Dict(()=>"A1", ("A1",)=>"B1", ("A2",)=>"C1", ("A3",)=>"D3");
+end
+
+# the prisoner's dilemma played in turn, Ali first: refusing never pays
+let tree = (1, ["testify"=>(2, ["testify"=>(-5, -5), "refuse"=>(0, -10)]),
+                "refuse"=>(2, ["testify"=>(-10, 0), "refuse"=>(-1, -1)])])
+    local payoffs, strategy = backward_induction(tree);
+    @test payoffs == (-5, -5);
+    @test strategy == Dict(()=>"testify", ("testify",)=>"testify", ("refuse",)=>"testify");
+end
+
+# a leaf is its own solution
+@test backward_induction((1, 2)) == ((1, 2), Dict());
+
 condorcet_paradox = [["a", "b", "c"], ["c", "a", "b"], ["b", "c", "a"]];
 election = vcat(fill(["a", "b", "c"], 4), fill(["b", "c", "a"], 3), fill(["c", "b", "a"], 2));
 

@@ -4,7 +4,7 @@ using LinearAlgebra;
 export dominates, dominant_strategy, iterated_dominance, pure_nash_equilibria, solve_zero_sum_game,
         shapley_value, is_in_core, plurality_winner, borda_winner, condorcet_winner,
         vickrey_auction, contract_net, alternating_offers_bargaining,
-        mixed_nash_equilibria, core_point, is_core_empty;
+        mixed_nash_equilibria, core_point, is_core_empty, backward_induction;
 
 #=
 
@@ -269,6 +269,36 @@ division of v(N) leaves some coalition that would be better off on its own.
 """
 function is_core_empty(players::AbstractVector, characteristic_function::Function)
     return core_point(players, characteristic_function) === nothing;
+end
+
+"""
+    backward_induction(tree; history::Tuple=())
+
+Solve a finite extensive-form game of perfect information by backward induction (section 18.2.4).
+A leaf of 'tree' is a tuple of payoffs, one per player (the players being numbered from 1); a
+decision node is a pair (player, [action => subtree, ...]), where player chooses the action. At each
+node the player picks the action whose subtree gives it the largest payoff (the first such action,
+on ties), so the choices make up a subgame-perfect equilibrium. The result is (payoffs, strategy),
+the payoffs of the equilibrium and the strategy as a Dict from the history of a decision node (the
+tuple of the actions that lead to it from the root) to the action chosen there; the equilibrium path
+is the sequence of the actions chosen from the root on.
+"""
+function backward_induction(tree::Tuple; history::Tuple=())
+    if (!(length(tree) == 2 && tree[2] isa AbstractVector))
+        return tree, Dict{Tuple, Any}();
+    end
+    local player, moves = tree;
+    local strategy = Dict{Tuple, Any}();
+    local best = nothing;
+    for (action, subtree) in moves
+        local payoffs, substrategy = backward_induction(subtree, history=(history..., action));
+        merge!(strategy, substrategy);
+        if (best === nothing || payoffs[player] > best[2][player])
+            best = (action, payoffs);
+        end
+    end
+    strategy[history] = best[1];
+    return best[2], strategy;
 end
 
 """
