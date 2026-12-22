@@ -11,7 +11,7 @@ const TESTS = ["agent", "search", "util", "game", "game_theory", "csp", "logic",
                "exercises_ch14", "exercises_ch15", "exercises_ch16", "exercises_ch17",
                "exercises_ch18", "exercises_ch19", "exercises_ch20", "exercises_ch21",
                "exercises_ch22", "exercises_ch23", "exercises_ch24", "exercises_ch25",
-               "exercises_ch4e5", "exercises_ch4e6", "exercises_ch4e7", "exercises_ch4e14", "exercises_ch4e16", "exercises_ch4e17", "exercises_ch4e18", "exercises_ch4e20",
+               "exercises_ch4e5", "exercises_ch4e6", "exercises_ch4e7", "exercises_ch4e12", "exercises_ch4e14", "exercises_ch4e16", "exercises_ch4e17", "exercises_ch4e18", "exercises_ch4e20",
                "exercises_ch4e23"];
 
 const CI = get(ENV, "GITHUB_ACTIONS", "") == "true";
