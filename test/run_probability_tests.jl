@@ -655,6 +655,15 @@ let agent = InformationGatheringAgentProgram(aima.burglary_network, ["CallPolice
     @test execute(agent, Dict()) == "Ignore";
 end
 
+# INFORMATION-GATHERING-AGENT on a discrete network: a three-valued weather decides the umbrella
+let weather = DiscreteBayesianNetwork([("W", "", ["sun", "cloud", "rain"], Dict(()=>[0.5, 0.3, 0.2]))]),
+    agent = InformationGatheringAgentProgram(weather, ["take", "leave"], ((a, s) -> (a == "take") ? 1.0 : ((s["W"] == "rain") ? -10.0 : 2.0)),
+                                            ["W"], ["W"], (v -> 0.1))
+    @test expected_utility(agent, "leave", Dict()) ≈ 0.8 * 2.0 - 0.2 * 10.0;
+    @test vpi(agent, "W") ≈ 0.8 * 2.0 + 0.2 * 1.0 - 1.0;
+    @test execute(agent, Dict()) == ("Request", "W");
+end
+
 # Decision-Network: a certain outcome has the expected utility of that outcome
 let dn = DecisionNetwork(deterministic_network, "B", enumeration_ask, ((a, s) -> s ? 5.0 : -1.0))
     @test get_expected_utility(dn, "B", Dict("A"=>true)) ≈ -1.0;
