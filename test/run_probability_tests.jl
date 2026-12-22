@@ -830,3 +830,15 @@ let rng = MersenneTwister(9), m = ContinuousMonteCarloLocalizationMap(10, 10, ob
         @test length(lost) == 50 && all(s in S for s in lost) && length(unique(lost)) > 10;
     end
 end
+
+# [Section 12.4] Weather is independent of Cavity: each entry of the joint is a product such as
+# 0.2 * 0.6, which the conditional distributions match only up to rounding
+let P = JointProbabilityDistribution(["Cavity", "Weather"]),
+    weather = Dict("sunny"=>0.6, "rain"=>0.1, "cloudy"=>0.29, "snow"=>0.01)
+    for (cavity, p) in [(true, 0.2), (false, 0.8)], (w, q) in weather
+        P[(cavity, w)] = p * q;
+    end
+    @test is_independent(["Cavity", "Weather"], P);
+    P[(true, "sunny")], P[(true, "rain")] = 0.2 * 0.6 + 0.01, 0.2 * 0.1 - 0.01;
+    @test !is_independent(["Cavity", "Weather"], P);
+end
