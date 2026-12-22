@@ -842,3 +842,42 @@ let P = JointProbabilityDistribution(["Cavity", "Weather"]),
     P[(true, "sunny")], P[(true, "rain")] = 0.2 * 0.6 + 0.01, 0.2 * 0.1 - 0.01;
     @test !is_independent(["Cavity", "Weather"], P);
 end
+
+# [Fig. 13.2] the alarm screens the burglary from the calls, and [Fig. 13.15a] Rain is in the
+# Markov blanket of Sprinkler as the other parent of WetGrass
+@test markov_blanket(burglary_network, "Alarm") == Set(["Burglary", "Earthquake", "JohnCalls", "MaryCalls"]);
+@test markov_blanket(burglary_network, "Burglary") == Set(["Earthquake", "Alarm"]);
+@test markov_blanket(burglary_network, "JohnCalls") == Set(["Alarm"]);
+@test markov_blanket(sprinkler_network, "Sprinkler") == Set(["Cloudy", "Rain", "WetGrass"]);
+
+# [Fig. 13.2] the causes of the alarm are independent until it, or a call it makes, is observed
+@test d_separated(burglary_network, "Burglary", "Earthquake");
+@test !d_separated(burglary_network, "Burglary", "Earthquake", "Alarm");
+@test !d_separated(burglary_network, "Burglary", "Earthquake", ["MaryCalls"]);
+@test !d_separated(burglary_network, "JohnCalls", "MaryCalls");
+@test d_separated(burglary_network, "JohnCalls", "MaryCalls", "Alarm");
+@test d_separated(burglary_network, ["Burglary", "Earthquake"], ["JohnCalls", "MaryCalls"], "Alarm");
+# [Fig. 13.15a] Sprinkler and Rain have the common cause Cloudy and the common effect WetGrass
+@test !d_separated(sprinkler_network, "Sprinkler", "Rain");
+@test d_separated(sprinkler_network, "Sprinkler", "Rain", "Cloudy");
+@test !d_separated(sprinkler_network, "Sprinkler", "Rain", ["Cloudy", "WetGrass"]);
+@test d_separated(sprinkler_network, "Cloudy", "WetGrass", ["Sprinkler", "Rain"]);
+
+# whenever X and Y are d-separated by Z, P(X | y, z) = P(X | z) for all the values of positive probability
+for bn in (burglary_network, sprinkler_network), (X, Y) in aima.utils.combinations(bn.variables, 2)
+    local others = [v for v in bn.variables if !(v in (X, Y))];
+    for r in 0:length(others), Z in aima.utils.combinations(others, r)
+        if (!d_separated(bn, X, Y, Z))
+            continue;
+        end
+        for values in Iterators.product(fill((true, false), r + 1)...)
+            local z = Dict{Any, Any}(zip(Z, values[2:end]));
+            local yz = merge(z, Dict{Any, Any}(Y=>values[1]));
+            # impossible evidence, e.g., wet grass with no sprinkler and no rain, is skipped
+            if (aima.enumerate_all(bn.variables, yz, bn) == 0)
+                continue;
+            end
+            @test enumeration_ask(X, yz, bn)[true] ≈ enumeration_ask(X, z, bn)[true];
+        end
+    end
+end
