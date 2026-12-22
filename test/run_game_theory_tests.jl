@@ -52,6 +52,22 @@ end
 @test is_in_core([1, 2, 3], gloves, Dict(1=>0, 2=>0, 3=>1));
 @test !is_in_core([1, 2, 3], gloves, Dict(1=>0.5, 2=>0, 3=>0.5));
 
+# CORE: in the glove market the core is the single point that gives everything to player 3
+let x = core_point([1, 2, 3], gloves)
+    @test all(isapprox(x[i], v, atol=1e-9) for (i, v) in Dict(1=>0, 2=>0, 3=>1));
+    @test is_in_core([1, 2, 3], gloves, x) && !is_core_empty([1, 2, 3], gloves);
+end
+
+# in the three-player majority game some pair always gets less than 1, so the core is empty
+majority(coalition) = (length(coalition) >= 2) ? 1 : 0;
+
+@test core_point([1, 2, 3], majority) === nothing && is_core_empty([1, 2, 3], majority);
+
+# a superadditive game with a large core: the point found is in it
+let v = (c -> length(c)^2)
+    @test is_in_core(["a", "b", "c"], v, core_point(["a", "b", "c"], v));
+end
+
 condorcet_paradox = [["a", "b", "c"], ["c", "a", "b"], ["b", "c", "a"]];
 election = vcat(fill(["a", "b", "c"], 4), fill(["b", "c", "a"], 3), fill(["c", "b", "a"], 2));
 

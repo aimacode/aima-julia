@@ -3,7 +3,8 @@ using LinearAlgebra;
 
 export dominates, dominant_strategy, iterated_dominance, pure_nash_equilibria, solve_zero_sum_game,
         shapley_value, is_in_core, plurality_winner, borda_winner, condorcet_winner,
-        vickrey_auction, contract_net, alternating_offers_bargaining;
+        vickrey_auction, contract_net, alternating_offers_bargaining,
+        core_point, is_core_empty;
 
 #=
 
@@ -97,16 +98,25 @@ function solve_zero_sum_game(payoff::AbstractMatrix)
     local m, n = size(payoff);
     local shift = 1.0 - minimum(payoff);
     local M = Float64.(payoff) .+ shift;
-    # the tableau [M I 1; -1' 0' 0] with the slack variables n + 1, ..., n + m in the basis
+    local z, y, x = simplex(ones(n), M, ones(m));
+    return 1 / z - shift, x ./ z, y ./ z;
+end
+
+# maximize c'y subject to M y <= b and y >= 0, for b >= 0, by the simplex method with Bland's rule
+# from the basis of the slack variables; return the optimal value, y and the solution of the dual
+# problem (minimize b'x subject to M'x >= c and x >= 0), read from the objective row of the tableau
+function simplex(c::AbstractVector, M::AbstractMatrix, b::AbstractVector)
+    local m, n = size(M);
+    # the tableau [M I b; -c' 0' 0] with the slack variables n + 1, ..., n + m in the basis
     local T = zeros(m + 1, n + m + 1);
     T[1:m, 1:n] = M;
     T[1:m, (n + 1):(n + m)] = Matrix{Float64}(I, m, m);
-    T[1:m, end] .= 1.0;
-    T[m + 1, 1:n] .= -1.0;
+    T[1:m, end] = b;
+    T[m + 1, 1:n] = -c;
     local basis = collect((n + 1):(n + m));
     local epsilon = 1e-12;
     while (true)
-        local entering = findfirst(c -> c < -epsilon, T[m + 1, 1:(n + m)]);
+        local entering = findfirst(r_c -> r_c < -epsilon, T[m + 1, 1:(n + m)]);
         entering === nothing && break;
         local leaving = 0;
         local best_ratio = Inf;
@@ -126,13 +136,11 @@ function solve_zero_sum_game(payoff::AbstractMatrix)
         end
         basis[leaving] = entering;
     end
-    local z = T[m + 1, end];
     local y = zeros(n);
-    for (r, b) in enumerate(basis)
-        (b <= n) && (y[b] = T[r, end]);
+    for (r, j) in enumerate(basis)
+        (j <= n) && (y[j] = T[r, end]);
     end
-    local x = T[m + 1, (n + 1):(n + m)];
-    return 1 / z - shift, x ./ z, y ./ z;
+    return T[m + 1, end], y, T[m + 1, (n + 1):(n + m)];
 end
 
 """
@@ -176,6 +184,42 @@ function is_in_core(players::AbstractVector, characteristic_function::Function, 
     end
     return all(sum(payoff[i] for i in coalition) >= characteristic_function(Set(coalition)) - 1e-9
                 for size in 1:(length(players) - 1) for coalition in combinations(collect(players), size));
+end
+
+"""
+    core_point(players::AbstractVector, characteristic_function::Function)
+
+Return a division in the core of the cooperative game (section 18.3), as a Dict from each player to
+its share, or 'nothing' if the core is empty. The linear program minimizes sum_i x_i subject to
+x(C) >= v(C) for every nonempty coalition C, the grand coalition N included: the core is nonempty if
+and only if the minimum is v(N), and then every optimal x is in the core. As x_i >= v({i}), the
+shares are written x_i = v({i}) + z_i with z >= 0, and the program in z is solved through its dual,
+maximize sum_C (v(C) - sum_{i in C} v({i})) lambda_C subject to sum_{C ∋ i} lambda_C <= 1 and
+lambda >= 0, by the simplex method with Bland's rule of solve_zero_sum_game(); z is the solution of
+the dual of this program, read from the final tableau.
+"""
+function core_point(players::AbstractVector, characteristic_function::Function)
+    local coalitions = [Set(c) for size in 1:length(players) for c in combinations(collect(players), size)];
+    local singleton = Dict(i=>Float64(characteristic_function(Set([i]))) for i in players);
+    local c = [characteristic_function(C) - sum(singleton[i] for i in C) for C in coalitions];
+    local M = Float64[(i in C) ? 1.0 : 0.0 for i in players, C in coalitions];
+    local _, _, z = simplex(Float64.(c), M, ones(length(players)));
+    local x = Dict(i=>singleton[i] + z[k] for (k, i) in enumerate(players));
+    local grand = characteristic_function(Set(players));
+    if (sum(values(x)) > grand + 1e-9 * max(1, abs(grand)))
+        return nothing;
+    end
+    return x;
+end
+
+"""
+    is_core_empty(players::AbstractVector, characteristic_function::Function)
+
+Return whether the core of the cooperative game is empty (section 18.3), i.e., whether every
+division of v(N) leaves some coalition that would be better off on its own.
+"""
+function is_core_empty(players::AbstractVector, characteristic_function::Function)
+    return core_point(players, characteristic_function) === nothing;
 end
 
 """
