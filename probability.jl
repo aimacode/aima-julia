@@ -109,7 +109,8 @@ function normalize(pd::T; epsilon::Float64=1e-09) where {T <: AbstractProbabilit
     if (isempty(pd.probabilities))
         return pd;
     end
-    local total::Float64 = sum(values(pd.probabilities));
+    # the total keeps the type of the probabilities, so that rationals stay exact
+    local total = sum(values(pd.probabilities));
     if (total == 0)
         error("normalize(): The probabilities sum to 0, so they can't be normalized!");
     end

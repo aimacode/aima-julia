@@ -329,6 +329,15 @@ let P = JointProbabilityDistribution(["X", "Y"])
     @test !is_independent(["X", "Y"], P);
 end
 
+# rational probabilities stay exact, so that independence can be tested with no tolerance
+let P = JointProbabilityDistribution(["X", "Y"])
+    P[(0, 0)], P[(0, 1)], P[(1, 0)], P[(1, 1)] = 3 // 5, 1 // 5, 3 // 20, 1 // 20;
+    @test enumerate_joint_ask("X", Dict("Y"=>0), P)[0] == 4 // 5;
+    @test is_independent(["X", "Y"], P, epsilon=0.0);
+    P[(1, 0)], P[(1, 1)] = 4 // 25, 1 // 25;
+    @test !is_independent(["X", "Y"], P, epsilon=0.0);
+end
+
 @test gaussian_probability(Dict("sigma"=>0.5, "b"=>1, "a"=>Dict("h"=>0.5)), Dict("h"=>0.6), 1) ≈ 0.6664492057835993;
 @test gaussian_probability(Dict("sigma"=>0.5, "b"=>1, "a"=>Dict("h1"=>0.5, "h2"=>1.5)), Dict("h1"=>0.6, "h2"=>0.3), 1) ≈ 0.2590351913317835;
 @test logistic_probability(Dict("mu"=>0.5, "sigma"=>0.1), Dict("h"=>0.6), true) ≈ 0.16857376940725355;
