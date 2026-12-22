@@ -232,8 +232,10 @@ end
         end
         push!(results, outcome);
     end
-    # MENACE can never beat the optimal opponent, and it learns to stop losing
+    # MENACE can never beat the optimal opponent, and it learns to stop losing: over 20 seeds the
+    # last 200 games lose 0 to 2 times, the first 200 games 62 to 127 times
     @test maximum(results) <= 0;
     @test count(==(-1), results[1:50]) > 0;
-    @test count(==(-1), results[(end - 199):end]) == 0;
+    @test count(==(-1), results[(end - 199):end]) <= 5;
+    @test 10 * count(==(-1), results[(end - 199):end]) < count(==(-1), results[1:200]);
 end
