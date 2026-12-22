@@ -881,3 +881,29 @@ for bn in (burglary_network, sprinkler_network), (X, Y) in aima.utils.combinatio
         end
     end
 end
+
+# [Section 13.3.2] the default order sums out Alarm, which makes f(B, E), and then Earthquake, which
+# makes f(B); summing out Earthquake first makes f(A, B) instead, with the same answer
+let e = Dict("JohnCalls"=>true, "MaryCalls"=>true), trace = []
+    @test show_approximation(elimination_ask("Burglary", e, burglary_network, trace=trace)) == "false: 0.7158, true: 0.2842";
+    @test trace == [("Alarm", Set(["Burglary", "Earthquake"])), ("Earthquake", Set(["Burglary"]))];
+    trace = [];
+    @test show_approximation(elimination_ask("Burglary", e, burglary_network, order=["Earthquake", "Alarm"],
+                                            trace=trace)) == "false: 0.7158, true: 0.2842";
+    @test trace == [("Earthquake", Set(["Alarm", "Burglary"])), ("Alarm", Set(["Burglary"]))];
+end
+
+# with no evidence the calls are hidden too: summed out first they leave factors of Alarm alone,
+# and every order gives the prior
+let
+    permutations(v) = isempty(v) ? [[]] : [vcat([x], p) for x in v for p in permutations([y for y in v if y != x])];
+    for order in permutations(["Earthquake", "Alarm", "JohnCalls", "MaryCalls"])
+        local trace = [];
+        @test elimination_ask("Burglary", Dict(), burglary_network, order=order, trace=trace)[true] ≈ 0.001;
+        @test [var for (var, _) in trace] == order;
+    end
+    local trace = [];
+    elimination_ask("Burglary", Dict(), burglary_network, order=["JohnCalls", "MaryCalls", "Alarm", "Earthquake"], trace=trace);
+    @test [scope for (_, scope) in trace] == [Set(["Alarm"]), Set(["Alarm"]), Set(["Burglary", "Earthquake"]), Set(["Burglary"])];
+    @test_throws ErrorException elimination_ask("Burglary", Dict("JohnCalls"=>true), burglary_network, order=["Alarm"]);
+end

@@ -683,7 +683,14 @@ function execute(igap::InformationGatheringAgentProgram, percept::Dict)
     return first(best_action(igap, igap.observation));
 end
 
-function sum_out(key::String, factors::AbstractVector, bn::AbstractBayesianNetwork)
+"""
+    sum_out(key::String, factors::AbstractVector, bn::AbstractBayesianNetwork; trace=nothing)
+
+Eliminate the variable 'key' from 'factors' by multiplying the factors that mention it and summing
+it out of their product. If 'trace' is a vector, the pair (key, scope) is pushed to it, where scope
+is the Set of the variables of the new factor.
+"""
+function sum_out(key::String, factors::AbstractVector, bn::AbstractBayesianNetwork; trace::Union{Nothing, AbstractVector}=nothing)
     local result::AbstractVector = [];
     local variable_factors::AbstractVector = [];
     for f in factors
@@ -694,25 +701,46 @@ function sum_out(key::String, factors::AbstractVector, bn::AbstractBayesianNetwo
         end
     end
     push!(result, sum_out(pointwise_product(variable_factors, bn), key, bn));
+    if (trace !== nothing)
+        push!(trace, (key, Set(last(result).variables)));
+    end
     return result;
 end
 
 """
-    elimination_ask(X::String, e::Dict, bn::BayesianNetwork)
+    elimination_ask(X::String, e::Dict, bn::BayesianNetwork; order=nothing, trace=nothing)
 
 Return the conditional probability distribution by applying the variable elimination algorithm (Fig. 14.11)
 to the given variable 'X', observed event 'e', and Bayesian network 'bn'.
+
+By default the hidden variables are summed out in the reverse of the order of 'bn.variables', as in
+the figure; 'order', a vector of the hidden variables, gives another elimination order (the product,
+then the sum, of section 13.3.2), and then the factors of all the variables are made first. If
+'trace' is a vector, each elimination pushes to it the pair (var, scope), where scope is the Set of
+the variables of the factor that summing out var creates.
 """
-function elimination_ask(X::String, e::Dict, bn::AbstractBayesianNetwork)
+function elimination_ask(X::String, e::Dict, bn::AbstractBayesianNetwork;
+                        order::Union{Nothing, AbstractVector}=nothing, trace::Union{Nothing, AbstractVector}=nothing)
     if (!(X in bn.variables))
         error("elimination_ask(): ", X, " is not a variable of the Bayesian network!");
     end
     local factors::AbstractVector = [];
     e = Dict{Any, Any}(e);
-    for key in reverse(bn.variables)
-        push!(factors, make_factor(key, e, bn));
-        if (is_hidden(key, X, e))
-            factors = sum_out(key, factors, bn);
+    if (order === nothing)
+        for key in reverse(bn.variables)
+            push!(factors, make_factor(key, e, bn));
+            if (is_hidden(key, X, e))
+                factors = sum_out(key, factors, bn, trace=trace);
+            end
+        end
+    else
+        local hidden::AbstractVector = collect(key for key in bn.variables if is_hidden(key, X, e));
+        if (sort(collect(order)) != sort(hidden))
+            error("elimination_ask(): the order must list each hidden variable once: ", hidden, "!");
+        end
+        factors = collect(make_factor(key, e, bn) for key in bn.variables);
+        for key in order
+            factors = sum_out(key, factors, bn, trace=trace);
         end
     end
     if (haskey(e, X))
