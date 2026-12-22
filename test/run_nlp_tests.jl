@@ -346,3 +346,24 @@ let g = ProbabilityGrammar("p", ProbabilityRules(["S"=>"A A [1.0]"]), Probabilit
     @test all(generate_random_sentence(g) == ("x x", 1.0) for _ in 1:10);
     @test cyk_parse(["y", "y"], g)[("S", 1, 2)] == 0.0;
 end
+
+# INSIDE-ALGORITHM: a sentence with one parse tree has the probability that cyk_parse gives it
+let words = ["the", "robot", "is", "good"]
+    @test inside_probability(words, aima.nlp.epsilon_probability_chomsky) ≈ cyk_parse(words, aima.nlp.epsilon_probability_chomsky)[("S", 1, 4)];
+    @test inside_probability(words, aima.nlp.epsilon_probability_chomsky) ≈ 1 * (0.6 * 0.5 * 0.4) * (0.5 * 0.5 * 0.5);
+end
+
+# a grammar that is not in CNF is converted first: "he is" has the only parse S -> NP VP,
+# NP -> Pronoun, VP -> Verb
+@test inside_probability(["he", "is"], aima.nlp.epsilon_probability) ≈ 0.6 * (0.2 * 0.3) * (0.3 * 0.5);
+
+# the PP attaches to the VP or to the NP: the probability is the sum of the two trees
+let he = 0.2 * 0.3, is_ = 0.3 * 0.5, the_robot = 0.15 * 0.5 * 0.4, pp = 1 * 0.3 * (0.15 * 0.5 * 0.2)
+    local vp_attachment = 0.15 * (0.2 * is_ * the_robot) * pp;
+    local np_attachment = 0.2 * is_ * (0.15 * the_robot * pp);
+    @test inside_probability(map(String, split("he is the robot in the fence")), aima.nlp.epsilon_probability) ≈
+            0.6 * he * (vp_attachment + np_attachment);
+end
+
+# a sentence the grammar does not generate
+@test inside_probability(["is", "he"], aima.nlp.epsilon_probability) == 0;
