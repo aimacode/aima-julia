@@ -4,7 +4,7 @@ using LinearAlgebra;
 export dominates, dominant_strategy, iterated_dominance, pure_nash_equilibria, solve_zero_sum_game,
         shapley_value, is_in_core, plurality_winner, borda_winner, condorcet_winner,
         vickrey_auction, contract_net, alternating_offers_bargaining,
-        core_point, is_core_empty;
+        mixed_nash_equilibria, core_point, is_core_empty;
 
 #=
 
@@ -83,6 +83,55 @@ function pure_nash_equilibria(payoff1::AbstractMatrix, payoff2::AbstractMatrix)
     local m, n = size(payoff1);
     return [(i, j) for i in 1:m for j in 1:n
             if (payoff1[i, j] >= maximum(payoff1[:, j]) && payoff2[i, j] >= maximum(payoff2[i, :]))];
+end
+
+"""
+    mixed_nash_equilibria(payoff1::AbstractMatrix, payoff2::AbstractMatrix; epsilon::Float64=1e-9)
+
+Return the Nash equilibria, in mixed strategies, of a two-player general-sum game with the payoff
+matrices 'payoff1' and 'payoff2' of the row and of the column player (section 18.2), by support
+enumeration. For each pair of supports I and J of the same size k, the column strategy y on J must
+make the row player indifferent among the rows of I (sum_j payoff1[i, j] y_j = u for i in I) and the
+row strategy x on I must make the column player indifferent among the columns of J; the solution of
+these linear systems is an equilibrium if x and y are positive on I and J and no row (column)
+outside I (J) pays more than u (than w). Every equilibrium of a nondegenerate game, where a strategy
+with support of size k has at most k pure best responses, has supports of the same size, and so is
+found; in a degenerate game the equilibria are found only at the extreme points of the sets where
+they lie. The result is a vector of (x, y) pairs, the pure equilibria included.
+"""
+function mixed_nash_equilibria(payoff1::AbstractMatrix, payoff2::AbstractMatrix; epsilon::Float64=1e-9)
+    local A, B = Float64.(payoff1), Float64.(payoff2);
+    local m, n = size(A);
+    local equilibria = Tuple{Vector{Float64}, Vector{Float64}}[];
+    # the mix over 'cols' that makes the player of 'payoff' indifferent among 'rows', and its payoff
+    local indifferent = function(payoff, rows, cols)
+        local k = length(rows);
+        local M = zeros(k + 1, k + 1);
+        M[1:k, 1:k] = payoff[rows, cols];
+        M[1:k, k + 1] .= -1.0;
+        M[k + 1, 1:k] .= 1.0;
+        local solution = try
+            M \ vcat(zeros(k), 1.0)
+        catch err
+            (err isa SingularException) || rethrow();
+            return nothing, nothing;
+        end
+        return solution[1:k], solution[k + 1];
+    end
+    for k in 1:min(m, n), I in combinations(collect(1:m), k), J in combinations(collect(1:n), k)
+        local y_J, u = indifferent(A, I, J);
+        local x_I, w = indifferent(permutedims(B), J, I);
+        if (y_J === nothing || x_I === nothing || min(minimum(y_J), minimum(x_I)) <= epsilon)
+            continue;
+        end
+        local x, y = zeros(m), zeros(n);
+        x[I], y[J] = x_I, y_J;
+        # no pure strategy outside the supports is a better response
+        if (maximum(A * y) <= u + epsilon && maximum(permutedims(B) * x) <= w + epsilon)
+            push!(equilibria, (x, y));
+        end
+    end
+    return equilibria;
 end
 
 """

@@ -52,6 +52,29 @@ end
 @test is_in_core([1, 2, 3], gloves, Dict(1=>0, 2=>0, 3=>1));
 @test !is_in_core([1, 2, 3], gloves, Dict(1=>0.5, 2=>0, 3=>0.5));
 
+# MIXED-NASH-EQUILIBRIA: the prisoner's dilemma has only (testify, testify)
+let equilibria = mixed_nash_equilibria(ali, bo)
+    @test length(equilibria) == 1 && equilibria[1][1] ≈ [1, 0] && equilibria[1][2] ≈ [1, 0];
+end
+
+# two-finger Morra as a general-sum game, with the payoff of O the negation of that of E: the
+# unique equilibrium is the maximin one, [7/12, 5/12] for both
+let equilibria = mixed_nash_equilibria([2 -3; -3 4], -[2 -3; -3 4])
+    @test length(equilibria) == 1;
+    @test equilibria[1][1] ≈ [7/12, 5/12] && equilibria[1][2] ≈ [7/12, 5/12];
+end
+
+# the coordination game: the two pure equilibria and a mixed one, in which each player is
+# indifferent, 2 y_1 = y_2 and 2 x_1 = x_2; every equilibrium found is one, as no pure deviation pays
+let A = [2 0; 0 1], equilibria = mixed_nash_equilibria(A, A)
+    @test length(equilibria) == 3;
+    @test equilibria[1] == ([1.0, 0.0], [1.0, 0.0]) && equilibria[2] == ([0.0, 1.0], [0.0, 1.0]);
+    @test equilibria[3][1] ≈ [1/3, 2/3] && equilibria[3][2] ≈ [1/3, 2/3];
+    for (x, y) in equilibria
+        @test maximum(A * y) ≈ x' * A * y && maximum(A' * x) ≈ x' * A * y;
+    end
+end
+
 # CORE: in the glove market the core is the single point that gives everything to player 3
 let x = core_point([1, 2, 3], gloves)
     @test all(isapprox(x[i], v, atol=1e-9) for (i, v) in Dict(1=>0, 2=>0, 3=>1));
