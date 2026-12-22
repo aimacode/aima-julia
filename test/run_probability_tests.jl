@@ -907,3 +907,27 @@ let
     @test [scope for (_, scope) in trace] == [Set(["Alarm"]), Set(["Alarm"]), Set(["Burglary", "Earthquake"]), Set(["Burglary"])];
     @test_throws ErrorException elimination_ask("Burglary", Dict("JohnCalls"=>true), burglary_network, order=["Alarm"]);
 end
+
+# [Fig. 14.2] the likelihood of the umbrella evidence, with the prior <0.5, 0.5> of Rain_0: the
+# unnormalized message after day 1 is <0.45, 0.1>, its prediction <0.345, 0.205>, and the umbrella
+# of day 2 weights it to <0.3105, 0.041>
+let umbrella_hmm = HiddenMarkovModel([[0.7, 0.3], [0.3, 0.7]], [[0.9, 0.2], [0.1, 0.8]])
+    @test forward_likelihood(umbrella_hmm, Bool[]) ≈ 1.0;
+    @test forward_likelihood(umbrella_hmm, [true]) ≈ 0.55;
+    @test forward_likelihood(umbrella_hmm, [true, true]) ≈ 0.3515;
+    # the likelihoods of all the evidence sequences of a given length sum to 1, and each is the sum
+    # over the hidden sequences of the joint probability
+    for t in 1:4
+        @test sum(forward_likelihood(umbrella_hmm, collect(ev)) for ev in Iterators.product(fill((true, false), t)...)) ≈ 1.0;
+    end
+    local ev = [true, true, false, true];
+    local joint = 0.0;
+    for x in Iterators.product(fill((1, 2), length(ev) + 1)...)
+        local p = umbrella_hmm.prior[x[1]];
+        for (i, e) in enumerate(ev)
+            p *= umbrella_hmm.transition_model[x[i]][x[i + 1]] * sensor_distribution(umbrella_hmm, e)[x[i + 1]];
+        end
+        joint += p;
+    end
+    @test forward_likelihood(umbrella_hmm, ev) ≈ joint;
+end

@@ -16,7 +16,7 @@ export getindex, setindex!, values, DecisionTheoreticAgentProgram,
         Factor, pointwise_product, sum_out,
         prior_sample, consistent_with, rejection_sampling, likelihood_weighting,
         gibbs_ask,
-        HiddenMarkovModel, sensor_distribution, forward_backward,
+        HiddenMarkovModel, sensor_distribution, forward_backward, forward_likelihood,
         fixed_lag_smoothing, particle_filtering,
         MonteCarloLocalizationMap, ray_cast, monte_carlo_localization,
         burglary_network, sprinkler_network, weighted_sample,
@@ -1197,6 +1197,23 @@ function forward_backward(hmm::HiddenMarkovModel, ev::AbstractVector, prior::Abs
     end
     # sv[1] is the estimate of the initial state, which the figure does not return
     return sv[2:end];
+end
+
+"""
+    forward_likelihood(hmm::HiddenMarkovModel, ev::AbstractVector)
+
+Return the likelihood P(e_1:t) of the evidence sequence 'ev' under 'hmm' (section 14.2.1), by the
+forward recursion without the normalization: the message l_1:t(x_t) = P(x_t, e_1:t) follows
+l_1:t+1 = P(e_t+1 | X_t+1) sum_x_t P(X_t+1 | x_t) l_1:t(x_t), starting from the prior of X_0, and
+the likelihood is the sum of the entries of the last message (1 when 'ev' is empty). With the
+umbrella world of Fig. 14.2 and the prior <0.5, 0.5>, P(u_1) = 0.5 * 0.9 + 0.5 * 0.2 = 0.55.
+"""
+function forward_likelihood(hmm::HiddenMarkovModel, ev::AbstractVector)
+    local message::AbstractVector = Float64.(hmm.prior);
+    for e in ev
+        message = sensor_distribution(hmm, e) .* sum(message[i] .* hmm.transition_model[i] for i in 1:length(message));
+    end
+    return sum(message);
 end
 
 # draw an index with the probabilities 'weights' (not necessarily normalized) from one rand(rng)
