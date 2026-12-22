@@ -109,7 +109,8 @@ function normalize(pd::T; epsilon::Float64=1e-09) where {T <: AbstractProbabilit
     if (isempty(pd.probabilities))
         return pd;
     end
-    local total::Float64 = sum(values(pd.probabilities));
+    # the total keeps the type of the probabilities, so that rationals stay exact
+    local total = sum(values(pd.probabilities));
     if (total == 0)
         error("normalize(): The probabilities sum to 0, so they can't be normalized!");
     end
@@ -582,7 +583,7 @@ end
 
     InformationGatheringAgentProgram is a simple, myopic information-gathering agent (Fig. 16.9)
 
-    on a decision network made of the Bayesian network 'bn' (its chance nodes), a decision node
+    on a decision network made of the Bayesian network 'bn' (its chance nodes, boolean or discrete), a decision node
 
     whose values are 'actions', and a utility node 'utility(action, event)' whose parents are
 
@@ -592,7 +593,7 @@ end
 
 =#
 mutable struct InformationGatheringAgentProgram <: AgentProgram
-    bn::BayesianNetwork
+    bn::AbstractBayesianNetwork
     actions::AbstractVector
     utility::Function
     utility_variables::Array{String, 1}
@@ -601,7 +602,7 @@ mutable struct InformationGatheringAgentProgram <: AgentProgram
     infer::Function
     observation::Dict
 
-    function InformationGatheringAgentProgram(bn::BayesianNetwork, actions::AbstractVector, utility::Function,
+    function InformationGatheringAgentProgram(bn::AbstractBayesianNetwork, actions::AbstractVector, utility::Function,
                                             utility_variables::Array{String, 1}, observable::Array{String, 1}, cost::Function;
                                             infer::Function=enumeration_ask, initial_evidence::Dict=Dict())
         return new(bn, actions, utility, utility_variables, observable, cost, infer, copy(initial_evidence));

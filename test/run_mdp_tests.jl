@@ -118,6 +118,14 @@ let mdp = MDP2("A", Set(["go", "stay"]), Set(["T"]),
     @test isapprox(U["A"], 0.62 / 0.82, atol=1e-4);
 end
 
+# MDP2: the actions given as a Dict are those of each state
+let mdp = MDP2("a", Dict("a"=>["stay", "go"], "b"=>["stay"]), Set{String}(),
+                Dict("a"=>Dict("stay"=>[(1.0, "a")], "go"=>[(1.0, "b")]), "b"=>Dict("stay"=>[(1.0, "b")])),
+                reward=Dict("a"=>0.0, "b"=>1.0))
+    @test actions(mdp, "a") == ["stay", "go"] && actions(mdp, "b") == ["stay"];
+    @test optimal_policy(mdp, value_iteration(mdp, epsilon=0.001))["a"] == "go";
+end
+
 # [Figure 17.1] the sequential decision environment: 11 states of a 4x3 grid with an obstacle,
 # where the intended move succeeds with probability 0.8 and goes at right angles with probability 0.1 each
 let env = aima.sequential_decision_environment
