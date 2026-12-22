@@ -73,11 +73,14 @@ end
 """
     actions(mdp::T, state) where {T <: AbstractMarkovDecisionProcess}
 
-Return a set of actions that are possible in the given state.
+Return the actions that are possible in the given state: the actions of the MDP, or mdp.actions[state]
+when they are a Dict from the states to their actions, and 'nothing' alone in a terminal state.
 """
 function actions(mdp::T, state) where {T <: AbstractMarkovDecisionProcess}
     if (state in mdp.terminal_states)
         return Set{Nothing}([nothing]);
+    elseif (mdp.actions isa AbstractDict)
+        return mdp.actions[state];
     else
         return mdp.actions;
     end
@@ -535,17 +538,19 @@ end
 
     state is its reward. The states are taken from the transitions when they are not given.
 
+    The actions are a Set, or a Dict from each state to its own actions.
+
 =#
 struct MDP2{T} <: AbstractMarkovDecisionProcess
     initial::T
     states::Set{T}
-    actions::Set
+    actions::Union{Set, AbstractDict}
     terminal_states::Set{T}
     transitions::Dict
     gamma::Float64
     reward::Dict
 
-    function MDP2(initial::T, actions_list::Set, terminal_states::Set, transitions::Dict;
+    function MDP2(initial::T, actions_list::Union{Set, AbstractDict}, terminal_states::Set, transitions::Dict;
                 reward::Union{Nothing, Dict}=nothing, states::Union{Nothing, Set}=nothing, gamma::Float64=0.9) where T
         if (!(0 <= gamma <= 1))
             error("MDP2(): The gamma variable of an MDP must be between 0 and 1, the constructor was given ", gamma, "!");
