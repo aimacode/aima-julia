@@ -11,12 +11,12 @@ export getindex, setindex!, values, DecisionTheoreticAgentProgram,
         JointProbabilityDistribution, enumerate_joint, enumerate_joint_ask,
         BayesianNetworkNode, probability, sample, make_factor,
         BayesianNetwork, add_node, variable_node, variable_values,
-        enumeration_ask, elimination_ask,
+        enumeration_ask, elimination_ask, markov_blanket, d_separated,
         InformationGatheringAgentProgram, expected_utility, best_action, vpi, execute,
         Factor, pointwise_product, sum_out,
         prior_sample, consistent_with, rejection_sampling, likelihood_weighting,
         gibbs_ask,
-        HiddenMarkovModel, sensor_distribution, forward_backward,
+        HiddenMarkovModel, sensor_distribution, forward_backward, forward_likelihood,
         fixed_lag_smoothing, particle_filtering,
         MonteCarloLocalizationMap, ray_cast, monte_carlo_localization,
         burglary_network, sprinkler_network, weighted_sample,
@@ -683,7 +683,14 @@ function execute(igap::InformationGatheringAgentProgram, percept::Dict)
     return first(best_action(igap, igap.observation));
 end
 
-function sum_out(key::String, factors::AbstractVector, bn::AbstractBayesianNetwork)
+"""
+    sum_out(key::String, factors::AbstractVector, bn::AbstractBayesianNetwork; trace=nothing)
+
+Eliminate the variable 'key' from 'factors' by multiplying the factors that mention it and summing
+it out of their product. If 'trace' is a vector, the pair (key, scope) is pushed to it, where scope
+is the Set of the variables of the new factor.
+"""
+function sum_out(key::String, factors::AbstractVector, bn::AbstractBayesianNetwork; trace::Union{Nothing, AbstractVector}=nothing)
     local result::AbstractVector = [];
     local variable_factors::AbstractVector = [];
     for f in factors
@@ -694,25 +701,46 @@ function sum_out(key::String, factors::AbstractVector, bn::AbstractBayesianNetwo
         end
     end
     push!(result, sum_out(pointwise_product(variable_factors, bn), key, bn));
+    if (trace !== nothing)
+        push!(trace, (key, Set(last(result).variables)));
+    end
     return result;
 end
 
 """
-    elimination_ask(X::String, e::Dict, bn::BayesianNetwork)
+    elimination_ask(X::String, e::Dict, bn::BayesianNetwork; order=nothing, trace=nothing)
 
 Return the conditional probability distribution by applying the variable elimination algorithm (Fig. 14.11)
 to the given variable 'X', observed event 'e', and Bayesian network 'bn'.
+
+By default the hidden variables are summed out in the reverse of the order of 'bn.variables', as in
+the figure; 'order', a vector of the hidden variables, gives another elimination order (the product,
+then the sum, of section 13.3.2), and then the factors of all the variables are made first. If
+'trace' is a vector, each elimination pushes to it the pair (var, scope), where scope is the Set of
+the variables of the factor that summing out var creates.
 """
-function elimination_ask(X::String, e::Dict, bn::AbstractBayesianNetwork)
+function elimination_ask(X::String, e::Dict, bn::AbstractBayesianNetwork;
+                        order::Union{Nothing, AbstractVector}=nothing, trace::Union{Nothing, AbstractVector}=nothing)
     if (!(X in bn.variables))
         error("elimination_ask(): ", X, " is not a variable of the Bayesian network!");
     end
     local factors::AbstractVector = [];
     e = Dict{Any, Any}(e);
-    for key in reverse(bn.variables)
-        push!(factors, make_factor(key, e, bn));
-        if (is_hidden(key, X, e))
-            factors = sum_out(key, factors, bn);
+    if (order === nothing)
+        for key in reverse(bn.variables)
+            push!(factors, make_factor(key, e, bn));
+            if (is_hidden(key, X, e))
+                factors = sum_out(key, factors, bn, trace=trace);
+            end
+        end
+    else
+        local hidden::AbstractVector = collect(key for key in bn.variables if is_hidden(key, X, e));
+        if (sort(collect(order)) != sort(hidden))
+            error("elimination_ask(): the order must list each hidden variable once: ", hidden, "!");
+        end
+        factors = collect(make_factor(key, e, bn) for key in bn.variables);
+        for key in order
+            factors = sum_out(key, factors, bn, trace=trace);
         end
     end
     if (haskey(e, X))
@@ -804,6 +832,82 @@ sprinkler_network = BayesianNetwork([("Cloudy", "", 0.5),
                                                                         Pair((true, false), 0.90),
                                                                         Pair((false, true), 0.90),
                                                                         Pair((false, false), 0.00)]))]);
+
+# the variables of the vector, or of the Set, 'variables', or the single variable named by a String
+variable_set(variables::String) = Set{String}([variables]);
+variable_set(variables) = Set{String}(variables);
+
+"""
+    markov_blanket(bn::AbstractBayesianNetwork, X::String)
+
+Return the Markov blanket of 'X' in 'bn' (section 13.2.1), as a Set: its parents, its children and
+the other parents of its children. Given its Markov blanket, 'X' is conditionally independent of
+every other variable of the network.
+"""
+function markov_blanket(bn::AbstractBayesianNetwork, X::String)
+    local parents::Dict = Dict(v => variable_node(bn, v).parents for v in bn.variables);
+    local children::AbstractVector = collect(v for v in bn.variables if (X in parents[v]));
+    local blanket::Set{String} = union(Set{String}(parents[X]), Set{String}(children));
+    for child in children
+        union!(blanket, parents[child]);
+    end
+    return setdiff(blanket, [X]);
+end
+
+"""
+    d_separated(bn::AbstractBayesianNetwork, X, Y, Z=String[])
+
+Return whether the variables 'X' and 'Y' of 'bn' are d-separated by the variables 'Z' (section
+13.2.1), each a variable name or a collection of names, in which case 'X' and 'Y' are conditionally
+independent given 'Z' in every distribution the network can carry. The search is the reachability
+one of Koller and Friedman (2009, Algorithm 3.1), a form of the Bayes ball of Shachter (1998): a
+trail from 'X' is followed node by node, remembering whether it entered the node from a child (going
+up) or from a parent (going down). A node not in 'Z' lets the trail through, except that a trail
+going down cannot turn up again; a node in 'Z' blocks it, except that a trail going down into a node
+with a descendant in 'Z' (a v-structure X -> W <- Y whose common effect W, or one of its
+descendants, is observed) turns up to the parents. 'X' and 'Y' are d-separated when no node of 'Y'
+is reached.
+"""
+function d_separated(bn::AbstractBayesianNetwork, X, Y, Z=String[])
+    X, Y, Z = variable_set(X), variable_set(Y), variable_set(Z);
+    local parents::Dict = Dict(v => variable_node(bn, v).parents for v in bn.variables);
+    local children::Dict = Dict(v => collect(w for w in bn.variables if (v in parents[w])) for v in bn.variables);
+    # the nodes of Z and their ancestors: those through which a v-structure is active
+    local ancestors::Set{String} = Set{String}();
+    local frontier::AbstractVector = collect(Z);
+    while (!isempty(frontier))
+        local v = pop!(frontier);
+        if (!(v in ancestors))
+            push!(ancestors, v);
+            append!(frontier, parents[v]);
+        end
+    end
+    local reached::Set{String} = Set{String}();
+    local visited::Set{Tuple{String, Symbol}} = Set{Tuple{String, Symbol}}();
+    local trail::AbstractVector = Tuple{String, Symbol}[(x, :up) for x in X];
+    while (!isempty(trail))
+        local (v, direction) = pop!(trail);
+        if ((v, direction) in visited)
+            continue;
+        end
+        push!(visited, (v, direction));
+        if (!(v in Z))
+            push!(reached, v);
+        end
+        if ((direction == :up) && !(v in Z))
+            append!(trail, [(p, :up) for p in parents[v]]);
+            append!(trail, [(c, :down) for c in children[v]]);
+        elseif (direction == :down)
+            if (!(v in Z))
+                append!(trail, [(c, :down) for c in children[v]]);
+            end
+            if (v in ancestors)
+                append!(trail, [(p, :up) for p in parents[v]]);
+            end
+        end
+    end
+    return isempty(intersect(reached, Y));
+end
 
 """
     prior_sample(bn::BayesianNetwork)
@@ -1093,6 +1197,23 @@ function forward_backward(hmm::HiddenMarkovModel, ev::AbstractVector, prior::Abs
     end
     # sv[1] is the estimate of the initial state, which the figure does not return
     return sv[2:end];
+end
+
+"""
+    forward_likelihood(hmm::HiddenMarkovModel, ev::AbstractVector)
+
+Return the likelihood P(e_1:t) of the evidence sequence 'ev' under 'hmm' (section 14.2.1), by the
+forward recursion without the normalization: the message l_1:t(x_t) = P(x_t, e_1:t) follows
+l_1:t+1 = P(e_t+1 | X_t+1) sum_x_t P(X_t+1 | x_t) l_1:t(x_t), starting from the prior of X_0, and
+the likelihood is the sum of the entries of the last message (1 when 'ev' is empty). With the
+umbrella world of Fig. 14.2 and the prior <0.5, 0.5>, P(u_1) = 0.5 * 0.9 + 0.5 * 0.2 = 0.55.
+"""
+function forward_likelihood(hmm::HiddenMarkovModel, ev::AbstractVector)
+    local message::AbstractVector = Float64.(hmm.prior);
+    for e in ev
+        message = sensor_distribution(hmm, e) .* sum(message[i] .* hmm.transition_model[i] for i in 1:length(message));
+    end
+    return sum(message);
 end
 
 # draw an index with the probabilities 'weights' (not necessarily normalized) from one rand(rng)

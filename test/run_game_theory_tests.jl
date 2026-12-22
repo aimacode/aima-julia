@@ -52,6 +52,71 @@ end
 @test is_in_core([1, 2, 3], gloves, Dict(1=>0, 2=>0, 3=>1));
 @test !is_in_core([1, 2, 3], gloves, Dict(1=>0.5, 2=>0, 3=>0.5));
 
+# MIXED-NASH-EQUILIBRIA: the prisoner's dilemma has only (testify, testify)
+let equilibria = mixed_nash_equilibria(ali, bo)
+    @test length(equilibria) == 1 && equilibria[1][1] ≈ [1, 0] && equilibria[1][2] ≈ [1, 0];
+end
+
+# two-finger Morra as a general-sum game, with the payoff of O the negation of that of E: the
+# unique equilibrium is the maximin one, [7/12, 5/12] for both
+let equilibria = mixed_nash_equilibria([2 -3; -3 4], -[2 -3; -3 4])
+    @test length(equilibria) == 1;
+    @test equilibria[1][1] ≈ [7/12, 5/12] && equilibria[1][2] ≈ [7/12, 5/12];
+end
+
+# the coordination game: the two pure equilibria and a mixed one, in which each player is
+# indifferent, 2 y_1 = y_2 and 2 x_1 = x_2; every equilibrium found is one, as no pure deviation pays
+let A = [2 0; 0 1], equilibria = mixed_nash_equilibria(A, A)
+    @test length(equilibria) == 3;
+    @test equilibria[1] == ([1.0, 0.0], [1.0, 0.0]) && equilibria[2] == ([0.0, 1.0], [0.0, 1.0]);
+    @test equilibria[3][1] ≈ [1/3, 2/3] && equilibria[3][2] ≈ [1/3, 2/3];
+    for (x, y) in equilibria
+        @test maximum(A * y) ≈ x' * A * y && maximum(A' * x) ≈ x' * A * y;
+    end
+end
+
+# CORE: in the glove market the core is the single point that gives everything to player 3
+let x = core_point([1, 2, 3], gloves)
+    @test all(isapprox(x[i], v, atol=1e-9) for (i, v) in Dict(1=>0, 2=>0, 3=>1));
+    @test is_in_core([1, 2, 3], gloves, x) && !is_core_empty([1, 2, 3], gloves);
+end
+
+# in the three-player majority game some pair always gets less than 1, so the core is empty
+majority(coalition) = (length(coalition) >= 2) ? 1 : 0;
+
+@test core_point([1, 2, 3], majority) === nothing && is_core_empty([1, 2, 3], majority);
+
+# a superadditive game with a large core: the point found is in it
+let v = (c -> length(c)^2)
+    @test is_in_core(["a", "b", "c"], v, core_point(["a", "b", "c"], v));
+end
+
+# BACKWARD-INDUCTION: [Fig. 5.2] on a zero-sum game backward induction is minimax, MAX plays A1 for
+# the value 3 and MIN answers B1, C1 and D3
+function as_tree(game::AbstractGame, state)
+    if (aima.terminal_test(game, state))
+        return (aima.utility(game, state, "MAX"), aima.utility(game, state, "MIN"));
+    end
+    local player = (aima.to_move(game, state) == "MAX") ? 1 : 2;
+    return (player, [a=>as_tree(game, aima.result(game, state, a)) for a in aima.actions(game, state)]);
+end
+
+let game = Figure52Game(), (payoffs, strategy) = backward_induction(as_tree(game, game.initial))
+    @test payoffs == (3, -3);
+    @test strategy == Dict(()=>"A1", ("A1",)=>"B1", ("A2",)=>"C1", ("A3",)=>"D3");
+end
+
+# the prisoner's dilemma played in turn, Ali first: refusing never pays
+let tree = (1, ["testify"=>(2, ["testify"=>(-5, -5), "refuse"=>(0, -10)]),
+                "refuse"=>(2, ["testify"=>(-10, 0), "refuse"=>(-1, -1)])])
+    local payoffs, strategy = backward_induction(tree);
+    @test payoffs == (-5, -5);
+    @test strategy == Dict(()=>"testify", ("testify",)=>"testify", ("refuse",)=>"testify");
+end
+
+# a leaf is its own solution
+@test backward_induction((1, 2)) == ((1, 2), Dict());
+
 condorcet_paradox = [["a", "b", "c"], ["c", "a", "b"], ["b", "c", "a"]];
 election = vcat(fill(["a", "b", "c"], 4), fill(["b", "c", "a"], 3), fill(["c", "b", "a"], 2));
 

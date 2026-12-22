@@ -2,7 +2,7 @@
 export AbstractMarkovDecisionProcess, MarkovDecisionProcess,
         reward, transition_model, actions,
         GridMarkovDecisionProcess, go_to, show_grid, to_arrows,
-        value_iteration, expected_utility, optimal_policy,
+        value_iteration, value_iteration_sequence, expected_utility, optimal_policy,
         q_value, update_belief, pomdp_lookahead, MDP2,
         policy_evaluation, policy_iteration,
         POMDP, belief_grid, pomdp_utility, remove_dominated_plans, max_difference,
@@ -229,6 +229,42 @@ function value_iteration(gmdp::GridMarkovDecisionProcess; epsilon::Float64=0.001
             return U;
         end
     end
+end
+
+"""
+    value_iteration_sequence(mdp::T, k::Int64; R=nothing, U0=nothing) where {T <: AbstractMarkovDecisionProcess}
+
+Return the first 'k' steps of value iteration (Fig. 17.6), as the vector [V_0, ..., V_k] of the
+utility estimates, each a Dict from the states to numbers. Each step is the Bellman update of the
+4th edition, with the reward on the transitions: V_i+1(s) = max_a sum_s' P(s' | s, a) [R(s, a, s')
++ gamma V_i(s')]. 'R' is the function R(s, a, s'); by default it is reward(mdp, s), the reward of
+the state that is left, and then the update is the one of value_iteration(), so that V_k tends to
+its result. A terminal state, where no action applies, has value reward(mdp, s) with the default
+reward and 0 with a given one (the reward of reaching it being on the transitions into it). V_0 is
+'U0', or 0 in every state.
+"""
+function value_iteration_sequence(mdp::T, k::Int64; R::Union{Nothing, Function}=nothing,
+                                    U0::Union{Nothing, Dict}=nothing) where {T <: AbstractMarkovDecisionProcess}
+    local V::AbstractVector = [(U0 === nothing) ? Dict(collect(Pair(state, 0.0) for state in mdp.states)) : copy(U0)];
+    for i in 1:k
+        local U::Dict = last(V);
+        local U_prime::Dict = Dict();
+        for state in mdp.states
+            local state_actions::AbstractVector = collect(action for action in actions(mdp, state) if (action !== nothing));
+            if (isempty(state_actions))
+                U_prime[state] = (R === nothing) ? reward(mdp, state) : 0.0;
+            elseif (R === nothing)
+                U_prime[state] = reward(mdp, state) + mdp.gamma * maximum(expected_utility(mdp, U, state, action)
+                                                                        for action in state_actions);
+            else
+                U_prime[state] = maximum(sum((p * (R(state, action, state_prime) + mdp.gamma * U[state_prime])
+                                            for (p, state_prime) in transition_model(mdp, state, action)), init=0.0)
+                                        for action in state_actions);
+            end
+        end
+        push!(V, U_prime);
+    end
+    return V;
 end
 
 """

@@ -229,3 +229,31 @@ end
 let pomdp = POMDP(["stay"], [[[0.9 0.1; 0.2 0.8]]], [[[0.7 0.3; 0.4 0.6]]], [[1.0, -1.0]], ["s", "t"], gamma=0.9)
     @test all(pomdp_lookahead(pomdp, [0.5, 0.5], d) == "stay" for d in 0:3);
 end
+
+# VALUE-ITERATION as the sequence V_0, ..., V_k: V_1 is the reward of each state, and
+# V_2(3, 3) = -0.04 + 0.9 (0.8 * 1 - 0.1 * 0.04 - 0.1 * 0.04)
+let mdp = aima.sequential_decision_environment
+    local V = value_iteration_sequence(mdp, 3);
+    @test length(V) == 4 && V[1] == Dict(s=>0.0 for s in mdp.states);
+    @test V[2] == Dict(s=>reward(mdp, s) for s in mdp.states);
+    @test V[3][(3, 3)] ≈ -0.04 + 0.9 * (0.8 - 0.008);
+    # with the default reward the sequence tends to the result of value_iteration
+    local U = value_iteration(mdp, epsilon=1e-9);
+    local V_300 = last(value_iteration_sequence(mdp, 300));
+    @test all(isapprox(V_300[s], U[s], atol=1e-6) for s in mdp.states);
+end
+
+# [Fig. 17.3] the utilities of the 4x3 world for gamma = 1, with the rewards on the transitions:
+# -0.04 for each step and +1 or -1 for the one into a terminal state
+let world = GridMarkovDecisionProcess((1, 1), Set([(2, 4), (3, 4)]),
+                                        Array{Union{Nothing, Float64}, 2}([-0.04 -0.04 -0.04 -0.04;
+                                                                            -0.04 nothing -0.04 -1;
+                                                                            -0.04 -0.04 -0.04 +1]), gamma=1.0)
+    local R = (s, a, s_prime) -> reward(world, s) + ((s_prime in world.terminal_states) ? reward(world, s_prime) : 0.0);
+    local U = last(value_iteration_sequence(world, 200, R=R));
+    @test U[(3, 4)] == U[(2, 4)] == 0;
+    @test Dict(s=>round(u, digits=3) for (s, u) in U if !(s in world.terminal_states)) ==
+            Dict((3, 1)=>0.812, (3, 2)=>0.868, (3, 3)=>0.918,
+                (2, 1)=>0.762, (2, 3)=>0.660,
+                (1, 1)=>0.705, (1, 2)=>0.655, (1, 3)=>0.611, (1, 4)=>0.388);
+end

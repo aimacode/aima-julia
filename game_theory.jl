@@ -3,7 +3,8 @@ using LinearAlgebra;
 
 export dominates, dominant_strategy, iterated_dominance, pure_nash_equilibria, solve_zero_sum_game,
         shapley_value, is_in_core, plurality_winner, borda_winner, condorcet_winner,
-        vickrey_auction, contract_net, alternating_offers_bargaining;
+        vickrey_auction, contract_net, alternating_offers_bargaining,
+        mixed_nash_equilibria, core_point, is_core_empty, backward_induction;
 
 #=
 
@@ -85,6 +86,55 @@ function pure_nash_equilibria(payoff1::AbstractMatrix, payoff2::AbstractMatrix)
 end
 
 """
+    mixed_nash_equilibria(payoff1::AbstractMatrix, payoff2::AbstractMatrix; epsilon::Float64=1e-9)
+
+Return the Nash equilibria, in mixed strategies, of a two-player general-sum game with the payoff
+matrices 'payoff1' and 'payoff2' of the row and of the column player (section 18.2), by support
+enumeration. For each pair of supports I and J of the same size k, the column strategy y on J must
+make the row player indifferent among the rows of I (sum_j payoff1[i, j] y_j = u for i in I) and the
+row strategy x on I must make the column player indifferent among the columns of J; the solution of
+these linear systems is an equilibrium if x and y are positive on I and J and no row (column)
+outside I (J) pays more than u (than w). Every equilibrium of a nondegenerate game, where a strategy
+with support of size k has at most k pure best responses, has supports of the same size, and so is
+found; in a degenerate game the equilibria are found only at the extreme points of the sets where
+they lie. The result is a vector of (x, y) pairs, the pure equilibria included.
+"""
+function mixed_nash_equilibria(payoff1::AbstractMatrix, payoff2::AbstractMatrix; epsilon::Float64=1e-9)
+    local A, B = Float64.(payoff1), Float64.(payoff2);
+    local m, n = size(A);
+    local equilibria = Tuple{Vector{Float64}, Vector{Float64}}[];
+    # the mix over 'cols' that makes the player of 'payoff' indifferent among 'rows', and its payoff
+    local indifferent = function(payoff, rows, cols)
+        local k = length(rows);
+        local M = zeros(k + 1, k + 1);
+        M[1:k, 1:k] = payoff[rows, cols];
+        M[1:k, k + 1] .= -1.0;
+        M[k + 1, 1:k] .= 1.0;
+        local solution = try
+            M \ vcat(zeros(k), 1.0)
+        catch err
+            (err isa SingularException) || rethrow();
+            return nothing, nothing;
+        end
+        return solution[1:k], solution[k + 1];
+    end
+    for k in 1:min(m, n), I in combinations(collect(1:m), k), J in combinations(collect(1:n), k)
+        local y_J, u = indifferent(A, I, J);
+        local x_I, w = indifferent(permutedims(B), J, I);
+        if (y_J === nothing || x_I === nothing || min(minimum(y_J), minimum(x_I)) <= epsilon)
+            continue;
+        end
+        local x, y = zeros(m), zeros(n);
+        x[I], y[J] = x_I, y_J;
+        # no pure strategy outside the supports is a better response
+        if (maximum(A * y) <= u + epsilon && maximum(permutedims(B) * x) <= w + epsilon)
+            push!(equilibria, (x, y));
+        end
+    end
+    return equilibria;
+end
+
+"""
     solve_zero_sum_game(payoff::AbstractMatrix)
 
 Return the value of the two-player zero-sum game with the payoff matrix 'payoff' of the row
@@ -97,16 +147,25 @@ function solve_zero_sum_game(payoff::AbstractMatrix)
     local m, n = size(payoff);
     local shift = 1.0 - minimum(payoff);
     local M = Float64.(payoff) .+ shift;
-    # the tableau [M I 1; -1' 0' 0] with the slack variables n + 1, ..., n + m in the basis
+    local z, y, x = simplex(ones(n), M, ones(m));
+    return 1 / z - shift, x ./ z, y ./ z;
+end
+
+# maximize c'y subject to M y <= b and y >= 0, for b >= 0, by the simplex method with Bland's rule
+# from the basis of the slack variables; return the optimal value, y and the solution of the dual
+# problem (minimize b'x subject to M'x >= c and x >= 0), read from the objective row of the tableau
+function simplex(c::AbstractVector, M::AbstractMatrix, b::AbstractVector)
+    local m, n = size(M);
+    # the tableau [M I b; -c' 0' 0] with the slack variables n + 1, ..., n + m in the basis
     local T = zeros(m + 1, n + m + 1);
     T[1:m, 1:n] = M;
     T[1:m, (n + 1):(n + m)] = Matrix{Float64}(I, m, m);
-    T[1:m, end] .= 1.0;
-    T[m + 1, 1:n] .= -1.0;
+    T[1:m, end] = b;
+    T[m + 1, 1:n] = -c;
     local basis = collect((n + 1):(n + m));
     local epsilon = 1e-12;
     while (true)
-        local entering = findfirst(c -> c < -epsilon, T[m + 1, 1:(n + m)]);
+        local entering = findfirst(r_c -> r_c < -epsilon, T[m + 1, 1:(n + m)]);
         entering === nothing && break;
         local leaving = 0;
         local best_ratio = Inf;
@@ -126,13 +185,11 @@ function solve_zero_sum_game(payoff::AbstractMatrix)
         end
         basis[leaving] = entering;
     end
-    local z = T[m + 1, end];
     local y = zeros(n);
-    for (r, b) in enumerate(basis)
-        (b <= n) && (y[b] = T[r, end]);
+    for (r, j) in enumerate(basis)
+        (j <= n) && (y[j] = T[r, end]);
     end
-    local x = T[m + 1, (n + 1):(n + m)];
-    return 1 / z - shift, x ./ z, y ./ z;
+    return T[m + 1, end], y, T[m + 1, (n + 1):(n + m)];
 end
 
 """
@@ -176,6 +233,72 @@ function is_in_core(players::AbstractVector, characteristic_function::Function, 
     end
     return all(sum(payoff[i] for i in coalition) >= characteristic_function(Set(coalition)) - 1e-9
                 for size in 1:(length(players) - 1) for coalition in combinations(collect(players), size));
+end
+
+"""
+    core_point(players::AbstractVector, characteristic_function::Function)
+
+Return a division in the core of the cooperative game (section 18.3), as a Dict from each player to
+its share, or 'nothing' if the core is empty. The linear program minimizes sum_i x_i subject to
+x(C) >= v(C) for every nonempty coalition C, the grand coalition N included: the core is nonempty if
+and only if the minimum is v(N), and then every optimal x is in the core. As x_i >= v({i}), the
+shares are written x_i = v({i}) + z_i with z >= 0, and the program in z is solved through its dual,
+maximize sum_C (v(C) - sum_{i in C} v({i})) lambda_C subject to sum_{C ∋ i} lambda_C <= 1 and
+lambda >= 0, by the simplex method with Bland's rule of solve_zero_sum_game(); z is the solution of
+the dual of this program, read from the final tableau.
+"""
+function core_point(players::AbstractVector, characteristic_function::Function)
+    local coalitions = [Set(c) for size in 1:length(players) for c in combinations(collect(players), size)];
+    local singleton = Dict(i=>Float64(characteristic_function(Set([i]))) for i in players);
+    local c = [characteristic_function(C) - sum(singleton[i] for i in C) for C in coalitions];
+    local M = Float64[(i in C) ? 1.0 : 0.0 for i in players, C in coalitions];
+    local _, _, z = simplex(Float64.(c), M, ones(length(players)));
+    local x = Dict(i=>singleton[i] + z[k] for (k, i) in enumerate(players));
+    local grand = characteristic_function(Set(players));
+    if (sum(values(x)) > grand + 1e-9 * max(1, abs(grand)))
+        return nothing;
+    end
+    return x;
+end
+
+"""
+    is_core_empty(players::AbstractVector, characteristic_function::Function)
+
+Return whether the core of the cooperative game is empty (section 18.3), i.e., whether every
+division of v(N) leaves some coalition that would be better off on its own.
+"""
+function is_core_empty(players::AbstractVector, characteristic_function::Function)
+    return core_point(players, characteristic_function) === nothing;
+end
+
+"""
+    backward_induction(tree; history::Tuple=())
+
+Solve a finite extensive-form game of perfect information by backward induction (section 18.2.4).
+A leaf of 'tree' is a tuple of payoffs, one per player (the players being numbered from 1); a
+decision node is a pair (player, [action => subtree, ...]), where player chooses the action. At each
+node the player picks the action whose subtree gives it the largest payoff (the first such action,
+on ties), so the choices make up a subgame-perfect equilibrium. The result is (payoffs, strategy),
+the payoffs of the equilibrium and the strategy as a Dict from the history of a decision node (the
+tuple of the actions that lead to it from the root) to the action chosen there; the equilibrium path
+is the sequence of the actions chosen from the root on.
+"""
+function backward_induction(tree::Tuple; history::Tuple=())
+    if (!(length(tree) == 2 && tree[2] isa AbstractVector))
+        return tree, Dict{Tuple, Any}();
+    end
+    local player, moves = tree;
+    local strategy = Dict{Tuple, Any}();
+    local best = nothing;
+    for (action, subtree) in moves
+        local payoffs, substrategy = backward_induction(subtree, history=(history..., action));
+        merge!(strategy, substrategy);
+        if (best === nothing || payoffs[player] > best[2][player])
+            best = (action, payoffs);
+        end
+    end
+    strategy[history] = best[1];
+    return best[2], strategy;
 end
 
 """

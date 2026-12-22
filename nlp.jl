@@ -2,7 +2,7 @@
 export Rules, Lexicon, Grammar,
         rewrites_for, is_category, cnf_rules, rewrite, generate_random_sentence,
         ProbabilityRules, ProbabilityLexicon, ProbabilityGrammar,
-        to_cnf_grammar, Chart, parse_sentence, cyk_parse,
+        to_cnf_grammar, Chart, parse_sentence, cyk_parse, inside_probability,
         ParseTree, parse_treebank, tree_words, tree_traces, sentence_tree,
         subspan, TextParsingProblem, astar_search_parsing, beam_search_parsing,
         Page, load_page_html, determine_inlinks, find_outlinks, init_pages, only_wikipedia_urls,
@@ -786,6 +786,43 @@ function cyk_parse(words::Array{String, 1}, grammar::ProbabilityGrammar)
         end
     end
     return P;
+end
+
+"""
+    inside_probability(words::Array{String, 1}, grammar::ProbabilityGrammar; start::String="S")
+
+Return the probability P(words) that 'grammar' assigns to the sentence 'words', summed over all its
+parse trees with root 'start', by the inside algorithm (section 23.3): the dynamic program of
+cyk_parse() with a sum in place of the max, so that P[(X, i, l)] is the probability that X derives
+the l words from the i-th on. A grammar that is not in Chomsky Normal Form is first converted with
+to_cnf_grammar(), which keeps the probability of every sentence.
+"""
+function inside_probability(words::Array{String, 1}, grammar::ProbabilityGrammar; start::String="S")
+    if (!all((length(rhs) == 2) && all(haskey(grammar.rules, s) || haskey(grammar.lexicon, s) for s in rhs)
+                for alternatives in values(grammar.rules) for (rhs, _) in alternatives))
+        grammar = to_cnf_grammar(grammar, start=start);
+    end
+    local N::Int64 = length(words);
+    local P::Dict = Dict();
+    for (i, word) in enumerate(words)
+        for (X, p) in get(grammar.categories, word, [])
+            P[(X, i, 1)] = get(P, (X, i, 1), 0.0) + p;
+        end
+    end
+    local rules::AbstractVector = cnf_rules(grammar);
+    for l in 2:N
+        for start_index in 1:(N - l + 1)
+            for len1 in 1:(l - 1)
+                local len2::Int64 = l - len1;
+                for (X, Y, Z, p) in rules
+                    P[(X, start_index, l)] = (get(P, (X, start_index, l), 0.0)
+                                                + (get(P, (Y, start_index, len1), 0.0)
+                                                * get(P, (Z, start_index + len1, len2), 0.0) * p));
+                end
+            end
+        end
+    end
+    return get(P, (start, 1, N), 0.0);
 end
 
 #=

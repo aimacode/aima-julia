@@ -830,3 +830,104 @@ let rng = MersenneTwister(9), m = ContinuousMonteCarloLocalizationMap(10, 10, ob
         @test length(lost) == 50 && all(s in S for s in lost) && length(unique(lost)) > 10;
     end
 end
+
+# [Section 12.4] Weather is independent of Cavity: each entry of the joint is a product such as
+# 0.2 * 0.6, which the conditional distributions match only up to rounding
+let P = JointProbabilityDistribution(["Cavity", "Weather"]),
+    weather = Dict("sunny"=>0.6, "rain"=>0.1, "cloudy"=>0.29, "snow"=>0.01)
+    for (cavity, p) in [(true, 0.2), (false, 0.8)], (w, q) in weather
+        P[(cavity, w)] = p * q;
+    end
+    @test is_independent(["Cavity", "Weather"], P);
+    P[(true, "sunny")], P[(true, "rain")] = 0.2 * 0.6 + 0.01, 0.2 * 0.1 - 0.01;
+    @test !is_independent(["Cavity", "Weather"], P);
+end
+
+# [Fig. 13.2] the alarm screens the burglary from the calls, and [Fig. 13.15a] Rain is in the
+# Markov blanket of Sprinkler as the other parent of WetGrass
+@test markov_blanket(burglary_network, "Alarm") == Set(["Burglary", "Earthquake", "JohnCalls", "MaryCalls"]);
+@test markov_blanket(burglary_network, "Burglary") == Set(["Earthquake", "Alarm"]);
+@test markov_blanket(burglary_network, "JohnCalls") == Set(["Alarm"]);
+@test markov_blanket(sprinkler_network, "Sprinkler") == Set(["Cloudy", "Rain", "WetGrass"]);
+
+# [Fig. 13.2] the causes of the alarm are independent until it, or a call it makes, is observed
+@test d_separated(burglary_network, "Burglary", "Earthquake");
+@test !d_separated(burglary_network, "Burglary", "Earthquake", "Alarm");
+@test !d_separated(burglary_network, "Burglary", "Earthquake", ["MaryCalls"]);
+@test !d_separated(burglary_network, "JohnCalls", "MaryCalls");
+@test d_separated(burglary_network, "JohnCalls", "MaryCalls", "Alarm");
+@test d_separated(burglary_network, ["Burglary", "Earthquake"], ["JohnCalls", "MaryCalls"], "Alarm");
+# [Fig. 13.15a] Sprinkler and Rain have the common cause Cloudy and the common effect WetGrass
+@test !d_separated(sprinkler_network, "Sprinkler", "Rain");
+@test d_separated(sprinkler_network, "Sprinkler", "Rain", "Cloudy");
+@test !d_separated(sprinkler_network, "Sprinkler", "Rain", ["Cloudy", "WetGrass"]);
+@test d_separated(sprinkler_network, "Cloudy", "WetGrass", ["Sprinkler", "Rain"]);
+
+# whenever X and Y are d-separated by Z, P(X | y, z) = P(X | z) for all the values of positive probability
+for bn in (burglary_network, sprinkler_network), (X, Y) in aima.utils.combinations(bn.variables, 2)
+    local others = [v for v in bn.variables if !(v in (X, Y))];
+    for r in 0:length(others), Z in aima.utils.combinations(others, r)
+        if (!d_separated(bn, X, Y, Z))
+            continue;
+        end
+        for values in Iterators.product(fill((true, false), r + 1)...)
+            local z = Dict{Any, Any}(zip(Z, values[2:end]));
+            local yz = merge(z, Dict{Any, Any}(Y=>values[1]));
+            # impossible evidence, e.g., wet grass with no sprinkler and no rain, is skipped
+            if (aima.enumerate_all(bn.variables, yz, bn) == 0)
+                continue;
+            end
+            @test enumeration_ask(X, yz, bn)[true] ≈ enumeration_ask(X, z, bn)[true];
+        end
+    end
+end
+
+# [Section 13.3.2] the default order sums out Alarm, which makes f(B, E), and then Earthquake, which
+# makes f(B); summing out Earthquake first makes f(A, B) instead, with the same answer
+let e = Dict("JohnCalls"=>true, "MaryCalls"=>true), trace = []
+    @test show_approximation(elimination_ask("Burglary", e, burglary_network, trace=trace)) == "false: 0.7158, true: 0.2842";
+    @test trace == [("Alarm", Set(["Burglary", "Earthquake"])), ("Earthquake", Set(["Burglary"]))];
+    trace = [];
+    @test show_approximation(elimination_ask("Burglary", e, burglary_network, order=["Earthquake", "Alarm"],
+                                            trace=trace)) == "false: 0.7158, true: 0.2842";
+    @test trace == [("Earthquake", Set(["Alarm", "Burglary"])), ("Alarm", Set(["Burglary"]))];
+end
+
+# with no evidence the calls are hidden too: summed out first they leave factors of Alarm alone,
+# and every order gives the prior
+let
+    permutations(v) = isempty(v) ? [[]] : [vcat([x], p) for x in v for p in permutations([y for y in v if y != x])];
+    for order in permutations(["Earthquake", "Alarm", "JohnCalls", "MaryCalls"])
+        local trace = [];
+        @test elimination_ask("Burglary", Dict(), burglary_network, order=order, trace=trace)[true] ≈ 0.001;
+        @test [var for (var, _) in trace] == order;
+    end
+    local trace = [];
+    elimination_ask("Burglary", Dict(), burglary_network, order=["JohnCalls", "MaryCalls", "Alarm", "Earthquake"], trace=trace);
+    @test [scope for (_, scope) in trace] == [Set(["Alarm"]), Set(["Alarm"]), Set(["Burglary", "Earthquake"]), Set(["Burglary"])];
+    @test_throws ErrorException elimination_ask("Burglary", Dict("JohnCalls"=>true), burglary_network, order=["Alarm"]);
+end
+
+# [Fig. 14.2] the likelihood of the umbrella evidence, with the prior <0.5, 0.5> of Rain_0: the
+# unnormalized message after day 1 is <0.45, 0.1>, its prediction <0.345, 0.205>, and the umbrella
+# of day 2 weights it to <0.3105, 0.041>
+let umbrella_hmm = HiddenMarkovModel([[0.7, 0.3], [0.3, 0.7]], [[0.9, 0.2], [0.1, 0.8]])
+    @test forward_likelihood(umbrella_hmm, Bool[]) ≈ 1.0;
+    @test forward_likelihood(umbrella_hmm, [true]) ≈ 0.55;
+    @test forward_likelihood(umbrella_hmm, [true, true]) ≈ 0.3515;
+    # the likelihoods of all the evidence sequences of a given length sum to 1, and each is the sum
+    # over the hidden sequences of the joint probability
+    for t in 1:4
+        @test sum(forward_likelihood(umbrella_hmm, collect(ev)) for ev in Iterators.product(fill((true, false), t)...)) ≈ 1.0;
+    end
+    local ev = [true, true, false, true];
+    local joint = 0.0;
+    for x in Iterators.product(fill((1, 2), length(ev) + 1)...)
+        local p = umbrella_hmm.prior[x[1]];
+        for (i, e) in enumerate(ev)
+            p *= umbrella_hmm.transition_model[x[i]][x[i + 1]] * sensor_distribution(umbrella_hmm, e)[x[i + 1]];
+        end
+        joint += p;
+    end
+    @test forward_likelihood(umbrella_hmm, ev) ≈ joint;
+end
