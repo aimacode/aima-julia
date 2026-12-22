@@ -155,11 +155,14 @@ The table has one row per algorithm, in the order of the book, and the same rows
 | 13.17 | [REJECTION-SAMPLING](https://github.com/aimacode/aima-pseudocode/blob/master/md/Rejection-Sampling.md) | [`rejection_sampling`](probability.jl) | [`run_probability_tests.jl`](test/run_probability_tests.jl) |
 | 13.18 | [LIKELIHOOD-WEIGHTING](https://github.com/aimacode/aima-pseudocode/blob/master/md/Likelihood-Weighting.md) | [`likelihood_weighting`](probability.jl) | [`run_probability_tests.jl`](test/run_probability_tests.jl) |
 | 13.20 | [GIBBS-ASK](https://github.com/aimacode/aima-pseudocode/blob/master/md/Gibbs-Ask.md) | [`gibbs_ask`](probability.jl) | [`run_probability_tests.jl`](test/run_probability_tests.jl) |
+| §13.2.1 | D-Separation | [`d_separated`](probability.jl) | [`run_probability_tests.jl`](test/run_probability_tests.jl) |
+| §13.2.1 | Markov-Blanket | [`markov_blanket`](probability.jl) | [`run_probability_tests.jl`](test/run_probability_tests.jl) |
 | §13.2.3 | Hybrid-Bayesian-Network | [`ContinuousBayesianNetworkNode`](probability.jl) | [`run_probability_tests.jl`](test/run_probability_tests.jl) |
 | — | Read-BIF | [`read_bif`](probability.jl) | [`run_probability_tests.jl`](test/run_probability_tests.jl) |
 | 14.4 | [FORWARD-BACKWARD](https://github.com/aimacode/aima-pseudocode/blob/master/md/Forward-Backward.md) | [`forward_backward`](probability.jl) | [`run_probability_tests.jl`](test/run_probability_tests.jl) |
 | 14.6 | [FIXED-LAG-SMOOTHING](https://github.com/aimacode/aima-pseudocode/blob/master/md/Fixed-Lag-Smoothing.md) | [`fixed_lag_smoothing`](probability.jl) | [`run_probability_tests.jl`](test/run_probability_tests.jl) |
 | 14.17 | [PARTICLE-FILTERING](https://github.com/aimacode/aima-pseudocode/blob/master/md/Particle-Filtering.md) | [`particle_filtering`](probability.jl) | [`run_probability_tests.jl`](test/run_probability_tests.jl) |
+| §14.2.1 | HMM-Likelihood | [`forward_likelihood`](probability.jl) | [`run_probability_tests.jl`](test/run_probability_tests.jl) |
 | §14.2.3 | Viterbi | [`viterbi`](probability.jl) | [`run_probability_tests.jl`](test/run_probability_tests.jl) |
 | §14.4 | Kalman-Filter | [`kalman_filter`](probability.jl), [`KalmanFilter`](probability.jl) | [`run_probability_tests.jl`](test/run_probability_tests.jl) |
 | §14.5.3 | DBN-Unrolling | [`unroll`](probability.jl) | [`run_probability_tests.jl`](test/run_probability_tests.jl) |
@@ -170,7 +173,7 @@ The table has one row per algorithm, in the order of the book, and the same rows
 | 15.15 | [GENERATE-MARKOV-LETTERS](https://github.com/aimacode/aima-pseudocode/blob/master/md/generate-markov-letters.md) | [`generate_markov_letters`](probabilistic_programming.jl) | [`run_probabilistic_programming_tests.jl`](test/run_probabilistic_programming_tests.jl) |
 | 16.9 | [INFORMATION-GATHERING-AGENT](https://github.com/aimacode/aima-pseudocode/blob/master/md/Information-Gathering-Agent.md) | [`InformationGatheringAgentProgram`](probability.jl) | [`run_probability_tests.jl`](test/run_probability_tests.jl) |
 | §16.5 | Decision-Network | [`DecisionNetwork`](probability.jl) | [`run_probability_tests.jl`](test/run_probability_tests.jl) |
-| 17.6 | [VALUE-ITERATION](https://github.com/aimacode/aima-pseudocode/blob/master/md/Value-Iteration.md) | [`value_iteration`](mdp.jl) | [`run_mdp_tests.jl`](test/run_mdp_tests.jl) |
+| 17.6 | [VALUE-ITERATION](https://github.com/aimacode/aima-pseudocode/blob/master/md/Value-Iteration.md) | [`value_iteration`](mdp.jl), [`value_iteration_sequence`](mdp.jl) | [`run_mdp_tests.jl`](test/run_mdp_tests.jl) |
 | 17.9 | [POLICY-ITERATION](https://github.com/aimacode/aima-pseudocode/blob/master/md/Policy-Iteration.md) | [`policy_iteration`](mdp.jl) | [`run_mdp_tests.jl`](test/run_mdp_tests.jl) |
 | 17.16 | [POMDP-VALUE-ITERATION](https://github.com/aimacode/aima-pseudocode/blob/master/md/POMDP-Value-Iteration.md) | [`pomdp_value_iteration`](mdp.jl) | [`run_mdp_tests.jl`](test/run_mdp_tests.jl) |
 | §17.1 | Sequential-Decision-Environment | [`sequential_decision_environment`](mdp.jl), [`GridMarkovDecisionProcess`](mdp.jl) | [`run_mdp_tests.jl`](test/run_mdp_tests.jl) |
@@ -180,9 +183,11 @@ The table has one row per algorithm, in the order of the book, and the same rows
 | §18.2.1 | Dominant-Strategy | [`dominant_strategy`](game_theory.jl) | [`run_game_theory_tests.jl`](test/run_game_theory_tests.jl) |
 | §18.2.1 | Iterated-Dominance | [`iterated_dominance`](game_theory.jl) | [`run_game_theory_tests.jl`](test/run_game_theory_tests.jl) |
 | §18.2.1 | Pure-Nash-Equilibria | [`pure_nash_equilibria`](game_theory.jl) | [`run_game_theory_tests.jl`](test/run_game_theory_tests.jl) |
+| §18.2.1 | Mixed-Nash-Equilibria | [`mixed_nash_equilibria`](game_theory.jl) | [`run_game_theory_tests.jl`](test/run_game_theory_tests.jl) |
 | §18.2.1 | Zero-Sum-Game | [`solve_zero_sum_game`](game_theory.jl) | [`run_game_theory_tests.jl`](test/run_game_theory_tests.jl) |
+| §18.2.4 | Backward-Induction | [`backward_induction`](game_theory.jl) | [`run_game_theory_tests.jl`](test/run_game_theory_tests.jl) |
 | §18.3.2 | Shapley-Value | [`shapley_value`](game_theory.jl) | [`run_game_theory_tests.jl`](test/run_game_theory_tests.jl) |
-| §18.3.2 | Core | [`is_in_core`](game_theory.jl) | [`run_game_theory_tests.jl`](test/run_game_theory_tests.jl) |
+| §18.3.2 | Core | [`is_in_core`](game_theory.jl), [`core_point`](game_theory.jl), [`is_core_empty`](game_theory.jl) | [`run_game_theory_tests.jl`](test/run_game_theory_tests.jl) |
 | §18.4.1 | Contract-Net-Protocol | [`contract_net`](game_theory.jl) | [`run_game_theory_tests.jl`](test/run_game_theory_tests.jl) |
 | §18.4.2 | Vickrey-Auction | [`vickrey_auction`](game_theory.jl) | [`run_game_theory_tests.jl`](test/run_game_theory_tests.jl) |
 | §18.4.3 | Voting | [`plurality_winner`](game_theory.jl), [`borda_winner`](game_theory.jl), [`condorcet_winner`](game_theory.jl) | [`run_game_theory_tests.jl`](test/run_game_theory_tests.jl) |
@@ -233,6 +238,7 @@ The table has one row per algorithm, in the order of the book, and the same rows
 | §23.1.3 | N-Gram-Char-Model | [`NgramCharModel`](text.jl) | [`run_text_tests.jl`](test/run_text_tests.jl) |
 | §23.3 | Chart-Parse | [`Chart`](nlp.jl) | [`run_nlp_tests.jl`](test/run_nlp_tests.jl) |
 | §23.3 | Parsing-As-Search | [`astar_search_parsing`](nlp.jl), [`beam_search_parsing`](nlp.jl) | [`run_nlp_tests.jl`](test/run_nlp_tests.jl) |
+| §23.3 | Inside-Algorithm | [`inside_probability`](nlp.jl) | [`run_nlp_tests.jl`](test/run_nlp_tests.jl) |
 | §23 | IR-System | [`InformationRetrievalSystem`](text.jl) | [`run_text_tests.jl`](test/run_text_tests.jl) |
 | — | Shift-Decoder | [`ShiftCipherDecoder`](text.jl) | [`run_text_tests.jl`](test/run_text_tests.jl) |
 | — | Permutation-Decoder | [`PermutationCipherDecoder`](text.jl) | [`run_text_tests.jl`](test/run_text_tests.jl) |
