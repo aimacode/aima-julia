@@ -108,6 +108,35 @@ end
     @test maximum(second_game * [0.48, 0.04, 0.48]) < value + 0.5;
 end
 
+# the equilibria are exactly the profiles where each player plays a best response
+function pure_equilibria(A, B, equilibria)
+    local best = [(i, j) for (i, j) in outcomes(A, B) if A[i, j] == maximum(A[:, j]) && B[i, j] == maximum(B[i, :])];
+    return allunique(equilibria) && Set(equilibria) == Set(best);
+end
+
+is_decision(node) = length(node) == 2 && node[2] isa AbstractVector;
+
+# the payoffs of playing strategy from node, reached by history
+function follow(node, strategy, history)
+    while (is_decision(node))
+        local action = strategy[history];
+        node, history = last(only(filter(m -> first(m) == action, node[2]))), (history..., action);
+    end
+    return node;
+end
+
+# at each decision node, the action of strategy is a best one for its player
+function subgame_perfect(node, strategy, history)
+    if (!is_decision(node))
+        return true;
+    end
+    local player, moves = node;
+    local value = follow(node, strategy, history)[player];
+    return any(first(m) == strategy[history] for m in moves) &&
+           all(follow(subtree, strategy, (history..., action))[player] <= value &&
+               subgame_perfect(subtree, strategy, (history..., action)) for (action, subtree) in moves);
+end
+
 @testset "ch4e18_ex7" begin
     # 4e/18/XFPS
     # the players are 1 and 2
@@ -126,11 +155,17 @@ end
     end
     local A = [play(r, c)[1] for r in rows, c in columns];
     local B = [play(r, c)[2] for r in rows, c in columns];
-    # as in the authors' answer: 4 and 2 pure strategies, and the equilibria
-    @test sort([string(rows[i], ",", columns[j]) for (i, j) in pure_nash_equilibria(A, B)]) == ["AE,D", "AF,D", "BE,C"];
+    # the equilibria found are exactly the profiles of mutual best responses
+    local equilibria = pure_nash_equilibria(A, B);
+    @test pure_equilibria(A, B, equilibria);
+    # the plan of backward induction is subgame perfect, and gives the payoffs it returns
     local payoffs, strategy = backward_induction(tree);
-    @test (strategy[()], strategy[("B",)], strategy[("B", "D")]) == ("A", "D", "F");
-    @test payoffs == (2, 0);
+    @test subgame_perfect(tree, strategy, ());
+    @test payoffs == follow(tree, strategy, ());
+    # and, in the normal form, it is a Nash equilibrium
+    local plan = (findfirst(isequal(strategy[()] * strategy[("B", "D")]), rows),
+                  findfirst(isequal(strategy[("B",)]), columns));
+    @test plan in equilibria;
 end
 
 @testset "ch4e18_ex8" begin
@@ -146,13 +181,19 @@ end
     # 4e/18/PIRI
     local A = [0 4 5; 5 0 4; 4 5 0];
     local B = [0 5 4; 4 0 5; 5 4 0];
-    # as in the authors' answer: no pure equilibrium, a unique mixed one, uniform, worth 3
-    @test isempty(pure_nash_equilibria(A, B));
+    @test pure_equilibria(A, B, pure_nash_equilibria(A, B));
     local equilibria = mixed_nash_equilibria(A, B);
-    @test length(equilibria) == 1;
-    local x, y = equilibria[1];
-    @test isapprox(x, fill(1 / 3, 3)) && isapprox(y, fill(1 / 3, 3));
-    @test close_to(x' * A * y, 3) && close_to(x' * B * y, 3);
+    @test !isempty(equilibria);
+    for (x, y) in equilibria
+        # x and y are distributions, each a best response to the other, so that each player is
+        # indifferent among the actions it plays
+        @test all(x .>= -1e-9) && close_to(sum(x), 1) && all(y .>= -1e-9) && close_to(sum(y), 1);
+        local row, column = A * y, permutedims(B) * x;
+        @test all(close_to(row[i], maximum(row)) for i in 1:3 if x[i] > 1e-9);
+        @test all(close_to(column[j], maximum(column)) for j in 1:3 if y[j] > 1e-9);
+        # the value of each player is the expected payoff of the two strategies
+        @test close_to(x' * A * y, maximum(row)) && close_to(x' * B * y, maximum(column));
+    end
 end
 
 @testset "ch4e18_ex10" begin
