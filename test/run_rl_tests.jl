@@ -4,6 +4,11 @@ using aima;
 
 using aima.utils;
 
+using Random;
+
+# the trials below draw from a seeded generator, so the bounds hold on the same runs
+trials_rng = MersenneTwister(1);
+
 #The following reinforcement learning tests are from the aima-python doctests
 
 north, south, west, east = (1, 0), (-1, 0), (0, -1), (0, 1);
@@ -22,7 +27,7 @@ policy = Dict([Pair((1, 1), north),
 
 passive_adp_agent = PassiveADPAgentProgram(policy, aima.sequential_decision_environment);
 for i in 1:75
-    aima.run_single_trial(passive_adp_agent, aima.sequential_decision_environment);
+    aima.run_single_trial(passive_adp_agent, aima.sequential_decision_environment, rng=trials_rng);
 end
 
 @test (passive_adp_agent.U[(1, 1)] > 0.15);
@@ -41,7 +46,7 @@ passive_td_agent = PassiveTDAgentProgram(policy,
                                                 end));
 
 for i in 1:200
-    aima.run_single_trial(passive_td_agent, aima.sequential_decision_environment);
+    aima.run_single_trial(passive_td_agent, aima.sequential_decision_environment, rng=trials_rng);
 end
 
 @test (passive_td_agent.U[(1, 1)] > 0.15);
@@ -61,7 +66,7 @@ qlearning_agent = QLearningAgentProgram(aima.sequential_decision_environment,
                                                 end));
 
 for i in 1:200
-    aima.run_single_trial(qlearning_agent, aima.sequential_decision_environment);
+    aima.run_single_trial(qlearning_agent, aima.sequential_decision_environment, rng=trials_rng);
 end
 
 @test (qlearning_agent.Q[((2, 1), (1, 0))]>= -0.5);
@@ -73,7 +78,6 @@ println("qlearning_agent.Q[((1, 2), (-1, 0))] expected (-0.1): ", qlearning_agen
 
 # The following tests are ported from the aima-python tests of reinforcement_learning.py
 
-using Random;
 
 # [Section 22.2.1] direct utility estimation
 let rng = MersenneTwister(1), due_agent = PassiveDUEAgentProgram(policy, aima.sequential_decision_environment)
