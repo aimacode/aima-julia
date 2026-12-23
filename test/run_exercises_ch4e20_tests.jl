@@ -216,28 +216,30 @@ end
             end
             return total;
         end
-        # (a) the estimate of the authors' answer maximizes the likelihood of M1
-        local num = 2 * n[(0, 0, 0)] + n[(0, 1, 0)] + n[(0, 1, 1)] + n[(1, 0, 0)] + n[(1, 0, 1)] + 2 * n[(1, 1, 1)];
+        # the counting estimates of M2, where each feature has its own parameter
         local total = sum(values(n));
-        local p = num / (2 * total);
         local lam = sum(c for ((x1, x2, y), c) in n if y == 0; init=0) / total;
-        if (!(0 < p < 1 && 0 < lam < 1))
-            continue;
-        end
-        local grid = [k / 200 for k in 1:199];
-        @test all(log_likelihood(lam, p, p) >= log_likelihood(lam, q, q) - 1e-9 for q in grid);
-        # (c) the likelihood of M2 at its own estimates is at least that of M1
         local p1 = sum(c for ((x1, x2, y), c) in n if x1 == y; init=0) / total;
         local p2 = sum(c for ((x1, x2, y), c) in n if x2 == y; init=0) / total;
-        if (0 < p1 < 1 && 0 < p2 < 1)
-            @test log_likelihood(lam, p1, p2) >= log_likelihood(lam, p, p) - 1e-9;
+        if (!(0 < lam < 1 && 0 < p1 < 1 && 0 < p2 < 1))
+            continue;
         end
+        local top = log_likelihood(lam, p1, p2);
+        local grid = [k / 200 for k in 1:199];
+        # they maximize the likelihood of M2, one parameter at a time
+        @test all(max(log_likelihood(q, p1, p2), log_likelihood(lam, q, p2), log_likelihood(lam, p1, q)) <= top + 1e-9
+                  for q in grid);
+        # (c) and its likelihood is at least that of M1, the case p1 = p2, at every p
+        @test all(log_likelihood(lam, q, q) <= top + 1e-9 for q in grid);
     end
-    # (b) as in the authors' answer: Y = 0, then Y = 1
+    # (b) the class of largest joint probability is the sign of the log odds of naive Bayes
     local function classify(lam, p, x1, x2)
         local joint(y) = ((y == 0) ? lam : 1 - lam) * ((x1 == y) ? p : 1 - p) * ((x2 == y) ? p : 1 - p);
         return aima.argmax([0, 1], joint);
     end
-    @test classify(3 // 4, 5 // 8, 0, 0) == 0;
-    @test classify(3 // 5, 3 // 7, 0, 0) == 1;
+    # log P(Y = 0 | x1, x2) - log P(Y = 1 | x1, x2)
+    local log_odds(lam, p, x1, x2) = log(lam / (1 - lam)) + sum(((x == 0) ? 1 : -1) * log(p / (1 - p)) for x in (x1, x2));
+    for (lam, p) in ((3 // 4, 5 // 8), (3 // 5, 3 // 7)), x1 in (0, 1), x2 in (0, 1)
+        @test classify(lam, p, x1, x2) == ((log_odds(lam, p, x1, x2) >= 0) ? 0 : 1);
+    end
 end
