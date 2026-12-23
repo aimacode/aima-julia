@@ -772,8 +772,8 @@ largest(trace) = maximum(length(scope) for (var, scope) in trace);
 end
 
 # The search of the authors' answer: a state is the tuple of the variables eliminated so far, an
-# action eliminates one more, and its cost is the size of the table of the factor that the
-# elimination creates.
+# action eliminates one more, and its cost is the size of the table that the join step creates,
+# i.e., of the product of the factors that mention the variable, before it is summed out.
 struct EliminationOrder <: aima.AbstractProblem
     initial::Tuple
     bn::BayesianNetwork
@@ -790,15 +790,20 @@ function aima.path_cost(p::EliminationOrder, c::Float64, state1::Tuple, action::
     local trace = [];
     local rest = [v for v in p.hidden if !(v in state2)];
     elimination_ask(p.X, p.e, p.bn, order=vcat(collect(state2), rest), trace=trace);
-    return c + 2^length(trace[length(state1) + 1][2]);
+    local (var, scope) = trace[length(state1) + 1];
+    return c + 2^length(union(scope, Set([var])));
 end
 
 @testset "ch4e13_ex33" begin
     # 4e/13/ELMO
     local net = dag("A->B B->C B->D C->E D->E", rng=MersenneTwister(33));
-    local node = uniform_cost_search(EliminationOrder(net, "D", Dict("E"=>T, "C"=>T)));
-    # first A and then B, with cost 2 + 2 = 4, as in the authors' answer
-    @test node.state == ("A", "B") && node.path_cost == 4;
+    local problem = EliminationOrder(net, "D", Dict("E"=>T, "C"=>T));
+    local node = uniform_cost_search(problem);
+    # first A and then B, with cost 4 + 4 = 8, as in the authors' answer
+    @test node.state == ("A", "B") && node.path_cost == 8;
+    # first B and then A costs 8 + 4 = 12
+    local cost = aima.path_cost(problem, 0.0, (), "B", ("B",));
+    @test aima.path_cost(problem, cost, ("B",), "A", ("B", "A")) == 12;
 end
 
 const TANB = "Y->X1 Y->X2 Y->X3 Y->X4 Y->X5 Y->X6 X1->X2 X2->X3 X2->X4 X4->X5 X4->X6";
