@@ -627,8 +627,8 @@ mutable struct TrivialVacuumEnvironment <: Environment
                 Array{EnvironmentObject, 1}(),
                 Array{Agent, 1}(),
                 Dict{Tuple{Any, Any}, String}([
-                    Pair(loc_A, rand(RandomDeviceInstance, ["Clean", "Dirty"])),
-                    Pair(loc_B, rand(RandomDeviceInstance, ["Clean", "Dirty"])),
+                    Pair(loc_A, rand(["Clean", "Dirty"])),
+                    Pair(loc_B, rand(["Clean", "Dirty"])),
                     ]), Float64(1));
         return tve;
     end
